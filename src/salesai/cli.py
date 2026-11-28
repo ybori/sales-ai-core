@@ -489,6 +489,16 @@ def cmd_lead_update(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     return {"leads": out}, _table(out, ["id", "company", "category", "fit_score", "eligibility"])
 
 
+def cmd_lead_recheck(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    """「営業お断り」と判定したリードを、いまの検出ルールで判定し直す。"""
+    conn = _open(paths)
+    ids = args.ids or [
+        int(r["id"]) for r in leads.list_leads(conn, eligibility="no_solicit", limit=1000)
+    ]
+    out = [leads.recheck_no_solicit(conn, int(i)) for i in ids]
+    return {"leads": out}, _table(out, ["id", "company", "eligibility", "rechecked", "reason"])
+
+
 def cmd_lead_feedback(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     """シートに書かれたクライアント評価を取り込む。"""
     payload = _read_json(args)
@@ -762,6 +772,8 @@ def build_parser() -> argparse.ArgumentParser:
     paging(p)
     p = add("update", cmd_lead_update, "調査結果（スコア・SNS・年商など）を書き足す", lead)
     json_input(p)
+    p = add("recheck", cmd_lead_recheck, "「営業お断り」の判定を、いまの検出ルールでやり直す", lead)
+    p.add_argument("ids", nargs="*", type=int, help="リードの id（省略すると営業お断りの全件）")
     p = add("feedback", cmd_lead_feedback, "シートのクライアント評価を取り込む", lead)
     json_input(p)
 

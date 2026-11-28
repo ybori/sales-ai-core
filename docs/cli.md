@@ -52,6 +52,7 @@ AI と人の操作はすべて `salesai` コマンドを通ります（開発ド
 | `salesai lead list [--eligibility ok] [--without-draft] [--category A] [--source instagram] [--client-eval want\|conditional\|no\|none] [--min-score N] [--unscored] [--sort score\|similarity\|id]` | 条件でリードを取り出す |
 | `salesai lead today` | 送信の設定から1日に送れる枠（メール・フォーム）を出し、まだ送っていない送信対象（在庫）と比べて、足りない件数（`need`）を返す。今日登録した件数と、営業ロジックの「毎日の収集」の調べる上限も返す。`done` が true なら探すのをやめてよい |
 | `salesai lead update --data '{"id": N, …}'` | 調査結果（スコア・SNS・年商など）を書き足す。会社名と URL は変えられない |
+| `salesai lead recheck [id …]` | 「営業お断り」の判定を、いまの検出ルールでやり直す（メモの「お断りの表記はなかった」を誤って拾ったものを戻す）。拒否の表示が少しでも見つかれば対象外のまま |
 | `salesai lead feedback --data '[{"id": N, "evaluation": "営業したい", "note": "…"}]'` | シートのクライアント評価を取り込む |
 | `salesai deal set --data '{"lead_id": N, "status": "meeting_set", "next_action": "…"}'` | 返信・商談の状況を記録（none / replied / meeting_set / proposal / won / lost） |
 | `salesai form map-put --data '<JSON>'` | 問い合わせフォームの項目対応表を検証して保存する |

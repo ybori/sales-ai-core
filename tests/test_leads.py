@@ -78,6 +78,83 @@ def test_no_solicit_detected_in_memo_even_if_ai_missed(conn: sqlite3.Connection)
     assert "ご遠慮" in lead["eligibility_evidence"]
 
 
+@pytest.mark.parametrize(
+    "memo",
+    [
+        "問い合わせページ上に営業お断り表記は確認されなかった。",
+        "営業お断りの表記なし。公開アドレスあり",
+        "営業お断り：なし",
+        "営業お断り表示の有無：なし",
+        "営業目的のご連絡はご遠慮くださいといった記載は見当たらない",
+    ],
+)
+def test_memo_saying_there_is_no_refusal_is_not_no_solicit(
+    conn: sqlite3.Connection, memo: str
+) -> None:
+    assert add_lead(conn, 1, memo=memo)["eligibility"] == "ok"
+
+
+def test_negation_in_one_sentence_does_not_hide_another(conn: sqlite3.Connection) -> None:
+    lead = add_lead(
+        conn, 1, memo="営業お断り表示の有無：なし。ただしフッターに「セールスはお断りします」"
+    )
+    assert lead["eligibility"] == "no_solicit"
+    assert "セールス" in lead["eligibility_evidence"]
+
+
+def _misjudge(conn: sqlite3.Connection, lead_id: int, evidence: str) -> None:
+    """以前の検出ルールで誤って「営業お断り」にされた状態を作る。"""
+    conn.execute(
+        "UPDATE leads SET eligibility = 'no_solicit', eligibility_evidence = ? WHERE id = ?",
+        (evidence, lead_id),
+    )
+
+
+def test_recheck_restores_misjudged_lead(conn: sqlite3.Connection) -> None:
+    memo = "問い合わせページ上に営業お断り表記は確認されなかった。"
+    lead = add_lead(conn, 1, memo=memo)
+    _misjudge(conn, int(lead["id"]), memo)
+    out = leads.recheck_no_solicit(conn, int(lead["id"]))
+    assert out["rechecked"] == "restored" and out["eligibility"] == "ok"
+    assert out["eligibility_evidence"] == ""
+    action = conn.execute("SELECT action FROM audit_log ORDER BY id DESC").fetchone()[0]
+    assert action == "lead.recheck"
+    # 連絡先がなければ no_contact に戻す
+    other = add_lead(conn, 2, email=None, form_url=None, memo=memo)
+    _misjudge(conn, int(other["id"]), memo)
+    assert leads.recheck_no_solicit(conn, int(other["id"]))["eligibility"] == "no_contact"
+
+
+def test_recheck_keeps_real_refusal(conn: sqlite3.Connection) -> None:
+    lead = add_lead(conn, 1, no_solicit_text="営業のお電話はお断りしております")
+    out = leads.recheck_no_solicit(conn, int(lead["id"]))
+    assert out["rechecked"] == "kept" and out["eligibility"] == "no_solicit"
+    ok = add_lead(conn, 2)
+    assert leads.recheck_no_solicit(conn, int(ok["id"]))["rechecked"] == "skipped"
+
+
+def test_recheck_rereads_the_email_page(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from salesai import pagecheck
+
+    lead = add_lead(conn, 1)
+    _misjudge(conn, int(lead["id"]), "営業お断りの表記なし")
+    monkeypatch.setattr(
+        pagecheck,
+        "check",
+        lambda url, email, fetcher=None: pagecheck.PageCheck(True, refusal="営業メールお断り"),
+    )
+    out = leads.recheck_no_solicit(conn, int(lead["id"]))
+    assert out["rechecked"] == "kept" and "営業メールお断り" in out["reason"]
+    monkeypatch.setattr(
+        pagecheck,
+        "check",
+        lambda url, email, fetcher=None: pagecheck.PageCheck(False, reason="読めません"),
+    )
+    assert leads.recheck_no_solicit(conn, int(lead["id"]))["rechecked"] == "kept"
+
+
 def test_no_contact_and_captcha(conn: sqlite3.Connection) -> None:
     assert add_lead(conn, 1, email=None)["eligibility"] == "no_contact"
     lead = add_lead(conn, 2, email=None, form_url="https://company2.example.jp/f", captcha=True)

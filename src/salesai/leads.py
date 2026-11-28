@@ -720,6 +720,58 @@ def list_leads(
     return [dict(r) for r in conn.execute(sql, params)]
 
 
+def recheck_no_solicit(
+    conn: sqlite3.Connection, lead_id: int, now: datetime | None = None, actor: str = "ai"
+) -> dict[str, Any]:
+    """「営業お断り」と判定したリードを、いまの検出ルールで判定し直す。
+
+    メモの「営業お断りの表記はなかった」のような否定の文を、拒否の表示と誤って拾ったものを戻すためのもの。
+    根拠の文言とメモから拒否の表示が見つからず、メールアドレスがあれば掲載ページも読み直して
+    拒否の表示がないときだけ、送信対象に戻す。少しでも見つかれば、そのまま（対象外）にする。
+    判定はスクリプトが行い、AI は変えられない。
+    戻したかどうかを ``rechecked``（"restored" / "kept" / "skipped"）と ``reason`` で返す。
+    """
+    row = get_lead(conn, lead_id)
+    if row["eligibility"] != "no_solicit":
+        return {**row, "rechecked": "skipped", "reason": "営業お断りの判定ではありません"}
+    found = detect_no_solicit(str(row["eligibility_evidence"] or ""), str(row["memo"] or ""))
+    if found:
+        return {**row, "rechecked": "kept", "reason": f"拒否の表示があります: {found}"}
+    if row["email"] and row["email_source_url"]:
+        from salesai import pagecheck
+
+        result = pagecheck.check(str(row["email_source_url"]), str(row["email"]))
+        if result.refusal:
+            return {
+                **row,
+                "rechecked": "kept",
+                "reason": f"掲載ページに拒否の表示があります: {result.refusal}",
+            }
+        if not result.ok:
+            return {
+                **row,
+                "rechecked": "kept",
+                "reason": f"掲載ページを確認できません: {result.reason}",
+            }
+    if not row["email"] and not row["form_url"]:
+        eligibility, evidence = (
+            "no_contact",
+            "公開メールアドレスと問い合わせフォームが見つかりません",
+        )
+    else:
+        eligibility, evidence = "ok", ""
+    conn.execute(
+        "UPDATE leads SET eligibility = ?, eligibility_evidence = ?, updated_at = ? WHERE id = ?",
+        (eligibility, evidence, iso(now or system_clock()), lead_id),
+    )
+    audit(conn, actor, "lead.recheck", str(lead_id), eligibility, now=now)
+    return {
+        **get_lead(conn, lead_id),
+        "rechecked": "restored",
+        "reason": "拒否の表示は見つかりませんでした",
+    }
+
+
 def exclude_lead(
     conn: sqlite3.Connection, lead_id: int, reason: str, actor: str = "user"
 ) -> dict[str, Any]:
