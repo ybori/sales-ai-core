@@ -551,6 +551,29 @@ def cmd_account_list(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     )
 
 
+def cmd_account_detect(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    """メールアドレスからメールサービスを判別し、設定と案内を返す（管理画面の自動入力と同じ）。"""
+    from salesai import mailsetup
+
+    preset = mailsetup.detect(args.address)
+    if preset is None:
+        return {"found": False}, (
+            "メールサービスを判別できませんでした。契約しているサービスの「メールソフトの設定」の"
+            "案内で、SMTP と IMAP のホスト名とポートを確かめてください"
+        )
+    data = {"found": True, **preset.to_dict()}
+    lines = [f"{preset.label}{'（推測）' if preset.guessed else ''}"]
+    if preset.supported:
+        lines.append(f"送信（SMTP）: {preset.host}:{preset.port}（{preset.security}）")
+        lines.append(f"受信（IMAP）: {preset.imap_host}:{preset.imap_port}")
+        lines.append(f"パスワード: {preset.login_hint}")
+        if preset.login_help_url:
+            lines.append(f"作成ページ: {preset.login_help_url}")
+    if preset.warning:
+        lines.append(f"注意: {preset.warning}")
+    return data, "\n".join(lines)
+
+
 def cmd_account_enable(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     conn = _open(paths)
     acc = accounts_mod.set_enabled(conn, args.id, args.command_name == "enable")
@@ -678,6 +701,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--password-stdin", action="store_true", help="パスワードを標準入力の1行目から読む"
     )
     add("list", cmd_account_list, "送信アドレスの一覧", acc)
+    p = add(
+        "detect",
+        cmd_account_detect,
+        "メールアドレスからメールサービスを判別し、設定とパスワードの案内を出す",
+        acc,
+    )
+    p.add_argument("--address", required=True)
     for name in ("enable", "disable"):
         p = add(
             name,
