@@ -97,7 +97,7 @@ def test_setup_screen_flow(client: TestClient, conn: sqlite3.Connection) -> None
             "back": "/setup",
             "sender_name": "山田",
             "sender_company": "テスト株式会社",
-            "sender_address": "東京都",
+            "sender_address": "東京都千代田区1-1-1",
             "sender_contact": "03-0000-0000",
             "daily_cap_total": "80",
             "min_interval_seconds": "120",
@@ -222,8 +222,8 @@ def test_m3_register_edit_approve_and_dry_run_send(
             "back": "/setup",
             "sender_name": "山田",
             "sender_company": "テスト株式会社",
-            "sender_address": "東京都",
-            "sender_contact": "03",
+            "sender_address": "東京都千代田区1-1-1",
+            "sender_contact": "03-0000-0000",
             "test_mode_present": "1",
             "test_mode": "1",
         },
@@ -633,3 +633,13 @@ def test_queue_reminds_to_register_routine(client: TestClient, conn: sqlite3.Con
     assert "「セットアップして」と伝えると登録されます" in client.get("/queue").text
     routine.register(conn, "毎日 9:00 に毎日の営業作業")
     assert "「セットアップして」と伝えると登録されます" not in client.get("/queue").text
+
+
+def test_sender_info_placeholders_are_rejected(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    setup_done(conn)
+    for key, value in (("sender_address", "千葉県"), ("sender_contact", "000")):
+        r = post(client, "/setup/sender", {"back": "/settings", key: value})
+        assert "error=" in r.headers["location"]
+        assert settings.get(conn, key) != value

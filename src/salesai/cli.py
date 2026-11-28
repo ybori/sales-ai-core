@@ -221,11 +221,15 @@ def _doctor_checks(paths: Paths, network: bool) -> list[dict[str, Any]]:
     )
 
     s = settings.load_send_settings(conn)
+    from salesai import rules
+
+    problems = rules.sender_problems(s.sender)
     add(
         "sender_info",
-        s.sender.is_complete(),
-        "OK" if s.sender.is_complete() else "未設定",
-        "管理画面（salesai ui）の初回セットアップで送信者情報を登録してください",
+        not problems,
+        "OK" if not problems else " / ".join(problems),
+        "管理画面の「設定」で送信者情報を直してください"
+        "（メールの末尾に必ず表示されます。足りないあいだは送信しません）",
         level="warn",
     )
     accs = accounts_mod.list_accounts(conn, enabled_only=True)
@@ -234,6 +238,15 @@ def _doctor_checks(paths: Paths, network: bool) -> list[dict[str, Any]]:
         bool(accs),
         f"{len(accs)} 件",
         "管理画面で送信アドレスを登録してください",
+        level="warn",
+    )
+    no_inbox = [a.address for a in accs if not a.imap_host]
+    add(
+        "optout_inbox",
+        not no_inbox,
+        "OK" if not no_inbox else f"受信（IMAP）の設定がないアドレス: {len(no_inbox)} 件",
+        "配信停止の返信を自動で取り込めません。送信アドレスに受信（IMAP）の設定を入れるか、"
+        "停止の連絡を受けたら管理画面の停止リストに手で登録してください",
         level="warn",
     )
     add("test_mode", True, "試験モード（実際には送らない）" if s.test_mode else "本番モード")

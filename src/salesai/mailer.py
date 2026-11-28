@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
+from urllib.parse import quote
 
 from salesai.rules import Clearance, email_domain
 
@@ -48,10 +49,12 @@ def compose(
     msg = EmailMessage()
     message_id = make_msgid(domain=email_domain(from_addr))
     msg["Message-ID"] = message_id
-    msg["Date"] = formatdate(localtime=False)
+    msg["Date"] = formatdate(localtime=True)
     msg["From"] = formataddr((from_name, from_addr))
     msg["To"] = clearance.recipient
     msg["Subject"] = subject
+    # 配信停止の受付先（固定フッターと同じアドレス）。メールソフトの「配信停止」ボタンにも使われる
+    msg["List-Unsubscribe"] = f"<mailto:{from_addr}?subject={quote('配信停止')}>"
     msg.set_content(text, charset="utf-8")
     body_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
     return Composed(message=msg, message_id=message_id, body_hash=body_hash)

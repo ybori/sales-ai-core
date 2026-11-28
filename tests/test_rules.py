@@ -10,7 +10,7 @@ import pytest
 from salesai import rules
 
 NOW = datetime(2026, 11, 30, 1, 0, tzinfo=UTC)  # 月曜 10:00 JST
-SENDER = rules.SenderInfo("山田", "テスト株式会社", "東京都千代田区", "03-0000-0000")
+SENDER = rules.SenderInfo("山田", "テスト株式会社", "東京都千代田区1-1-1", "03-0000-0000")
 WINDOW = rules.SendWindow(time(9, 0), time(18, 0), frozenset(range(5)), "Asia/Tokyo")
 
 
@@ -319,3 +319,40 @@ def test_r07_shared_mail_domains_are_judged_per_address() -> None:
     # 同じ事業者（サイトのドメイン）に送っていれば、アドレスが違っても送らない
     d = rules.evaluate(ctx(**gmail, sent_domains=frozenset({"shop-b.example.jp"})))
     assert not d.allowed and rules_of(d) == {"R-07"}
+
+
+@pytest.mark.parametrize(
+    ("address", "contact", "expected"),
+    [
+        ("東京都千代田区丸の内1-2-3", "03-1234-5678", []),
+        ("東京都千代田区丸の内1-2-3", "info@example.jp", []),
+        ("東京都千代田区丸の内1-2-3", "https://example.jp/contact", []),
+        ("東京都千代田区丸の内1-2-3", "(03)1234-5678", []),
+        ("千葉県", "03-1234-5678", ["住所は番地まで"]),
+        ("東京都千代田区丸の内1-2-3", "000", ["連絡先には"]),
+        ("", "", ["住所が空", "連絡先が空"]),
+    ],
+)
+def test_sender_info_must_be_enough_for_the_legal_display(
+    address: str, contact: str, expected: list[str]
+) -> None:
+    """特定電子メール法の表示（住所・苦情や問い合わせの受付先）に足りるかを確かめる。"""
+    s = rules.SenderInfo("山田", "テスト株式会社", address, contact)
+    problems = rules.sender_problems(s)
+    assert len(problems) == len(expected)
+    for want, got in zip(expected, problems, strict=True):
+        assert want in got
+    assert s.is_complete() is (not expected)
+    if expected:
+        d = rules.evaluate(ctx(sender=s))
+        assert not d.allowed and rules_of(d) == {"R-06"}
+    assert rules.sender_problems(rules.SenderInfo("", "", "1-2-3丁目", "03-1234-5678")) == [
+        "送信者名が空です",
+        "会社名（屋号）が空です",
+    ]
+
+
+def test_footer_shows_basis_and_inquiry_contact() -> None:
+    footer = rules.build_footer(SENDER, "me@sender.example")
+    assert "お問い合わせ先：03-0000-0000" in footer and rules.BASIS_NOTE in footer
+    assert "お問い合わせ先：" in rules.build_form_footer(SENDER)

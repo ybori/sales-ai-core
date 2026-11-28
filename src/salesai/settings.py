@@ -124,6 +124,10 @@ def validate(key: str, value: str) -> str:
         except Exception as e:
             raise ValidationError("invalid_timezone", f"タイムゾーン {value} は使えません") from e
         return value
+    if key == "sender_address" and value and (problem := rules.address_problem(value)):
+        raise ValidationError("invalid_sender", problem, hint="メールの末尾に必ず表示されます")
+    if key == "sender_contact" and value and (problem := rules.contact_problem(value)):
+        raise ValidationError("invalid_sender", problem, hint="メールの末尾に必ず表示されます")
     if len(value) > 500:
         raise ValidationError("too_long", f"{key} は500文字以内にしてください")
     return value
