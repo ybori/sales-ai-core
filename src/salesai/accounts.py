@@ -120,6 +120,7 @@ def add_account(
         raise ValidationError("invalid_email", f"メールアドレスの形式が不正です: {address}")
     if kind not in ("gmail", "smtp"):
         raise ValidationError("invalid_kind", "種類は gmail か smtp です")
+    password = normalize_password(kind, password)
     if not password:
         raise ValidationError(
             "password_required", "パスワード（アプリパスワード）を入力してください"
@@ -164,6 +165,13 @@ def add_account(
     return get_account(conn, int(cur.lastrowid or 0))
 
 
+def normalize_password(kind: str, password: str) -> str:
+    """Gmail のアプリパスワードは「abcd efgh ijkl mnop」と空白入りで表示されるので、空白を除く。"""
+    if kind == "gmail":
+        return "".join(password.split())
+    return password
+
+
 _UPDATABLE = {"host", "port", "security", "imap_host", "imap_port", "imap_security", "daily_cap"}
 
 
@@ -183,6 +191,7 @@ def update_account(
         _validate_cap(int(str(fields["daily_cap"])))
     for key, value in fields.items():
         conn.execute(f"UPDATE accounts SET {key} = ? WHERE id = ?", (value, account_id))  # noqa: S608
+    password = normalize_password(acc.kind, password) if password else password
     if password:
         credentials.set_password(acc.address, password)
     changed = sorted(fields) + (["password"] if password else [])

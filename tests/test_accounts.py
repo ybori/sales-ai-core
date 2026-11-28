@@ -91,3 +91,18 @@ def test_selftest_reports_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(keyring, "set_password", broken)
     ok, detail = credentials.selftest()
     assert not ok and "no backend" in detail
+
+
+def test_gmail_app_password_spaces_are_removed(conn: sqlite3.Connection) -> None:
+    """Gmail のアプリパスワードは「abcd efgh ijkl mnop」と表示される。空白を除いて保存する。"""
+    acc = accounts.add_account(
+        conn, address="me@gmail.example", password=" abcd efgh ijkl mnop ", kind="gmail"
+    )
+    assert credentials.get_password(acc.address) == "abcdefghijklmnop"
+    accounts.update_account(conn, acc.id, password="wxyz wxyz wxyz wxyz")
+    assert credentials.get_password(acc.address) == "wxyzwxyzwxyzwxyz"
+    # Gmail 以外のパスワードは、空白も含めてそのまま使う
+    other = accounts.add_account(
+        conn, address="me@smtp.example", password="pass word", kind="smtp", host="h", port=587
+    )
+    assert credentials.get_password(other.address) == "pass word"
