@@ -1,0 +1,3 @@
+<input type="hidden" name="test_mode_present" value="1">
+<label class="check"><input type="checkbox" name="test_mode" value="1" {{ 'checked' if s.test_mode == '1' or not setup_done }}> 試験モードにする</label>
+<p class="help">試験モードでは、実際には送らずに全工程（事前判定・送信の記録・レポート）を動かします。最初はこのモードで試してください。</p>

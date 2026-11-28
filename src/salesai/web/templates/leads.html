@@ -2,63 +2,73 @@
 {% block title %}リスト{% endblock %}
 {% block main %}
 <h2>リスト</h2>
-<div class="tabs">
-  <a href="/leads?sort={{ sort }}" class="{{ 'on' if not eligibility }}">すべて</a>
+{% set back_url = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+<nav class="tabs">
+  <a href="/leads?sort={{ sort }}" class="{{ 'on' if not eligibility }}">すべて<span class="count">{{ counts.values()|sum }}</span></a>
   {% for key, label in [('ok','送信対象'),('no_solicit','営業お断り'),('captcha','CAPTCHA'),('no_contact','連絡先なし'),('excluded','手動で除外')] %}
-  <a href="/leads?eligibility={{ key }}&sort={{ sort }}" class="{{ 'on' if eligibility == key }}">{{ label }} {{ counts.get(key, 0) }}</a>
+  <a href="/leads?eligibility={{ key }}&sort={{ sort }}" class="{{ 'on' if eligibility == key }}">{{ label }}<span class="count">{{ counts.get(key, 0) }}</span></a>
   {% endfor %}
-</div>
+</nav>
 <form class="panel row" method="get" action="/leads">
   <input type="hidden" name="eligibility" value="{{ eligibility }}">
-  <div><label>ターゲット区分</label><select name="category"><option value="">すべて</option>
+  <div><label for="f_category">ターゲット区分</label><select id="f_category" name="category" onchange="this.form.submit()"><option value="">すべて</option>
     {% for k, v in categories.items() %}<option value="{{ k }}" {{ 'selected' if category == k }}>{{ v }}</option>{% endfor %}</select></div>
-  <div><label>クライアント評価</label><select name="evaluation"><option value="">すべて</option><option value="none" {{ 'selected' if evaluation == 'none' }}>未評価</option>
+  <div><label for="f_eval">クライアント評価</label><select id="f_eval" name="evaluation" onchange="this.form.submit()"><option value="">すべて</option><option value="none" {{ 'selected' if evaluation == 'none' }}>未評価</option>
     {% for k, v in evals.items() %}<option value="{{ k }}" {{ 'selected' if evaluation == k }}>{{ v }}</option>{% endfor %}</select></div>
-  <div><label>並び順</label><select name="sort">
+  <div><label for="f_sort">並び順</label><select id="f_sort" name="sort" onchange="this.form.submit()">
     <option value="score" {{ 'selected' if sort == 'score' }}>営業適合スコア順</option>
     <option value="similarity" {{ 'selected' if sort == 'similarity' }}>Instagram 類似度順</option>
     <option value="id" {{ 'selected' if sort == 'id' }}>登録順</option></select></div>
-  <div><label>検索</label><input type="text" name="q" value="{{ q }}" placeholder="会社名・ドメイン"></div>
-  <div style="align-self:end"><button type="submit" class="primary">表示</button></div>
+  <div><label for="f_q">検索</label><div class="cell-row" style="flex-wrap:nowrap"><input type="search" id="f_q" name="q" value="{{ q }}" placeholder="会社名・ドメイン" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font:inherit;min-height:38px"><button type="submit" class="primary">検索</button></div></div>
 </form>
 <div class="panel">
 {% if rows %}
-<table>
-  <tr><th>会社</th><th>区分</th><th class="num">適合</th><th>適合の理由・類似性</th><th>連絡先</th><th>送信可否</th><th>クライアント評価</th><th></th></tr>
+<div class="table-wrap">
+<table class="leads">
+  <tr><th>会社</th><th>区分</th><th class="num">適合</th><th>適合の理由・規模</th><th>連絡先</th><th>送信可否</th><th>クライアント評価</th><th></th></tr>
   {% for l in rows %}
   <tr>
-    <td>{{ l.company }}{% if l.owner_name %}<br><span class="hint">{{ l.owner_name }}</span>{% endif %}<br>
+    <td style="min-width:170px;max-width:260px"><strong>{{ l.company }}</strong>{% if l.owner_name %}<br><span class="hint">{{ l.owner_name }}</span>{% endif %}<br>
       <a href="{{ l.url }}" target="_blank" rel="noopener noreferrer" class="hint">{{ l.domain }}</a>
-      {% if l.instagram_url and 'instagram.com' not in l.domain %}<br><a href="{{ l.instagram_url }}" target="_blank" rel="noopener noreferrer" class="hint">Instagram</a>{% endif %}</td>
-    <td>{{ categories.get(l.category, '') }}</td>
-    <td class="num">{{ l.fit_score if l.fit_score is not none else '未確認' }}{% if l.similarity_score is not none %}<br><span class="hint">類似 {{ l.similarity_score }}</span>{% endif %}</td>
-    <td class="hint" style="white-space:pre-wrap;max-width:320px">{{ l.fit_reason or '' }}{% if l.similarity_reason %}
-類似: {{ l.similarity_reason }}{% endif %}
-年商 {{ l.revenue or '未確認' }} / 従業員 {{ l.employees or '未確認' }} / 店舗 {{ l.stores or '未確認' }}</td>
-    <td>{{ l.email or '' }}{% if l.form_url %}<br><span class="hint">フォームあり</span>{% endif %}</td>
-    <td><span class="tag {{ 'ok' if l.eligibility == 'ok' else 'ng' }}">{{ elig_labels.get(l.eligibility, l.eligibility) }}</span>
+      {% if l.instagram_url and 'instagram.com' not in l.domain %}・<a href="{{ l.instagram_url }}" target="_blank" rel="noopener noreferrer" class="hint">Instagram</a>{% endif %}</td>
+    <td style="min-width:96px;max-width:140px">{{ categories.get(l.category, '') or '—' }}</td>
+    <td class="num"><strong style="font-size:15px">{{ l.fit_score if l.fit_score is not none else '—' }}</strong>{% if l.fit_score is none %}<br><span class="hint">未採点</span>{% endif %}{% if l.similarity_score is not none %}<br><span class="hint">類似 {{ l.similarity_score }}</span>{% endif %}</td>
+    <td class="hint" style="min-width:200px;max-width:340px"><div class="reason">{{ l.fit_reason or '' }}{% if l.similarity_reason %}
+類似: {{ l.similarity_reason }}{% endif %}</div>
+      {% set size = [] %}{% for label, v in [('年商', l.revenue), ('従業員', l.employees), ('店舗', l.stores)] %}{% if v %}{% set _ = size.append(v if v.startswith(label) else label ~ ' ' ~ v) %}{% endif %}{% endfor %}
+      <div style="margin-top:4px">{{ size|join(' / ') if size else '規模: 未確認' }}</div></td>
+    <td class="nowrap">{{ l.email or '' }}{% if l.form_url %}{% if l.email %}<br>{% endif %}<span class="tag muted">フォームあり</span>{% endif %}{% if not l.email and not l.form_url %}<span class="hint">—</span>{% endif %}</td>
+    <td style="min-width:96px"><span class="tag {{ 'ok' if l.eligibility == 'ok' else 'ng' }}">{{ elig_labels.get(l.eligibility, l.eligibility) }}</span>
       {% if l.eligibility_evidence %}<br><span class="hint">{{ l.eligibility_evidence }}</span>{% endif %}
       <br><a href="{{ l.source_url }}" target="_blank" rel="noopener noreferrer" class="hint">出典</a></td>
-    <td><form method="post" action="/leads/{{ l.id }}/eval" style="display:flex;flex-direction:column;gap:4px;min-width:150px">
+    <td><form method="post" action="/leads/{{ l.id }}/eval" class="cell-stack" hx-post="/leads/{{ l.id }}/eval" hx-trigger="change" hx-swap="none"
+        hx-on::after-request="var s=this.querySelector('.saved'); s.textContent = event.detail.successful ? '保存しました' : '保存できませんでした'; s.hidden=false; setTimeout(function(){s.hidden=true}, 2000)">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="back" value="{{ request.url.path }}?{{ request.url.query }}">
-        <select name="evaluation" onchange="this.form.submit()"><option value="">未評価</option>
+        <input type="hidden" name="back" value="{{ back_url }}">
+        <select name="evaluation" aria-label="{{ l.company }} のクライアント評価"><option value="">未評価</option>
           {% for k, v in evals.items() %}<option value="{{ k }}" {{ 'selected' if l.client_eval == k }}>{{ v }}</option>{% endfor %}</select>
-        <input type="text" name="note" value="{{ l.client_eval_note }}" placeholder="コメント" onchange="this.form.submit()">
+        <input type="text" name="note" value="{{ l.client_eval_note }}" placeholder="コメント" aria-label="{{ l.company }} へのコメント">
+        <span class="saved hint" hidden aria-live="polite"></span>
       </form></td>
     <td>{% if l.eligibility == 'ok' %}
       <form method="post" action="/leads/{{ l.id }}/exclude" onsubmit="return confirm('{{ l.company }} を送信対象から外しますか？')">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="back" value="{{ back_url }}">
         <input type="hidden" name="reason" value="手動で除外">
-        <button class="danger" type="submit">除外</button>
+        <button class="danger small" type="submit">除外</button>
       </form>{% endif %}</td>
   </tr>
   {% endfor %}
 </table>
-<div class="actions">
-  {% if page > 1 %}<a class="btn" href="/leads?eligibility={{ eligibility }}&category={{ category }}&evaluation={{ evaluation }}&sort={{ sort }}&q={{ q }}&page={{ page - 1 }}">前へ</a>{% endif %}
-  {% if has_next %}<a class="btn" href="/leads?eligibility={{ eligibility }}&category={{ category }}&evaluation={{ evaluation }}&sort={{ sort }}&q={{ q }}&page={{ page + 1 }}">次へ</a>{% endif %}
 </div>
+{% if page > 1 or has_next %}
+<div class="actions">
+  {% if page > 1 %}<a class="btn" href="/leads?eligibility={{ eligibility }}&category={{ category }}&evaluation={{ evaluation }}&sort={{ sort }}&q={{ q|urlencode }}&page={{ page - 1 }}">← 前へ</a>{% endif %}
+  <span class="hint">{{ page }} ページ目</span>
+  {% if has_next %}<a class="btn" href="/leads?eligibility={{ eligibility }}&category={{ category }}&evaluation={{ evaluation }}&sort={{ sort }}&q={{ q|urlencode }}&page={{ page + 1 }}">次へ →</a>{% endif %}
+</div>
+{% endif %}
+{% elif q or category or evaluation or eligibility %}<p class="empty">条件に合うリードがありません。<br><a class="btn" href="/leads">条件をクリア</a></p>
 {% else %}<p class="empty">リードがありません。AI に「専門家向けスクールの経営者を20件集めて」「参考アカウントに似た事業者を探して」のように指示してください。</p>{% endif %}
 </div>
 {% endblock %}

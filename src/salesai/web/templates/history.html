@@ -1,19 +1,22 @@
 {% extends "base.html" %}
 {% block title %}ロジック履歴{% endblock %}
 {% block main %}
-<h2>ロジック履歴</h2>
-<div class="panel">
-  <p>現在のバージョン: <strong>v{{ current }}</strong></p>
-  <p class="hint">以前のバージョンに戻すには、AI に「営業ロジックをバージョン N に戻して」と伝えるか、<code>salesai strategy rollback N</code> を実行してください。戻した後の下書きと送信には、戻した先の番号が付きます。</p>
-</div>
+<div class="page-head"><h2>ロジック履歴</h2><span class="tag ok">使用中 v{{ current }}</span></div>
+<p class="lead">営業ロジック（狙う相手・採点・文面の方針）を変えるたびに、バージョンが1つ増えます。以前のバージョンに戻すには、AI に「営業ロジックをバージョン N に戻して」と伝えてください（コマンドでは <code>salesai strategy rollback N</code>）。戻した後の下書きと送信には、戻した先の番号が付きます。</p>
 {% for v in items %}
-<div class="panel">
-  <h3>v{{ v.version }} {% if v.version == current %}<span class="tag ok">使用中</span>{% endif %} <span class="hint">{{ v.created_at }} / {{ (v.git_commit or '')[:8] }}</span></h3>
+<div class="panel" {{ 'style="border-color:var(--ok)"'|safe if v.version == current }}>
+  <h3>v{{ v.version }} {% if v.version == current %}<span class="tag ok">使用中</span>{% endif %}<span class="hint">{{ v.created_at|localtime }}{% if v.git_commit %} ・ {{ v.git_commit[:8] }}{% endif %}</span></h3>
   <p>{{ v.note }}</p>
   {% if v.stats %}
-  <p>送信 {{ v.stats.sent|int }} / 返信 {{ v.stats.replies|int }}（{{ '%.1f'|format(v.stats.reply_rate * 100) }}%） / 停止 {{ v.stats.unsubscribes|int }} / 不達 {{ v.stats.bounces|int }}</p>
+  <div class="stats" style="margin-top:12px">
+    <div class="stat"><span>送信</span><strong>{{ v.stats.sent|int }}</strong></div>
+    <div class="stat"><span>返信</span><strong>{{ v.stats.replies|int }}</strong><small>返信率 {{ '%.1f'|format(v.stats.reply_rate * 100) }}%</small></div>
+    <div class="stat"><span>配信停止</span><strong>{{ v.stats.unsubscribes|int }}</strong></div>
+    <div class="stat"><span>不達</span><strong>{{ v.stats.bounces|int }}</strong></div>
+  </div>
   {% else %}<p class="hint">このバージョンでの送信はまだありません。</p>{% endif %}
-  {% if v.diff %}<details><summary>変更内容</summary><pre>{{ v.diff }}</pre></details>{% endif %}
+  {% if v.diff %}<details><summary>前のバージョンからの変更内容</summary><pre class="diff-text">{% for line in v.diff.splitlines() if not line.startswith('diff --git') and not line.startswith('index ') %}{% if line.startswith('+') and not line.startswith('+++') %}<ins>{{ line }}</ins>{% elif line.startswith('-') and not line.startswith('---') %}<del>{{ line }}</del>{% elif line.startswith('@@') %}<span class="hint">{{ line }}</span>{% else %}{{ line }}{% endif %}
+{% endfor %}</pre></details>{% endif %}
 </div>
 {% endfor %}
 {% endblock %}

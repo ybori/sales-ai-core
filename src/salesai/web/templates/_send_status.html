@@ -1,0 +1,8 @@
+{% if job.running %}
+<div class="send-status" hx-get="/send/status" hx-trigger="load delay:3s" hx-swap="outerHTML">
+  <span class="spinner"></span>
+  <span>{{ '試験モードで' if job.test_mode else '' }}送信しています… 処理済み {{ done }} 件 ／ 残り {{ left }} 件。送信間隔を空けて1通ずつ送るため、時間がかかります。この画面を閉じても送信は続きます。</span>
+</div>
+{% else %}
+<div class="send-status">送信が終わりました。</div>
+{% endif %}

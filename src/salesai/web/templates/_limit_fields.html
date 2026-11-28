@@ -1,17 +1,25 @@
 <div class="row">
-  <div><label>全体の1日上限 <span class="hint">有効なアドレス数 × {{ hard_max }} 通まで（最大 {{ hard_total }} 通）</span></label>
-    <input type="number" name="daily_cap_total" min="0" max="{{ hard_total }}" value="{{ s.daily_cap_total }}"></div>
-  <div><label>送信間隔（秒） <span class="hint">{{ hard_interval }} 秒以上</span></label>
-    <input type="number" name="min_interval_seconds" min="{{ hard_interval }}" value="{{ s.min_interval_seconds }}"></div>
-  <div><label>送信時間帯（開始）</label><input type="time" name="window_start" value="{{ s.window_start }}"></div>
-  <div><label>送信時間帯（終了）</label><input type="time" name="window_end" value="{{ s.window_end }}"></div>
+  <div><label for="daily_cap_total">全体の1日上限（通）</label>
+    <input type="number" id="daily_cap_total" name="daily_cap_total" min="0" max="{{ hard_total }}" value="{{ s.daily_cap_total }}" required>
+    <p class="help">有効なアドレス数 × {{ hard_max }} 通まで（最大 {{ hard_total }} 通）</p></div>
+  <div><label for="daily_cap_forms">フォームの1日上限（件）</label>
+    <input type="number" id="daily_cap_forms" name="daily_cap_forms" min="0" max="{{ hard_forms }}" value="{{ s.daily_cap_forms }}" required>
+    <p class="help">最大 {{ hard_forms }} 件</p></div>
+  <div><label for="min_interval_seconds">送信間隔（秒）</label>
+    <input type="number" id="min_interval_seconds" name="min_interval_seconds" min="{{ hard_interval }}" value="{{ s.min_interval_seconds }}" required>
+    <p class="help">{{ hard_interval }} 秒以上</p></div>
 </div>
-<label>送信する曜日</label>
-<input type="hidden" name="window_days_present" value="1">
-<div class="days">
-  {% set days = s.window_days.split(',') %}
-  {% for i in range(7) %}<label><input type="checkbox" name="window_days" value="{{ i }}" {{ 'checked' if i|string in days }}>{{ day_names[i] }}</label>{% endfor %}
+<div class="row">
+  <div><label for="window_start">送信時間帯（開始）</label><input type="time" id="window_start" name="window_start" value="{{ s.window_start }}" required></div>
+  <div><label for="window_end">送信時間帯（終了）</label><input type="time" id="window_end" name="window_end" value="{{ s.window_end }}" required></div>
+  <div></div>
 </div>
+<fieldset style="border:0;padding:0;margin:0">
+  <legend><label style="margin-bottom:8px">送信する曜日</label></legend>
+  <input type="hidden" name="window_days_present" value="1">
+  <div class="days">
+    {% set days = s.window_days.split(',') %}
+    {% for i in range(7) %}<label><input type="checkbox" name="window_days" value="{{ i }}" {{ 'checked' if i|string in days }}>{{ day_names[i] }}</label>{% endfor %}
+  </div>
+</fieldset>
 <input type="hidden" name="timezone" value="{{ s.timezone }}">
-<input type="hidden" name="test_mode_present" value="1">
-<label><input type="checkbox" name="test_mode" value="1" {{ 'checked' if s.test_mode == '1' }}> 試験モード（実際には送らず、全工程を動かす）</label>

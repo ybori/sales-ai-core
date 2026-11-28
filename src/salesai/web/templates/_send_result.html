@@ -1,9 +1,13 @@
 {% set s = rep.summary %}
 <div class="panel">
-  <p><strong>{{ '事前判定' if rep.preview else ('試験モードで送信' if rep.dry_run else '送信') }}</strong>：対象 {{ s.candidates }} 件
-  {% for k, v in s.results.items() %}<span class="tag {{ 'ok' if k in ('sent','would_send') else 'warn' }}">{{ {'sent':'送信','would_send':'送信予定','skipped':'送らない','failed':'失敗','already_processed':'処理済み'}.get(k, k) }} {{ v }}</span> {% endfor %}</p>
-  {% if s.skip_reasons %}<p class="hint">送らない理由: {% for k, v in s.skip_reasons.items() %}{{ k }} {{ v }}件　{% endfor %}</p>{% endif %}
-  <table><tr><th>会社</th><th>結果</th><th>理由・送信元</th></tr>
-  {% for i in rep['items'] %}<tr><td>{{ i.company }}</td><td>{{ i.result }}</td><td>{% for r in i.reasons %}{{ r.rule }} {{ r.message }}<br>{% endfor %}{{ i.account }} {{ i.error }}</td></tr>{% endfor %}
-  </table>
+  <p><strong>{{ '事前判定（まだ送っていません）' if rep.preview else ('前回の送信（試験モード）' if rep.dry_run else '前回の送信') }}</strong>：対象 {{ s.candidates }} 件
+  {% for k, v in s.results.items() %}<span class="tag {{ 'ok' if k in ('sent','would_send') else 'warn' }}">{{ send_result_labels.get(k, k) }} {{ v }}</span> {% endfor %}</p>
+  {% if s.skip_reasons %}<p class="hint">送らない理由: {% for k, v in s.skip_reasons.items() %}{{ k }} {{ v }}件{{ '、' if not loop.last }}{% endfor %}</p>{% endif %}
+  {% if rep['items'] %}
+  <div class="table-wrap"><table><tr><th>会社</th><th>結果</th><th>送信元・理由</th></tr>
+  {% for i in rep['items'] %}<tr><td>{{ i.company }}</td>
+    <td><span class="tag {{ 'ok' if i.result in ('sent','would_send') else ('ng' if i.result == 'failed' else 'warn') }}">{{ send_result_labels.get(i.result, i.result) }}</span></td>
+    <td>{{ i.account }}{% for r in i.reasons %}<br><span class="hint">{{ r.rule }} {{ r.message }}</span>{% endfor %}{% if i.error %}<br><span class="hint">{{ i.error }}</span>{% endif %}</td></tr>{% endfor %}
+  </table></div>
+  {% else %}<p class="hint">承認済みの下書きはありません。</p>{% endif %}
 </div>

@@ -24,6 +24,12 @@ def client(home: Paths, conn: sqlite3.Connection) -> TestClient:
     return TestClient(app, base_url="http://127.0.0.1:8765")
 
 
+def assert_shown_error(r: Any) -> None:
+    """下書きの操作が失敗したら、同じ画面をエラーつきで表示し直す（入力は捨てない）。"""
+    assert r.status_code == 400, r.status_code
+    assert 'class="flash ng"' in r.text
+
+
 def post(client: TestClient, url: str, data: dict[str, Any] | None = None, **kw: Any) -> Any:
     return client.post(
         url, data={"csrf_token": TOKEN, **(data or {})}, follow_redirects=False, **kw
@@ -259,13 +265,13 @@ def test_reject_and_redo(client: TestClient, conn: sqlite3.Connection) -> None:
     d1 = make_draft(conn, 1)
     d2 = make_draft(conn, 2)
     r = post(client, f"/drafts/{d1['id']}/redo", {"comment": ""})
-    assert "error=" in r.headers["location"]
+    assert_shown_error(r)
     post(client, f"/drafts/{d1['id']}/redo", {"comment": "短く"})
     post(client, f"/drafts/{d2['id']}/reject")
     assert drafts.get_draft(conn, d1["id"])["status"] == "redo_requested"
     assert drafts.get_draft(conn, d2["id"])["status"] == "rejected"
     r = post(client, f"/drafts/{d1['id']}/approve")  # 再作成依頼中は承認できない
-    assert "error=" in r.headers["location"]
+    assert_shown_error(r)
     assert post(client, f"/drafts/{d1['id']}/bogus").status_code == 404
     page = client.get("/queue?status=redo_requested")
     assert "短く" in page.text
@@ -274,8 +280,11 @@ def test_reject_and_redo(client: TestClient, conn: sqlite3.Connection) -> None:
 def test_body_over_limit_cannot_be_saved(client: TestClient, conn: sqlite3.Connection) -> None:
     setup_done(conn)
     d = make_draft(conn)
-    r = post(client, f"/drafts/{d['id']}/save", {"subject": "s", "body": "あ" * 501})
-    assert "error=" in r.headers["location"]
+    r = post(client, f"/drafts/{d['id']}/save", {"subject": "新しい件名", "body": "あ" * 501})
+    assert_shown_error(r)
+    # 入力した件名と本文は消えずに残る
+    assert 'value="新しい件名"' in r.text and "あ" * 501 in r.text
+    assert drafts.get_draft(conn, d["id"])["subject"] != "新しい件名"
 
 
 def test_leads_page_and_exclude(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -412,8 +421,136 @@ def test_form_draft_in_queue(client: TestClient, conn: sqlite3.Connection) -> No
     page = client.get(f"/queue?id={d['id']}")
     assert "フォーム" in page.text and 'data-max="30"' in page.text and "署名" in page.text
     r = post(client, f"/drafts/{d['id']}/save", {"subject": "s", "body": "あ" * 31})
-    assert "error=" in r.headers["location"]  # 上限を超えたままでは保存も承認もできない
+    assert_shown_error(r)  # 上限を超えたままでは保存も承認もできない
     conn.execute("UPDATE form_maps SET char_limit = ?", (2 + reserve,))
     r = post(client, f"/drafts/{d['id']}/approve")
-    assert "error=" in r.headers["location"]
+    assert_shown_error(r)
     assert drafts.get_draft(conn, d["id"])["status"] == "draft"
+
+
+# ---- 画面の使い勝手の修正（UI 点検で見つかったもの） ------------------------------------
+
+
+def test_settings_are_saved_all_or_nothing(client: TestClient, conn: sqlite3.Connection) -> None:
+    """1つでも不正な値があれば、他の欄も保存しない（途中まで保存されない）。"""
+    setup_done(conn)
+    before = settings.get(conn, "sender_name")
+    r = post(
+        client,
+        "/setup/sender",
+        {"back": "/settings", "sender_name": "変更後", "min_interval_seconds": "10"},
+    )
+    assert "error=" in r.headers["location"]
+    assert settings.get(conn, "sender_name") == before
+
+
+def test_settings_reject_empty_sender_and_no_weekdays(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    setup_done(conn)
+    r = post(client, "/setup/sender", {"back": "/settings", "sender_name": "  "})
+    assert "error=" in r.headers["location"]
+    assert settings.get(conn, "sender_name").strip()
+    r = post(client, "/setup/sender", {"back": "/settings", "window_days_present": "1"})
+    assert "%E6%9B%9C%E6%97%A5" in r.headers["location"]  # 「曜日」を選ぶよう伝える
+    assert settings.get(conn, "window_days")
+
+
+def test_mode_only_form_says_which_mode(client: TestClient, conn: sqlite3.Connection) -> None:
+    setup_done(conn)
+    r = post(client, "/setup/sender", {"back": "/settings", "test_mode_present": "1"})
+    assert settings.get(conn, "test_mode") == "0"
+    page = client.get(r.headers["location"])
+    assert "本番モードにしました" in page.text
+
+
+def test_connection_test_with_empty_input_explains(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    r = post(client, "/setup/test", {"kind": "gmail"})
+    assert r.status_code == 200
+    assert "メールアドレスとパスワードを入力してください" in r.text
+    r = post(client, "/setup/test", {"kind": "smtp", "address": "a@b.example", "password": "x"})
+    assert "SMTP のホストとポート" in r.text
+    r = post(
+        client,
+        "/setup/test",
+        {"kind": "smtp", "address": "a@b.example", "password": "x", "host": "h", "port": "x"},
+    )
+    assert "ポート番号は数字で" in r.text
+
+
+def test_connection_errors_are_explained() -> None:
+    import smtplib
+    import socket
+
+    from salesai.connectivity import explain
+
+    assert "STARTTLS" in explain(smtplib.SMTPNotSupportedError("STARTTLS extension not supported"))
+    assert "アプリパスワード" in explain(smtplib.SMTPAuthenticationError(535, b"not accepted"))
+    assert "ホスト名とポート番号" in explain(ConnectionRefusedError(61, "refused"))
+    assert "ホスト名を確認" in explain(socket.gaierror(8, "nodename"))
+
+
+def test_queue_badge_counts_only_drafts_waiting_for_approval(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    setup_done(conn)
+    d1 = make_draft(conn, 1)
+    make_draft(conn, 2)
+    post(client, f"/drafts/{d1['id']}/approve")
+    page = client.get("/queue")
+    assert re.search(r'title="承認待ちの下書き">1<', page.text)
+    assert "承認待ち</span>" in page.text  # 状態は日本語で表示する（draft ではなく）
+
+
+def test_lead_eval_in_place_and_back_keeps_filters(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    setup_done(conn)
+    add_lead(conn, 1)
+    r = post(client, "/leads/1/eval", {"evaluation": "want"}, headers={"HX-Request": "true"})
+    assert r.status_code == 204
+    r = post(client, "/leads/1/exclude", {"back": "/leads?eligibility=ok&page=2"})
+    assert r.headers["location"].startswith("/leads?eligibility=ok&page=2")
+    # 外のサイトへは戻さない
+    r = post(client, "/leads/1/eval", {"evaluation": "no", "back": "https://evil.example/"})
+    assert r.headers["location"].startswith("/leads")
+
+
+def test_report_end_date_is_inclusive(
+    client: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """画面の終了日はその日を含む（集計には翌日 0 時を渡す）。"""
+    from salesai import report
+
+    seen: dict[str, Any] = {}
+    real = report.build
+
+    def spy(*a: Any, **kw: Any) -> Any:
+        seen.setdefault("until", kw.get("until"))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(report, "build", spy)
+    setup_done(conn)
+    page = client.get("/report?since=2026-11-28&until=2026-11-28")
+    assert page.status_code == 200 and 'value="2026-11-28"' in page.text
+    assert seen["until"].isoformat().startswith("2026-11-29T00:00")
+
+
+def test_send_status_fragment(client: TestClient, conn: sqlite3.Connection) -> None:
+    setup_done(conn)
+    r = client.get("/send/status")
+    assert r.status_code == 200 and r.headers.get("HX-Refresh") == "true"
+
+
+def test_localtime_filter() -> None:
+    assert server._localtime("2026-11-28T03:30:00+00:00") == "2026-11-28 12:30"
+    assert server._localtime("") == ""
+    assert server._localtime("not a date") == "not a date"
+
+
+def test_safe_back() -> None:
+    assert server._safe_back("/leads?q=1", "/x") == "/leads?q=1"
+    for bad in ("https://evil.example/", "//evil.example", "", None, "leads"):
+        assert server._safe_back(bad, "/x") == "/x"

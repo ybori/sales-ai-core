@@ -14,17 +14,28 @@
     <p class="ver">ロジック v{{ strategy_version }}</p>
     {% set here = request.url.path %}
     {% if not setup_done %}<a href="/setup" class="{{ 'on' if here.startswith('/setup') }}">初回セットアップ</a>{% endif %}
-    <a href="/queue" class="{{ 'on' if here.startswith('/queue') }}">承認待ち {% if counts.queue %}<span class="badge">{{ counts.queue }}</span>{% endif %}</a>
+    <a href="/queue" class="{{ 'on' if here.startswith('/queue') }}">承認待ち {% if counts.queue %}<span class="badge" title="承認待ちの下書き">{{ counts.queue }}</span>{% endif %}</a>
     <a href="/leads" class="{{ 'on' if here.startswith('/leads') }}">リスト</a>
     <a href="/report" class="{{ 'on' if here.startswith('/report') }}">レポート {% if counts.pending %}<span class="badge warn">要確認 {{ counts.pending }}</span>{% endif %}</a>
     <a href="/history" class="{{ 'on' if here.startswith('/history') }}">ロジック履歴</a>
     <a href="/settings" class="{{ 'on' if here.startswith('/settings') }}">設定</a>
+    {% if setup_done %}<span class="mode-pill mode {{ 'test' if test_mode else 'live' }}">{{ '試験モード（送信しません）' if test_mode else '本番モード' }}</span>{% endif %}
   </nav>
   <main>
-    {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
-    {% if error %}<div class="flash ng">{{ error }}</div>{% endif %}
+    {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
+    {% if error %}<div class="flash ng" role="alert">{{ error }}</div>{% endif %}
     {% block main %}{% endblock %}
   </main>
 </div>
+<script>
+// お知らせを表示したら URL から消す（再読み込みで同じお知らせが出ないように）
+(function () {
+  var u = new URL(location.href);
+  if (u.searchParams.has('msg') || u.searchParams.has('error')) {
+    u.searchParams.delete('msg'); u.searchParams.delete('error');
+    history.replaceState(null, '', u.pathname + (u.search || '') + u.hash);
+  }
+})();
+</script>
 </body>
 </html>
