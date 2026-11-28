@@ -58,7 +58,7 @@ def test_full_sales_cycle(home: Paths, capsys: pytest.CaptureFixture[str]) -> No
                 "back": "/setup",
                 "sender_name": "山田",
                 "sender_company": "テスト株式会社",
-                "sender_address": "東京都",
+                "sender_address": "東京都千代田区1-1-1",
                 "sender_contact": "03-0000-0000",
                 "min_interval_seconds": "60",
             },

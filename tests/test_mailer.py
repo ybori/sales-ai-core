@@ -183,3 +183,12 @@ def test_disconnect_during_login_is_an_auth_failure() -> None:
     with pytest.raises(smtplib.SMTPAuthenticationError):
         mailer.check_connection(cfg, smtp_factory=lambda c: fake)  # type: ignore[arg-type,return-value]
     assert fake.calls == ["quit"]
+
+
+def test_list_unsubscribe_and_local_date() -> None:
+    """配信停止の受付先を List-Unsubscribe にも入れる。日付はこの PC の時差つきで書く。"""
+    c = mailer.compose(
+        clearance(), from_addr="me@sender.example", from_name="山田", subject="件名", body="本文"
+    )
+    assert c.message["List-Unsubscribe"].startswith("<mailto:me@sender.example?subject=")
+    assert "-0000" not in c.message["Date"]

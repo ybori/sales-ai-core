@@ -45,7 +45,54 @@ class SenderInfo:
     contact: str
 
     def is_complete(self) -> bool:
-        return all(v.strip() for v in (self.name, self.company, self.address, self.contact))
+        """特定電子メール法の表示に足りる中身があるか（空でないだけでなく、形も確かめる）。"""
+        return not sender_problems(self)
+
+
+#: 電話番号（例 03-1234-5678、0471234567、(03)1234-5678）
+_PHONE_RE = re.compile(r"\d{2,4}[-‐ー−－()（）\s]{0,2}\d{2,4}[-‐ー−－()（）\s]{0,2}\d{3,4}")
+_EMAIL_IN_TEXT_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+_URL_RE = re.compile(r"https?://[^\s/]+\.[^\s]+")
+
+
+def address_problem(address: str) -> str:
+    """住所が表示に足りるか。足りなければ理由を返す（空なら問題なし）。"""
+    address = address.strip()
+    if not address:
+        return "住所が空です"
+    if len(address) < 6 or not re.search(r"\d", address):
+        return "住所は番地まで書いてください（例: 東京都千代田区丸の内1-2-3）"
+    return ""
+
+
+def contact_problem(contact: str) -> str:
+    """連絡先（苦情・お問い合わせの受付先）が表示に足りるか。"""
+    contact = contact.strip()
+    if not contact:
+        return "連絡先が空です"
+    if not (
+        _PHONE_RE.search(contact) or _EMAIL_IN_TEXT_RE.search(contact) or _URL_RE.search(contact)
+    ):
+        return (
+            "連絡先には、苦情・お問い合わせを受け付ける電話番号・メールアドレス・URL の"
+            "どれかを書いてください"
+        )
+    return ""
+
+
+def sender_problems(sender: SenderInfo) -> list[str]:
+    """固定フッター（特定電子メール法の表示）に載せる送信者情報の不足を返す。"""
+    problems = [
+        p
+        for p in (
+            "" if sender.name.strip() else "送信者名が空です",
+            "" if sender.company.strip() else "会社名（屋号）が空です",
+            address_problem(sender.address),
+            contact_problem(sender.contact),
+        )
+        if p
+    ]
+    return problems
 
 
 @dataclass(frozen=True)
@@ -186,6 +233,8 @@ def warmup_stage_for_age(age_days: int) -> int:
 
 # ---- 固定フッター（R-06） ---------------------------------------------------------------
 
+#: 送る根拠（公表されているアドレスへの送信。特定電子メール法 第3条第1項第4号）
+BASIS_NOTE = "本メールは、貴社がウェブサイト等で公表されているメールアドレス宛にお送りしています。"
 UNSUBSCRIBE_INSTRUCTION = (
     "今後このようなご連絡が不要な場合は、本メールに「配信停止」とご返信いただくか、"
     "下記の受付先までご連絡ください。以後、送信いたしません。"
@@ -201,7 +250,8 @@ def build_footer(sender: SenderInfo, optout_address: str) -> str:
         f"{sender.company}\n"
         f"{sender.name}\n"
         f"住所：{sender.address}\n"
-        f"連絡先：{sender.contact}\n"
+        f"お問い合わせ先：{sender.contact}\n"
+        f"{BASIS_NOTE}\n"
         f"{UNSUBSCRIBE_INSTRUCTION}\n"
         f"{OPTOUT_LABEL}{optout_address}\n"
     )
@@ -216,7 +266,7 @@ def build_form_footer(sender: SenderInfo) -> str:
         "\n\n"
         f"{sender.company} {sender.name}\n"
         f"住所：{sender.address}\n"
-        f"連絡先：{sender.contact}\n"
+        f"お問い合わせ先：{sender.contact}\n"
         f"{FORM_OPTOUT}\n"
     )
 
@@ -369,8 +419,10 @@ def evaluate(ctx: SendContext) -> Decision:
         reasons.append(Reason("R-05", "送信時間帯の外です"))
 
     # R-06 送信者情報（固定フッター）
-    if ctx.sender is None or not ctx.sender.is_complete():
+    if ctx.sender is None:
         reasons.append(Reason("R-06", "送信者情報（名前・会社・住所・連絡先）が未設定です"))
+    elif problems := sender_problems(ctx.sender):
+        reasons.append(Reason("R-06", "送信者情報が足りません: " + " / ".join(problems)))
 
     # R-07 同じ相手に2通目を送らない。相手は会社のドメインで判定する
     # （フリーメールなど共有のドメインは、ドメインではなくアドレスで判定する）
