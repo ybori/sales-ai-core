@@ -11,18 +11,20 @@ description: 定期実行用の手順。毎日（収集・類似アカウント�
 
 1. 診断: `uv run salesai doctor --json`。不合格があれば作業を止め、`hint` を記録して終わる。
 2. 返信の確認: check-replies の手順（`uv run salesai replies sync --json`）。返信があった相手は `uv run salesai deal set --json --data '{"lead_id": N, "status": "replied"}'` で記録する。
-3. 新規の収集と類似アカウント発掘（送信できるリードが目標の件数になるまで）:
-   1. `uv run salesai lead today --json` で今日の進み具合を見る。目標は `profile/strategy/targeting.md` の「## 毎日の収集」。
+3. 新規の収集と類似アカウント発掘（送れる枠に届くまで）:
+   1. `uv run salesai lead today --json` で、今日の目標と進み具合を見る。
+      - `capacity` は1日に送れる枠（送信の設定から決まる）、`stock` はまだ送っていない送信対象、`need` は足りない件数（メール・フォーム別）。
+      - 調べる上限は `profile/strategy/targeting.md` の「## 毎日の収集」。
    2. `done` が false のあいだ、次を繰り返す。1回に探すのは5件までにし、探すたびに 1. で確かめ直す。
-      - list-collect の手順で、区分を順に替えながら探す。
-      - 2回に1回は insta-similar の手順で、参考アカウントに似た事業者を探す。
-   3. `done` が true になったら止める（`reason` が「目標に達しました」か「調べる上限に達しました」）。
-      上限で止まったときは、送信対象にならなかった理由（`by_eligibility` の連絡先なし・営業お断り・CAPTCHA の数）を要約に書く。
+      - `need.email` が残っていれば、公開メールアドレスのある事業者を優先して探す。`need.form` だけが残っていれば、問い合わせフォームのある事業者も探す。
+      - list-collect の手順で、区分を順に替えながら探す。2回に1回は insta-similar の手順で、参考アカウントに似た事業者を探す。
+   3. `done` が true になったら止める（`reason` が「送れる枠の分だけ送信対象がそろっています」か「今日調べる上限に達しました」）。
+      上限で止まったときは、今日送信対象にならなかった理由（`by_eligibility_today` の連絡先なし・営業お断り・CAPTCHA の数）を要約に書く。
    4. テスターが件数を決めているときは、それに従う。同じ情報源を何度も探して新しい候補が出なくなったら、目標に届かなくても止める。
 5. 採点の漏れ: `uv run salesai lead list --unscored --json` で出たリードに、`profile/strategy/scoring.md` に従ってスコアを付ける（`salesai lead update`）。
 6. 文面案: draft の手順で、`--client-eval want` のリードと、スコア70点以上のリードの下書きを作る。再作成依頼があれば先に書き直す。
 7. シート反映: sheet-sync の手順で、評価を取り込んでから書き出す。
-8. 要約を残す: 集めた件数と送信対象の件数（`salesai lead today` の結果）、下書き件数、返信、エラー。「承認待ちが N 件あります」と伝える。
+8. 要約を残す: 集めた件数と、送れる枠に対する送信対象の数（`salesai lead today` の結果）、下書き件数、返信、エラー。「承認待ちが N 件あります」と伝える。
 
 ## 毎週
 

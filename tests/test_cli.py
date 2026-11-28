@@ -293,37 +293,55 @@ def test_account_detect(
     assert "判別できませんでした" in capsys.readouterr().out
 
 
-def test_lead_today_counts_against_daily_target(
+def test_lead_today_collects_up_to_send_capacity(
     home: Paths, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """今日登録したリードと送信対象の数を、毎日の収集の目標と比べる。"""
+    """送信の設定から決まる送れる枠に、まだ送っていない送信対象（在庫）が届くまでを目標にする。"""
+    from salesai import accounts, drafts, settings, strategy
     from tests.conftest import add_lead
 
     run(capsys, "init")
     conn = db.open_db(home.db)
+    # 送信アドレスなし → メールの枠は 0。フォームは設定の上限（既定20件）
+    code, out = run(capsys, "lead", "today")
+    assert out["data"]["capacity"] == {"email": 0, "form": 20}
+    settings.set_value(conn, "daily_cap_forms", "0")
+    # 登録したばかりのアドレス（慣らし1週目は10通）
+    accounts.add_account(
+        conn, address="me@sender.example", password="p", kind="smtp", host="h", port=587
+    )
     for n in range(1, 4):
         add_lead(conn, n)
     add_lead(conn, 4, no_solicit_text="営業お断り")
+    add_lead(conn, 5, email=None, email_source_url=None, form_url="https://f.example.jp/c")
     code, out = run(capsys, "lead", "today")
     d = out["data"]
-    assert code == 0 and d["added"] == 4 and d["sendable"] == 3
-    assert d["by_eligibility"] == {"ok": 3, "no_solicit": 1}
-    assert d["target"] == {"sendable": 10, "max_candidates": 40}
-    assert (d["remaining_sendable"], d["remaining_candidates"], d["done"]) == (7, 36, False)
+    assert code == 0 and d["capacity"] == {"email": 10, "form": 0}
+    assert d["stock"] == {"email": 3, "form": 1}
+    assert d["need"] == {"email": 7, "form": 0} and d["need_total"] == 7
+    assert (d["added_today"], d["sendable_today"]) == (5, 4)
+    assert (d["max_candidates"], d["remaining_candidates"], d["done"]) == (150, 145, False)
 
+    # 送った・却下したリードは在庫から外れる
+    dr = drafts.put_draft(
+        conn, {"lead_id": 1, "subject": "s", "body": "b"}, strategy.Limits(40, 500)
+    )
+    drafts.reject(conn, int(dr["id"]))
+    assert run(capsys, "lead", "today")[1]["data"]["stock"]["email"] == 2
+
+    # 全体の上限で枠が絞られ、在庫がそろえば done
+    settings.set_value(conn, "daily_cap_total", "2")
+    code, out = run(capsys, "lead", "today")
+    assert out["data"]["capacity"]["email"] == 2 and out["data"]["done"] is True
+    assert out["data"]["reason"] == "送れる枠の分だけ送信対象がそろっています"
+
+    # 調べる上限に達したら、足りなくても done
+    settings.set_value(conn, "daily_cap_total", "100")
     path = home.strategy / "targeting.md"
     path.write_text(
-        path.read_text("utf-8").replace("- 送信対象: 10 件", "- 送信対象: 3 件"), "utf-8"
+        path.read_text("utf-8").replace("- 調べる上限: 150 件", "- 調べる上限: 5 件"), "utf-8"
     )
     code, out = run(capsys, "lead", "today")
-    assert out["data"]["done"] is True and out["data"]["reason"] == "目標に達しました"
-    path.write_text(
-        path.read_text("utf-8")
-        .replace("- 送信対象: 3 件", "- 送信対象: 4 件")
-        .replace("- 調べる上限: 40 件", "- 調べる上限: 4 件"),
-        "utf-8",
-    )
-    code, out = run(capsys, "lead", "today")
-    assert out["data"]["done"] is True and out["data"]["reason"] == "調べる上限に達しました"
+    assert out["data"]["done"] is True and out["data"]["reason"] == "今日調べる上限に達しました"
     assert cli.main(["lead", "today"]) == 0
-    assert "調べる上限に達しました" in capsys.readouterr().out
+    assert "今日調べる上限に達しました" in capsys.readouterr().out

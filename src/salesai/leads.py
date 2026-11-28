@@ -625,6 +625,24 @@ def added_since(conn: sqlite3.Connection, since: datetime) -> dict[str, int]:
     return {str(r[0]): int(r[1]) for r in rows}
 
 
+def sendable_stock(conn: sqlite3.Connection) -> dict[str, int]:
+    """まだ送っていない送信対象のリードの数（メールで送れるもの・フォームだけのもの）。
+
+    送信済み・送信中・却下・送信失敗の下書きがあるリードは数えない。
+    """
+    rows = conn.execute(
+        "SELECT COALESCE(l.email, '') != '' AS has_email, COUNT(*) FROM leads l"
+        " WHERE l.eligibility = 'ok' AND NOT EXISTS ("
+        "   SELECT 1 FROM drafts d WHERE d.lead_id = l.id"
+        "   AND d.status IN ('sent', 'sending', 'rejected', 'failed'))"
+        " GROUP BY has_email"
+    ).fetchall()
+    out = {"email": 0, "form": 0}
+    for has_email, n in rows:
+        out["email" if has_email else "form"] = int(n)
+    return out
+
+
 def list_leads(
     conn: sqlite3.Connection,
     *,

@@ -50,7 +50,7 @@ AI と人の操作はすべて `salesai` コマンドを通ります（開発ド
 | `salesai doctor [--network]` | 環境の自己診断。`--network` で SMTP / IMAP への接続も確かめる |
 | `salesai lead add --data '<JSON>'` / `--input <file\|->` | リードを検証して保存（ドメインで重複排除、適格判定つき） |
 | `salesai lead list [--eligibility ok] [--without-draft] [--category A] [--source instagram] [--client-eval want\|conditional\|no\|none] [--min-score N] [--unscored] [--sort score\|similarity\|id]` | 条件でリードを取り出す |
-| `salesai lead today` | 今日新しく登録したリードの数と、そのうち送信対象の数を、営業ロジックの「毎日の収集」の目標（送信対象の件数・調べる上限）と比べて返す。`done` が true なら探すのをやめてよい |
+| `salesai lead today` | 送信の設定から1日に送れる枠（メール・フォーム）を出し、まだ送っていない送信対象（在庫）と比べて、足りない件数（`need`）を返す。今日登録した件数と、営業ロジックの「毎日の収集」の調べる上限も返す。`done` が true なら探すのをやめてよい |
 | `salesai lead update --data '{"id": N, …}'` | 調査結果（スコア・SNS・年商など）を書き足す。会社名と URL は変えられない |
 | `salesai lead feedback --data '[{"id": N, "evaluation": "営業したい", "note": "…"}]'` | シートのクライアント評価を取り込む |
 | `salesai deal set --data '{"lead_id": N, "status": "meeting_set", "next_action": "…"}'` | 返信・商談の状況を記録（none / replied / meeting_set / proposal / won / lost） |
