@@ -228,6 +228,70 @@ def email_domain(address: str) -> str:
     return address.rsplit("@", 1)[-1].strip().lower()
 
 
+#: 多くの人が共有するメールのドメイン（フリーメール・携帯会社・プロバイダー）。
+#: R-07（同じ相手に2通目を送らない）は、これらのドメインではドメインではなくアドレスで判定する。
+#: ドメインで判定すると、Gmail の事業者に1通送っただけで、
+#: Gmail を使う他の事業者すべてに送れなくなるため。
+SHARED_MAIL_DOMAINS: frozenset[str] = frozenset(
+    {
+        # フリーメール
+        "gmail.com",
+        "googlemail.com",
+        "yahoo.co.jp",
+        "ymail.ne.jp",
+        "yahoo.com",
+        "icloud.com",
+        "me.com",
+        "mac.com",
+        "outlook.com",
+        "outlook.jp",
+        "hotmail.com",
+        "hotmail.co.jp",
+        "live.com",
+        "live.jp",
+        "msn.com",
+        "aol.com",
+        "zohomail.com",
+        "proton.me",
+        "protonmail.com",
+        "gmx.com",
+        # 携帯会社
+        "docomo.ne.jp",
+        "ezweb.ne.jp",
+        "au.com",
+        "softbank.ne.jp",
+        "i.softbank.jp",
+        "ymobile.ne.jp",
+        "rakumail.jp",
+        # プロバイダー（サブドメインを含む）
+        "nifty.com",
+        "biglobe.ne.jp",
+        "so-net.ne.jp",
+        "ocn.ne.jp",
+        "plala.or.jp",
+        "odn.ne.jp",
+        "dion.ne.jp",
+        "excite.co.jp",
+    }
+)
+
+
+def is_shared_mail_domain(domain: str) -> bool:
+    domain = domain.strip().lower()
+    return any(domain == d or domain.endswith("." + d) for d in SHARED_MAIL_DOMAINS)
+
+
+def recipient_key(address: str) -> str:
+    """R-07 で「同じ相手」とみなすための鍵。
+
+    会社のドメインならドメイン（同じ会社の別のアドレスにも2通目を送らない）。
+    フリーメールなど多くの人が共有するドメインなら、アドレスそのもの。
+    """
+    address = address.strip().lower()
+    domain = email_domain(address)
+    return address if is_shared_mail_domain(domain) else domain
+
+
 def is_valid_email(address: str) -> bool:
     return bool(_EMAIL_RE.match(address))
 
@@ -308,9 +372,11 @@ def evaluate(ctx: SendContext) -> Decision:
     if ctx.sender is None or not ctx.sender.is_complete():
         reasons.append(Reason("R-06", "送信者情報（名前・会社・住所・連絡先）が未設定です"))
 
-    # R-07 同じドメインに2通目を送らない
-    if domains & ctx.sent_domains:
-        reasons.append(Reason("R-07", "このドメインにはすでに送信しています"))
+    # R-07 同じ相手に2通目を送らない。相手は会社のドメインで判定する
+    # （フリーメールなど共有のドメインは、ドメインではなくアドレスで判定する）
+    keys = {k for k in (recipient_key(recipient) if recipient else "", lead_domain) if k}
+    if keys & ctx.sent_domains:
+        reasons.append(Reason("R-07", "この相手（同じドメインかアドレス）にはすでに送信しています"))
 
     # R-08 送信間隔
     interval = effective_min_interval(ctx.min_interval_seconds)
