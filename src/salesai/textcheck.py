@@ -18,13 +18,28 @@ NO_SOLICIT_PATTERNS = (
     r"特定電子メール[^。\n]{0,30}(拒否|お断り)",
 )
 _NO_SOLICIT_RE = re.compile("|".join(NO_SOLICIT_PATTERNS))
+#: 見つけた語句の直後がこれなら、表示が「ない」ことを書いた文として扱う
+#: （例「営業お断りの表記は確認されなかった」「営業お断り表示：なし」）。同じ文の中だけを見る
+_NEGATED_RE = re.compile(
+    r"^[^。\n]{0,16}?(なし|無し|ない|無い|なかった|ありません|ませんでした|見当たら|見つから|"
+    r"確認され(ず|な)|確認でき(ず|な)|未確認|記載は?(なし|ない))"
+)
+#: 見つけた語句の直前がこれなら、表示が「ない」ことを書いた文として扱う（例「有無：なし」）
+_NEGATED_BEFORE_RE = re.compile(r"(有無|なし|無し)[\s:：、]*$")
 
 
 def detect_no_solicit(*texts: str) -> str | None:
-    """営業お断りの表記を探し、見つかった文言を返す。"""
+    """営業お断りの表記を探し、見つかった文言を返す。
+
+    「営業お断りの表記はない」のように、表示がないことを書いた文は拾わない。
+    """
     for t in texts:
-        m = _NO_SOLICIT_RE.search(t or "")
-        if m:
+        t = t or ""
+        for m in _NO_SOLICIT_RE.finditer(t):
+            after = t[m.end() : m.end() + 24]
+            before = t[max(0, m.start() - 8) : m.start()]
+            if _NEGATED_RE.match(after) or _NEGATED_BEFORE_RE.search(before):
+                continue
             start = max(0, m.start() - 20)
             return t[start : m.end() + 20].strip()
     return None

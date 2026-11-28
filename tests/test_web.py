@@ -275,6 +275,8 @@ def test_reject_and_redo(client: TestClient, conn: sqlite3.Connection) -> None:
     assert post(client, f"/drafts/{d1['id']}/bogus").status_code == 404
     page = client.get("/queue?status=redo_requested")
     assert "短く" in page.text
+    assert "<title>再作成依頼中 — 営業AI</title>" in page.text  # 見出しは開いているタブの名前
+    assert "<h2>却下</h2>" in client.get("/queue?status=rejected").text
 
 
 def test_body_over_limit_cannot_be_saved(client: TestClient, conn: sqlite3.Connection) -> None:

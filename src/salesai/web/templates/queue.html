@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}承認待ち{% endblock %}
+{% block title %}{{ draft_status_labels.get(status, '承認待ち') }}{% endblock %}
 {% block main %}
-<div class="page-head"><h2>承認待ち</h2><span class="mode {{ 'test' if test_mode else 'live' }}">{{ '試験モード' if test_mode else '本番モード' }}</span></div>
+<div class="page-head"><h2>{{ draft_status_labels.get(status, '承認待ち') }}</h2><span class="mode {{ 'test' if test_mode else 'live' }}">{{ '試験モード' if test_mode else '本番モード' }}</span></div>
 <nav class="tabs">
   {% for key, label in [('draft','承認待ち'),('approved','承認済み（送信待ち）'),('redo_requested','再作成依頼中'),('rejected','却下'),('failed','送信失敗'),('sent','送信済み')] %}
   <a href="/queue?status={{ key }}" class="{{ 'on' if status == key }}">{{ label }}<span class="count">{{ tabs[key] }}</span></a>
