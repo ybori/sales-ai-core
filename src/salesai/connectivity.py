@@ -16,8 +16,10 @@ def explain(e: Exception) -> str:
     low = text.lower()
     if name == "SMTPAuthenticationError" or "authentication" in low or "login" in low:
         why = (
-            "ログインできませんでした。メールアドレスとパスワードを確認してください"
-            "（Gmail は通常のパスワードではなくアプリパスワードが必要です）"
+            "ログインを断られました。メールアドレスとパスワードを確認してください。"
+            "Gmail は通常のパスワードでは使えず、2段階認証をオンにしてから作る"
+            "「アプリパスワード」（16文字）が必要です。会社の Google Workspace では、"
+            "管理者がアプリパスワードや IMAP を禁止していることがあります"
         )
     elif "starttls" in low:
         why = (

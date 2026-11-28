@@ -106,7 +106,14 @@ def check_connection(config: SmtpConfig, smtp_factory: SmtpFactory | None = None
     client = (smtp_factory or _connect)(config)
     try:
         if config.security != "plain" or config.password:
-            client.login(config.username, config.password)
+            try:
+                client.login(config.username, config.password)
+            except smtplib.SMTPServerDisconnected as e:
+                # Gmail は誤ったパスワードに対して、エラーを返さずに接続を切る。
+                # 接続そのものはできているので、ログインを断られたものとして扱う
+                raise smtplib.SMTPAuthenticationError(
+                    535, b"server closed the connection during login"
+                ) from e
     finally:
         try:
             client.quit()

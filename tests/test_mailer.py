@@ -169,3 +169,17 @@ def test_connect_selects_transport(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_password_not_in_repr() -> None:
     cfg = mailer.SmtpConfig("h", 465, "ssl", "u", "secret-pass")
     assert "secret-pass" not in repr(cfg)
+
+
+def test_disconnect_during_login_is_an_auth_failure() -> None:
+    """Gmail は誤ったパスワードに対して接続を切る。接続テストではログインの失敗として扱う。"""
+
+    class Dropping(FakeSmtp):
+        def login(self, user: str, password: str) -> None:
+            raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+
+    fake = Dropping()
+    cfg = mailer.SmtpConfig("h", 465, "ssl", "u", "p")
+    with pytest.raises(smtplib.SMTPAuthenticationError):
+        mailer.check_connection(cfg, smtp_factory=lambda c: fake)  # type: ignore[arg-type,return-value]
+    assert fake.calls == ["quit"]

@@ -370,7 +370,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                     enabled=True,
                     created_at=datetime.now().astimezone(),
                 )
-                password = f["password"]
+                password = accounts_mod.normalize_password(f["kind"], f["password"])
             ok, detail = connectivity.check_smtp(acc, password)
             results.append(("送信（SMTP）", ok, detail))
             if acc.imap_host:
