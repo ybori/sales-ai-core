@@ -405,6 +405,23 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         )
         return HTMLResponse(f'<ul class="test-result">{rows}</ul>')
 
+    @app.post("/settings/account/{account_id}/self_test", response_class=HTMLResponse)
+    def account_self_test(
+        account_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        """送信アドレス自身にテストメールを1通送る（見た目と届き方の確認）。"""
+        try:
+            out = sender.send_self_test(conn, account_id, clock=clock)
+        except SalesAIError as e:
+            text = f'<li class="ng">テスト送信: 失敗 — {html.escape(_error_text(e))}</li>'
+        else:
+            text = (
+                f'<li class="ok">テスト送信: 成功 — {html.escape(out["to"])} に送りました。'
+                "受信トレイ（迷惑メールのフォルダも）で、届き方と末尾の表示を確かめてください"
+                f"（今日 {out['sent_today']}/{rules.SELF_TEST_MAX_PER_DAY} 通目）</li>"
+            )
+        return HTMLResponse(f'<ul class="test-result">{text}</ul>')
+
     # ---- 承認待ち ----------------------------------------------------------------------
 
     def _limits() -> strategy.Limits:

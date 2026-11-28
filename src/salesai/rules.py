@@ -177,7 +177,7 @@ _TOKEN = object()
 
 @dataclass(frozen=True)
 class Clearance:
-    """固定ルールを通ったことの証明。evaluate() だけが作る。"""
+    """固定ルールを通ったことの証明。evaluate() と clear_self_test() だけが作る。"""
 
     draft_id: int
     #: メールの送信元アカウント。フォームでは None
@@ -344,6 +344,35 @@ def recipient_key(address: str) -> str:
 
 def is_valid_email(address: str) -> bool:
     return bool(_EMAIL_RE.match(address))
+
+
+#: 自分宛てのテスト送信は、1アドレス1日この通数まで
+SELF_TEST_MAX_PER_DAY = 3
+
+
+def clear_self_test(account_id: int, address: str, sender: SenderInfo, sent_today: int) -> Decision:
+    """送信アドレス自身に1通だけ送るテスト（見た目と届き方の確認）を判定する。
+
+    宛先は送信アドレス自身に固定する（営業先には送れない）。固定フッターは営業のメールと同じものを付ける。
+    """
+    reasons: list[Reason] = []
+    problems = sender_problems(sender)
+    if problems:
+        reasons.append(Reason("R-06", "送信者情報が足りません: " + " / ".join(problems)))
+    if sent_today >= SELF_TEST_MAX_PER_DAY:
+        reasons.append(
+            Reason("R-04", f"自分宛てのテスト送信は、1日 {SELF_TEST_MAX_PER_DAY} 通までです")
+        )
+    if reasons:
+        return Decision(tuple(reasons), None)
+    clearance = Clearance(
+        draft_id=0,
+        account_id=account_id,
+        recipient=address,
+        footer=build_footer(sender, address),
+        _token=_TOKEN,
+    )
+    return Decision((), clearance)
 
 
 def evaluate(ctx: SendContext) -> Decision:

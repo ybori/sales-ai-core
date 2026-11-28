@@ -398,3 +398,53 @@ def test_r07_reads_old_records_of_shared_domains_per_address(
     report = run(ready, clock)
     assert results(report) == ["sent", "skipped"]
     assert report.items[1].reasons[0]["rule"] == "R-07"
+
+
+def test_self_test_goes_only_to_the_account_itself(
+    ready: sqlite3.Connection, smtp: DummySmtp, clock: FakeClock
+) -> None:
+    acc = accounts.list_accounts(ready)[0]
+    add_approved_draft(ready, 1)  # 承認済みの営業メールがあっても、テスト送信では送らない
+    out = sender.send_self_test(ready, acc.id, clock=clock, password_lookup=lambda a: PW)
+    assert out["to"] == USER and out["sent_today"] == 1
+    assert len(smtp.messages) == 1
+    msg = smtp.messages[0]
+    assert msg.rcpt_tos == [USER]
+    assert msg.message["Subject"] == sender.SELF_TEST_SUBJECT
+    body = msg.message.get_content()
+    assert rules.BASIS_NOTE in body and "配信停止の受付先" in body  # 営業と同じ固定フッター
+    assert str(msg.message["List-Unsubscribe"]).startswith(f"<mailto:{USER}")
+    # 送信の記録・レポートには数えない
+    assert ready.execute("SELECT COUNT(*) FROM sends").fetchone()[0] == 0
+    assert drafts.get_draft(ready, 1)["status"] == "approved"
+
+
+def test_self_test_limits_and_errors(
+    ready: sqlite3.Connection, smtp: DummySmtp, clock: FakeClock
+) -> None:
+    from salesai.errors import SalesAIError
+
+    acc = accounts.list_accounts(ready)[0]
+    for _ in range(rules.SELF_TEST_MAX_PER_DAY):
+        sender.send_self_test(ready, acc.id, clock=clock, password_lookup=lambda a: PW)
+    with pytest.raises(SalesAIError) as e:
+        sender.send_self_test(ready, acc.id, clock=clock, password_lookup=lambda a: PW)
+    assert e.value.code == "self_test_blocked" and "1日" in e.value.hint
+    assert len(smtp.messages) == rules.SELF_TEST_MAX_PER_DAY
+    clock.advance(86400 + 1)  # 翌日はまた送れる
+    with pytest.raises(SalesAIError) as e:
+        sender.send_self_test(ready, acc.id, clock=clock, password_lookup=lambda a: None)
+    assert e.value.code == "password_missing"
+    with pytest.raises(SalesAIError) as e:
+        sender.send_self_test(ready, acc.id, clock=clock, password_lookup=lambda a: "wrong")
+    assert e.value.code == "self_test_failed" and e.value.hint
+
+
+def test_self_test_needs_sender_info(conn: sqlite3.Connection, smtp: DummySmtp) -> None:
+    from salesai.errors import SalesAIError
+
+    acc = add_account(conn, smtp)
+    with pytest.raises(SalesAIError) as e:
+        sender.send_self_test(conn, acc.id, password_lookup=lambda a: PW)
+    assert e.value.code == "self_test_blocked"
+    assert "送信者情報" in e.value.hint and not smtp.messages

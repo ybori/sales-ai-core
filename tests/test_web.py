@@ -645,3 +645,31 @@ def test_sender_info_placeholders_are_rejected(
         r = post(client, "/setup/sender", {"back": "/settings", key: value})
         assert "error=" in r.headers["location"]
         assert settings.get(conn, key) != value
+
+
+def test_self_test_button(
+    client: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from salesai import accounts, sender
+    from salesai.errors import SalesAIError
+
+    setup_done(conn)
+    acc = accounts.list_accounts(conn)[0]
+    page = client.get("/settings").text
+    assert f"/settings/account/{acc.id}/self_test" in page and "自分宛てにテスト送信" in page
+    calls: list[int] = []
+
+    def fake(conn: object, account_id: int, **kw: object) -> dict[str, object]:
+        calls.append(account_id)
+        return {"to": acc.address, "message_id": "<x@y>", "sent_today": 1}
+
+    monkeypatch.setattr(sender, "send_self_test", fake)
+    r = post(client, f"/settings/account/{acc.id}/self_test")
+    assert "成功" in r.text and acc.address in r.text and calls == [acc.id]
+
+    def blocked(conn: object, account_id: int, **kw: object) -> dict[str, object]:
+        raise SalesAIError("self_test_blocked", "テストメールを送れません", hint="1日 3 通まで")
+
+    monkeypatch.setattr(sender, "send_self_test", blocked)
+    r = post(client, f"/settings/account/{acc.id}/self_test")
+    assert "失敗" in r.text and "3 通まで" in r.text

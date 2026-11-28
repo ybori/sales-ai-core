@@ -356,3 +356,14 @@ def test_footer_shows_basis_and_inquiry_contact() -> None:
     footer = rules.build_footer(SENDER, "me@sender.example")
     assert "お問い合わせ先：03-0000-0000" in footer and rules.BASIS_NOTE in footer
     assert "お問い合わせ先：" in rules.build_form_footer(SENDER)
+
+
+def test_self_test_clearance() -> None:
+    ok = rules.clear_self_test(1, "me@sender.example", SENDER, 0)
+    assert ok.allowed and ok.clearance is not None
+    assert ok.clearance.recipient == "me@sender.example" and ok.clearance.draft_id == 0
+    assert ok.clearance.footer == rules.build_footer(SENDER, "me@sender.example")
+    over = rules.clear_self_test(1, "me@sender.example", SENDER, rules.SELF_TEST_MAX_PER_DAY)
+    assert [r.rule for r in over.reasons] == ["R-04"] and over.clearance is None
+    empty = rules.SenderInfo("", "", "", "")
+    assert [r.rule for r in rules.clear_self_test(1, "a@b.jp", empty, 0).reasons] == ["R-06"]

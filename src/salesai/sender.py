@@ -20,10 +20,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from salesai import accounts as accounts_mod
-from salesai import credentials, formfill, formmap, mailer, rules
+from salesai import connectivity, credentials, formfill, formmap, mailer, rules
 from salesai import settings as settings_mod
 from salesai.clock import Clock, iso, parse_iso, system_clock
 from salesai.db import audit
+from salesai.errors import SalesAIError
 
 Sleeper = Callable[[float], None]
 PasswordLookup = Callable[[str], str | None]
@@ -605,3 +606,78 @@ def resolve_pending(
         now=system_clock(),
     )
     audit(conn, actor, "send.resolve_pending", str(send_id), "sent" if delivered else "failed")
+
+
+SELF_TEST_SUBJECT = "【テスト送信】営業AI からの確認用のメール"
+SELF_TEST_BODY = (
+    "営業AI の送信テストです。このメールは、登録した送信アドレス自身にだけ送っています。\n\n"
+    "確かめてほしいこと:\n"
+    "- 迷惑メールのフォルダではなく、受信トレイに届いているか\n"
+    "- 差出人の名前と、末尾の送信者情報（会社名・名前・住所・お問い合わせ先）が正しいか\n"
+    "- 配信停止の案内と受付先が載っているか\n\n"
+    "営業先へのメールも、この末尾の表示を付けて送ります。"
+)
+
+
+def send_self_test(
+    conn: sqlite3.Connection,
+    account_id: int,
+    *,
+    clock: Clock = system_clock,
+    password_lookup: PasswordLookup = credentials.get_password,
+    smtp_factory: mailer.SmtpFactory | None = None,
+) -> dict[str, Any]:
+    """送信アドレス自身に、営業のメールと同じ形のテストメールを1通送る。
+
+    送信の記録（レポート・上限・慣らし）には数えない。監査ログには残す。試験モードでも実際に送る
+    （宛先が自分だけなので）。送れないときは SalesAIError を投げる。
+    """
+    account = accounts_mod.get_account(conn, account_id)
+    cfg = settings_mod.load_send_settings(conn)
+    now = clock()
+    day_start = iso(now - timedelta(days=1))
+    sent_today = int(
+        conn.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'account.self_test'"
+            " AND target = ? AND created_at > ?",
+            (str(account.id), day_start),
+        ).fetchone()[0]
+    )
+    decision = rules.clear_self_test(account.id, account.address, cfg.sender, sent_today)
+    if decision.clearance is None:
+        raise SalesAIError(
+            "self_test_blocked",
+            "テストメールを送れません",
+            hint=" / ".join(r.message for r in decision.reasons),
+        )
+    password = password_lookup(account.address)
+    if password is None:
+        raise SalesAIError(
+            "password_missing",
+            f"{account.address} のパスワードがキーチェーンにありません",
+            hint="管理画面の「設定」で、このアドレスのパスワードを登録し直してください",
+        )
+    composed = mailer.compose(
+        decision.clearance,
+        from_addr=account.address,
+        from_name=f"{cfg.sender.company} {cfg.sender.name}".strip(),
+        subject=SELF_TEST_SUBJECT,
+        body=SELF_TEST_BODY,
+    )
+    config = mailer.SmtpConfig(
+        host=account.host,
+        port=account.port,
+        security=account.security,
+        username=account.address,
+        password=password,
+    )
+    try:
+        mailer.deliver(
+            decision.clearance, composed, config, dry_run=False, smtp_factory=smtp_factory
+        )
+    except Exception as e:
+        raise SalesAIError(
+            "self_test_failed", "テストメールを送れませんでした", hint=connectivity.explain(e)
+        ) from e
+    audit(conn, "user", "account.self_test", str(account.id), "", now=now)
+    return {"to": account.address, "message_id": composed.message_id, "sent_today": sent_today + 1}
