@@ -30,6 +30,11 @@ DEFAULTS: dict[str, str] = {
     "timezone": "Asia/Tokyo",
     "test_mode": "0",
     "strategy_version": "0",
+    #: 定期実行のオン・オフ（管理画面のスイッチ）。オフなら routine は何もせずに終わる
+    "routine_enabled": "1",
+    #: AI ツールの定期実行機能に登録した内容（例「毎日 9:00 に毎日の営業作業」）。空なら未登録
+    "routine_schedule": "",
+    "routine_registered_at": "",
 }
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -94,6 +99,10 @@ def validate(key: str, value: str) -> str:
         if not days or any(d < 0 or d > 6 for d in days):
             raise ValidationError("invalid_days", "曜日は 0（月）〜6（日）をカンマ区切りで")
         return ",".join(str(d) for d in days)
+    if key == "routine_enabled":
+        if value not in ("0", "1"):
+            raise ValidationError("invalid_bool", "routine_enabled は 0 か 1 です")
+        return value
     if key == "test_mode":
         if value not in ("0", "1"):
             raise ValidationError("invalid_bool", "test_mode は 0 か 1 です")

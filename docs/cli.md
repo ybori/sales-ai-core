@@ -65,6 +65,7 @@ AI と人の操作はすべて `salesai` コマンドを通ります（開発ド
 | `salesai strategy validate` / `commit --note` / `rollback <N>` / `list` | 営業ロジックの検査と版管理 |
 | `salesai account add --address … [--kind gmail\|smtp] [--password-stdin]` / `list` / `enable` / `disable` | 送信アドレス（通常は管理画面で登録する） |
 | `salesai account detect --address …` | メールアドレスからメールサービスを判別し、SMTP / IMAP の設定とパスワードの案内を返す（管理画面の自動入力と同じ）。パスワードは扱わない |
+| `salesai routine start [--kind daily\|weekly\|monthly]` / `finish --run-id N [--status done\|stopped] [--summary …]` / `register --schedule …` / `status` | 定期実行のオン・オフの確認と実行の記録。`start` の `run` が false なら何もせずに終わる。オン・オフは管理画面の「設定」で切り替える |
 | `salesai ui [--port 8765]` | 管理画面を 127.0.0.1 で起動してブラウザで開く |
 | `salesai export-logs` | 伏せ字済みの診断ファイルを `data/exports/` に書き出す |
 | `salesai backup` | DB の控えを `data/backups/` に取る |

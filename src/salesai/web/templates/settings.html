@@ -9,6 +9,30 @@
   {% include "_mode_field.html" %}
   <div class="actions"><button type="submit">モードを保存</button></div>
 </form>
+<div class="panel {{ 'warn' if routine.overdue or not routine.registered }}" id="routine">
+  <h3>定期実行 <span class="tag {{ 'ok' if routine.enabled and routine.registered else ('muted' if not routine.enabled else 'warn') }}">{{ ('オン' if routine.registered else '未登録') if routine.enabled else 'オフ' }}</span></h3>
+  <p class="hint" style="margin-bottom:8px">毎日のリスト収集・文面案・返信の確認などを、AI ツールの定期実行機能が自動で行います。承認と本番の送信は行いません。</p>
+  <dl class="facts" style="margin-bottom:12px">
+    <dt>登録した内容</dt><dd>{% if routine.registered %}{{ routine.schedule }} <span class="hint">（{{ routine.registered_at|localtime }} に登録）</span>{% else %}未登録。AI に「セットアップして」と伝えると登録します{% endif %}</dd>
+    <dt>最後に完了</dt><dd>{{ routine.last_daily_done|localtime if routine.last_daily_done else 'まだありません' }}</dd>
+  </dl>
+  {% if routine.overdue %}<p class="notice">毎日の定期実行が2日以上完了していません。AI ツールの定期実行の設定と、PC が起動しているかを確かめてください。</p>{% endif %}
+  <form method="post" action="/settings/routine" class="actions" style="margin-top:0">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if routine.enabled %}<input type="hidden" name="action" value="disable"><button type="submit">定期実行をオフにする</button>
+    <span class="hint">オフの間、定期実行は何もせずに終わります（AI ツール側の登録はそのまま）</span>
+    {% else %}<input type="hidden" name="action" value="enable"><button type="submit" class="primary">定期実行をオンにする</button>{% endif %}
+  </form>
+  {% if routine.runs %}
+  <details style="margin-top:16px"><summary>最近の実行（{{ routine.runs|length }} 件）</summary>
+    <div class="table-wrap"><table><tr><th>開始</th><th>種類</th><th>状態</th><th>要約</th></tr>
+    {% for r in routine.runs %}<tr><td class="nowrap">{{ r.started_at|localtime }}</td><td>{{ r.kind_label }}</td>
+      <td><span class="tag {{ 'ok' if r.status == 'done' else ('ng' if r.status == 'stopped' else 'muted') }}">{{ r.status_label }}</span></td>
+      <td class="hint" style="white-space:pre-wrap">{{ r.summary }}</td></tr>{% endfor %}
+    </table></div>
+  </details>
+  {% endif %}
+</div>
 <form method="post" action="/setup/sender" class="panel">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="back" value="/settings">

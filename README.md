@@ -64,12 +64,12 @@ Claude Code と Codex のどちらから呼んでも同じ結果になります�
 
 | AI への指示の例 | スキル（`skills/`） | 呼ぶコマンド |
 | --- | --- | --- |
-| セットアップして | setup | `init` `doctor` `ui` |
+| セットアップして | setup | `init` `doctor` `routine register` `ui`（定期実行の登録まで一括） |
 | このアドレスの設定方法を教えて | mail-setup | `account detect` |
 | 〇〇を20件集めて | list-collect | `lead add` `lead update` |
 | 参考アカウントに似た人を探して | insta-similar | `lead add`（`source: instagram`） |
 | シートに反映して / 評価を取り込んで | sheet-sync | `sheet export` `lead feedback` |
-| （定期タスク）毎日の営業作業をして | routine | 上のスキルを順に。承認と本番送信はしない |
+| （定期タスク）毎日の営業作業をして | routine | `routine start` → 上のスキルを順に → `routine finish`。管理画面でオフなら何もしない。承認と本番送信はしない |
 | 文面を作って / 書き直して | draft | `lead list` `draft list` `draft put` |
 | 送信して | send | `send --preview` → `send`（`--channel email/form`） |
 | フォームの対応表を作って | form-map | `form map-put` |
