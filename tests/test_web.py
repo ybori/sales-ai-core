@@ -624,3 +624,12 @@ def test_auto_send_switch_and_sent_tab(client: TestClient, conn: sqlite3.Connect
     assert "自動チェックで止まりました" in client.get(f"/queue?id={d3['id']}").text
     post(client, "/settings/auto_send", {"action": "disable"})
     assert autosend.enabled(conn) is False
+
+
+def test_queue_reminds_to_register_routine(client: TestClient, conn: sqlite3.Connection) -> None:
+    from salesai import routine
+
+    setup_done(conn)
+    assert "「セットアップして」と伝えると登録されます" in client.get("/queue").text
+    routine.register(conn, "毎日 9:00 に毎日の営業作業")
+    assert "「セットアップして」と伝えると登録されます" not in client.get("/queue").text

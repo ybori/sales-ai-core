@@ -127,3 +127,25 @@ def test_launch_files_exist_and_are_executable() -> None:
     for ps1 in (root / "scripts").glob("*.ps1"):
         # Windows PowerShell 5.1 が日本語を正しく読めるよう、UTF-8 の BOM 付きで保存する
         assert ps1.read_bytes().startswith(b"\xef\xbb\xbf"), ps1
+
+
+def test_admin_screen_reminds_to_register_routine(home: Paths) -> None:
+    """定期実行が未登録なら、メニューの 2 で「セットアップして」を案内する。"""
+    from salesai import db, routine
+
+    code, r = run(home, ["2", "0"])
+    assert code == 0 and "セットアップして" in r.text
+    conn = db.open_db(home.db)
+    routine.register(conn, "毎日 9:00 に毎日の営業作業")
+    conn.close()
+    code, r = run(home, ["2", "0"])
+    assert code == 0 and "セットアップして" not in r.text  # 登録済みなら出さない
+
+
+def test_update_scripts_do_not_wait_for_login() -> None:
+    """ログイン情報がなくても更新が止まらず、GitHub Desktop の Pull を案内する。"""
+    root = Path(__file__).resolve().parents[1]
+    for name in ("update.sh", "update.ps1"):
+        text = (root / "scripts" / name).read_text(encoding="utf-8")
+        assert "GIT_TERMINAL_PROMPT" in text and "Pull origin" in text, name
+        assert "uv run salesai init" in text, name  # 取得できなくても残りの準備は行う

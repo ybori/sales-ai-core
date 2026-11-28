@@ -218,6 +218,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             "setup_done": settings_mod.setup_complete(conn),
             "test_mode": settings_mod.get(conn, "test_mode") == "1",
             "auto_send": settings_mod.get(conn, "auto_send") == "1",
+            "routine_registered": bool(settings_mod.get(conn, "routine_schedule")),
             "strategy_version": strategy.current_version(conn),
         }
         base.update(ctx)

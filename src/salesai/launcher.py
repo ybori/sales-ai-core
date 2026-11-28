@@ -62,6 +62,23 @@ def prepare(paths: Paths) -> None:
     deploy_skills(paths)
 
 
+ROUTINE_HINT = (
+    "毎日の作業（リスト収集・文面案・返信の確認など）の定期実行が、まだ登録されていません。\n"
+    "このフォルダを Claude Code か Codex で開き、「セットアップして」と伝えると登録されます。"
+)
+
+
+def routine_registered(paths: Paths) -> bool:
+    """定期実行（AI ツールの定期タスク）が登録済みか。"""
+    from salesai import settings
+
+    conn = db.open_db(paths.db)
+    try:
+        return bool(settings.get(conn, "routine_schedule"))
+    finally:
+        conn.close()
+
+
 def _serve(paths: Paths, port: int) -> None:
     from salesai.web import server
 
@@ -138,6 +155,8 @@ def run(
             serve(demo, port)
         elif picked == "2":
             port = free_port()
+            if not routine_registered(real):
+                say(ROUTINE_HINT)
             say("営業AI の管理画面を開きます。終わるときは、この画面で Ctrl+C を押してください。")
             serve(real, port)
         elif picked == "3":
