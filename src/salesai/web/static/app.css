@@ -180,3 +180,17 @@ table.breakdown th:first-child, table.breakdown td:first-child { width: 34%; }
   main { padding: 16px; }
   .panel { padding: 16px; }
 }
+
+/* メール設定の案内（初回セットアップ・送信アドレスの追加） */
+.detect-out.guide { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 4px 0 12px; }
+.guide-head { margin: 0 0 6px; }
+.guide-head.ok strong { color: var(--ok); }
+.guide-head.ng strong, .guide-warn { color: var(--ng); }
+.guide-sub { margin: 10px 0 4px; font-weight: 600; }
+.guide-steps { margin: 4px 0 8px; padding-left: 1.4em; line-height: 1.7; }
+.guide-steps li { margin-bottom: 6px; }
+.guide-steps .btn, .guide-troubles .btn, .next-try .btn { margin-left: 6px; vertical-align: baseline; }
+.guide-troubles { margin-top: 6px; }
+.guide-troubles ul, .next-try ul { margin: 6px 0 0; padding-left: 1.2em; line-height: 1.6; }
+.guide-troubles li, .next-try li { margin-bottom: 8px; }
+.next-try { margin-top: 8px; padding: 10px 14px; border-radius: 8px; background: var(--warn-weak); }

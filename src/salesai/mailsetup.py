@@ -23,6 +23,34 @@ DNS_TIMEOUT = 3.0
 
 
 @dataclass(frozen=True)
+class Step:
+    """登録の前にすること（画面に番号付きで出す）。url があればそのページを開くボタンを付ける。"""
+
+    text: str
+    url: str = ""
+    link_label: str = ""
+
+
+#: Trouble.when の値。接続テストの失敗の種類と合わせる
+AUTH = "auth"  # ログインを断られた
+IMAP = "imap"  # 送信はできたが、受信（IMAP）だけ失敗した
+SETUP = "setup"  # 作成ページなどで止まった（接続テストの前）
+
+
+@dataclass(frozen=True)
+class Trouble:
+    """うまくいかないときの対処。"""
+
+    when: str
+    #: どうなったら（画面に出る文言など）
+    symptom: str
+    #: 何をすればよいか
+    fix: str
+    url: str = ""
+    link_label: str = ""
+
+
+@dataclass(frozen=True)
 class Preset:
     """メールサービスごとの設定と案内。"""
 
@@ -45,9 +73,34 @@ class Preset:
     supported: bool = True
     #: MX からの推測で埋めた値か（確かではない）
     guessed: bool = False
+    #: 登録の前にすること（順番どおり）
+    steps: tuple[Step, ...] = ()
+    #: うまくいかないとき
+    troubles: tuple[Trouble, ...] = ()
+    #: 個人向けのフリーメールか（営業の送信元にはすすめない）
+    personal: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        if self.personal:
+            d["personal_note"] = PERSONAL_NOTE
+        return d
+
+    def troubles_for(self, when: str) -> list[Trouble]:
+        return [t for t in self.troubles if t.when == when]
+
+
+#: 個人向けのフリーメールを登録するときの注意
+PERSONAL_NOTE = (
+    "個人向けのメールアドレスです。試すことはできますが、営業の送信元には、"
+    "会社の独自ドメインのアドレス（例 sales@会社のドメイン）をすすめます。"
+    "個人のアドレスからの営業メールは信用されにくく迷惑メールにも入りやすいうえ、"
+    "苦情が続くとふだん使っているアカウントごと止められることがあります"
+)
+#: どのサービスでも最後にすること
+_FINISH = Step(
+    "「パスワード」欄に貼り付けて「接続テスト」を押し、送信と受信が両方「成功」になったら「登録する」を押します"
+)
 
 
 _GOOGLE_HINT = (
@@ -56,6 +109,41 @@ _GOOGLE_HINT = (
 )
 _GOOGLE_URL = "https://myaccount.google.com/apppasswords"
 
+_GOOGLE_STEPS = (
+    Step(
+        "このメールアドレスの Google アカウントにログインした状態で、2段階認証をオンにします"
+        "（すでにオンなら次へ）",
+        "https://myaccount.google.com/signinoptions/twosv",
+        "2段階認証の設定を開く",
+    ),
+    Step(
+        "アプリパスワードのページで、アプリ名に「営業AI」と入れて「作成」を押します",
+        _GOOGLE_URL,
+        "アプリパスワードのページを開く",
+    ),
+    Step(
+        "黄色い枠に出た16文字をコピーします（間の空白は入ったままでかまいません）。"
+        "閉じると二度と表示されないので、閉じてしまったら作り直します"
+    ),
+    _FINISH,
+)
+_GOOGLE_TROUBLES = (
+    Trouble(
+        SETUP,
+        "アプリパスワードのページで「お探しの設定は、お使いのアカウントでは利用できません」と出る",
+        "2段階認証がオフです。1. の2段階認証をオンにしてから、もう一度開いてください",
+        "https://myaccount.google.com/signinoptions/twosv",
+        "2段階認証の設定を開く",
+    ),
+    Trouble(
+        AUTH,
+        "接続テストで「ログインを断られました」と出る",
+        "Google アカウントのふだんのパスワードでは接続できません。"
+        "アプリパスワード（16文字）を作って入れてください。作り直した場合は、新しいものを入れます",
+        _GOOGLE_URL,
+        "アプリパスワードのページを開く",
+    ),
+)
 GMAIL = Preset(
     provider="gmail",
     label="Gmail",
@@ -67,12 +155,45 @@ GMAIL = Preset(
     imap_port=993,
     login_hint=_GOOGLE_HINT,
     login_help_url=_GOOGLE_URL,
+    steps=_GOOGLE_STEPS,
+    troubles=(
+        *_GOOGLE_TROUBLES,
+        Trouble(
+            SETUP,
+            "「高度な保護機能プログラム」に登録していて、アプリパスワードを作れない",
+            "そのアカウントでは使えません。別のメールアドレスを使ってください",
+        ),
+    ),
+    personal=True,
 )
+_ADMIN = "https://admin.google.com/"
 GOOGLE_WORKSPACE = replace(
     GMAIL,
     provider="google_workspace",
     label="Google Workspace（独自ドメインの Gmail）",
     warning="会社の管理者が、アプリパスワードや IMAP を禁止していると接続できません",
+    troubles=(
+        *_GOOGLE_TROUBLES,
+        Trouble(
+            SETUP,
+            "2段階認証をオンにできない、またはアプリパスワードのページが使えない",
+            "会社の Google Workspace の管理者に頼んでください。"
+            "管理コンソールの「セキュリティ」→「認証」→"
+            "「2段階認証プロセス」で「ユーザーが2段階認証プロセスを有効にできるようにする」をオンにします",
+            _ADMIN,
+            "管理コンソールを開く（管理者）",
+        ),
+        Trouble(
+            IMAP,
+            "接続テストで、送信は成功し、受信（IMAP）だけ失敗する",
+            "会社の Google Workspace の管理者に頼んでください。"
+            "管理コンソールの「アプリ」→「Google Workspace」→"
+            "「Gmail」→「エンドユーザーのアクセス」→「POP と IMAP アクセス」で、IMAP を許可します",
+            _ADMIN,
+            "管理コンソールを開く（管理者）",
+        ),
+    ),
+    personal=False,
 )
 YAHOO_JP = Preset(
     provider="yahoo_jp",
@@ -85,6 +206,30 @@ YAHOO_JP = Preset(
     imap_port=993,
     login_hint="Yahoo! JAPAN ID のパスワードを入れてください。"
     "Yahoo!メールの設定で、IMAP / SMTP のアクセスを「有効」にしておく必要があります",
+    steps=(
+        Step(
+            "Yahoo!メールを開き、右上の「設定・利用規約」→「メールの設定」→"
+            "「IMAP/POP/SMTPアクセスとメール転送」で、"
+            "「Yahoo! JAPAN公式サービス以外からのアクセスも有効にする」"
+            "を選んで保存します",
+            "https://mail.yahoo.co.jp/",
+            "Yahoo!メールを開く",
+        ),
+        Step("パスワードは、Yahoo! JAPAN ID のログインパスワードです"),
+        _FINISH,
+    ),
+    troubles=(
+        Trouble(
+            AUTH,
+            "接続テストで「ログインを断られました」と出る",
+            "1. の「公式サービス以外からのアクセス」が有効か確かめてください。"
+            "ID にパスワードを設定していない（SMS や顔認証だけでログインしている）場合は、"
+            "先に Yahoo! JAPAN ID のパスワードを設定します",
+            "https://mail.yahoo.co.jp/",
+            "Yahoo!メールを開く",
+        ),
+    ),
+    personal=True,
 )
 ICLOUD = Preset(
     provider="icloud",
@@ -97,6 +242,28 @@ ICLOUD = Preset(
     imap_port=993,
     login_hint="Apple アカウントのパスワードではなく「App 用パスワード」を入れてください",
     login_help_url="https://account.apple.com/account/manage",
+    steps=(
+        Step(
+            "Apple アカウントのページにサインインし、"
+            "「サインインとセキュリティ」→「App 用パスワード」で、"
+            "名前に「営業AI」と入れて作成します（2ファクタ認証がオンのときだけ作れます）",
+            "https://account.apple.com/account/manage",
+            "Apple アカウントのページを開く",
+        ),
+        Step("表示された App 用パスワードをコピーします"),
+        _FINISH,
+    ),
+    troubles=(
+        Trouble(
+            AUTH,
+            "接続テストで「ログインを断られました」と出る",
+            "Apple アカウントのふだんのパスワードでは接続できません。"
+            "App 用パスワードを作って入れてください",
+            "https://account.apple.com/account/manage",
+            "Apple アカウントのページを開く",
+        ),
+    ),
+    personal=True,
 )
 ZOHO_JP = Preset(
     provider="zoho_jp",
@@ -112,6 +279,37 @@ ZOHO_JP = Preset(
         "「アプリ専用パスワード」を入れてください"
     ),
     warning="Zoho Mail の設定で IMAP アクセスをオンにしておく必要があります",
+    steps=(
+        Step(
+            "Zoho Mail の「設定」→「メールアカウント」→「IMAP」で、IMAP アクセスをオンにします",
+            "https://mail.zoho.jp/",
+            "Zoho Mail を開く",
+        ),
+        Step(
+            "2段階認証を使っていれば、Zoho アカウントの「セキュリティ」→"
+            "「アプリケーション固有のパスワード」で、"
+            "名前に「営業AI」と入れて作成します。使っていなければ、ふだんのパスワードでかまいません",
+            "https://accounts.zoho.jp/home#security/app_password",
+            "Zoho アカウントを開く",
+        ),
+        _FINISH,
+    ),
+    troubles=(
+        Trouble(
+            AUTH,
+            "接続テストで「ログインを断られました」と出る",
+            "2段階認証を使っている場合は、アプリケーション固有のパスワードを入れてください",
+            "https://accounts.zoho.jp/home#security/app_password",
+            "Zoho アカウントを開く",
+        ),
+        Trouble(
+            IMAP,
+            "接続テストで、送信は成功し、受信（IMAP）だけ失敗する",
+            "Zoho Mail の設定で、IMAP アクセスをオンにしてください",
+            "https://mail.zoho.jp/",
+            "Zoho Mail を開く",
+        ),
+    ),
 )
 ZOHO = replace(
     ZOHO_JP,
@@ -119,6 +317,8 @@ ZOHO = replace(
     label="Zoho Mail",
     host="smtp.zoho.com",
     imap_host="imap.zoho.com",
+    steps=tuple(replace(st, url=st.url.replace("zoho.jp", "zoho.com")) for st in ZOHO_JP.steps),
+    troubles=tuple(replace(t, url=t.url.replace("zoho.jp", "zoho.com")) for t in ZOHO_JP.troubles),
 )
 MICROSOFT = Preset(
     provider="microsoft",
@@ -135,6 +335,12 @@ MICROSOFT = Preset(
         "このツールでは使えないことが多いです。別のメールサービスのアドレスを使ってください"
     ),
     supported=False,
+    steps=(
+        Step(
+            "このアドレスは使えないので、別のメールサービスのアドレス"
+            "（Google Workspace・Zoho Mail・レンタルサーバーのメールなど）を入れてください"
+        ),
+    ),
 )
 CLOUDFLARE_ROUTING = Preset(
     provider="cloudflare_routing",
@@ -152,6 +358,13 @@ CLOUDFLARE_ROUTING = Preset(
         "転送先のアドレス（Gmail など）か、送受信できるメールサービスのアドレスを使ってください"
     ),
     supported=False,
+    steps=(
+        Step(
+            "送受信できるメールボックスを用意し"
+            "（Google Workspace・Zoho Mail・レンタルサーバーのメールなど）、"
+            "そのアドレスを入れてください"
+        ),
+    ),
 )
 
 #: フリーメールのドメイン → 設定
@@ -236,4 +449,66 @@ def detect(address: str, mx_lookup: MxLookup = lookup_mx) -> Preset | None:
         warning="受信サーバーの名前から推測した設定です。接続テストで失敗したら、"
         "契約しているサービスの「メールソフトの設定」の案内でホスト名とポートを確かめてください",
         guessed=True,
+        steps=OTHER_STEPS,
+        troubles=OTHER_TROUBLES,
     )
+
+
+#: 判別できなかった・レンタルサーバーなどのときの手順
+OTHER_STEPS = (
+    Step(
+        "契約しているメールサービス（レンタルサーバーなど）の管理画面かサポートページで、"
+        "「メールソフトの設定」の案内を開きます（例「Xserver メールソフト 設定」で検索）"
+    ),
+    Step(
+        "そこに書かれた送信（SMTP）と受信（IMAP）のサーバー名・ポートを、"
+        "下の「送信・受信の設定」と見比べ、違っていれば直します"
+    ),
+    Step(
+        "パスワードは、そのメールアドレスを作ったときに管理画面で決めたものです。"
+        "分からなければ、管理画面でパスワードを変更して、新しいものを使います"
+    ),
+    _FINISH,
+)
+OTHER_TROUBLES = (
+    Trouble(
+        AUTH,
+        "接続テストで「ログインを断られました」と出る",
+        "メールサービスの管理画面で、そのアドレスのパスワードを変更し、新しいパスワードを入れてください。"
+        "ユーザー名がメールアドレスと違うサービスもあるので、「メールソフトの設定」の案内も確かめます",
+    ),
+    Trouble(
+        IMAP,
+        "接続テストで、送信は成功し、受信（IMAP）だけ失敗する",
+        "「メールソフトの設定」の案内で、IMAP のサーバー名とポート（ふつうは 993）を確かめて、"
+        "「送信・受信の設定」を直してください",
+    ),
+)
+
+
+def unknown_guide() -> dict[str, Any]:
+    """判別できなかったときに画面と AI に返す案内。"""
+    return {
+        "found": False,
+        "steps": [asdict(st) for st in OTHER_STEPS],
+        "troubles": [asdict(t) for t in OTHER_TROUBLES],
+    }
+
+
+def troubles_after_test(
+    preset: Preset | None, smtp_ok: bool, smtp_detail: str, imap_ok: bool | None
+) -> list[Trouble]:
+    """接続テストの結果に合う「次に試すこと」を返す。
+
+    ログインを断られたら AUTH、送信はできて受信だけ失敗したら IMAP の対処。
+    """
+    from salesai.connectivity import AUTH_FAILED
+
+    if not smtp_ok and smtp_detail.startswith(AUTH_FAILED):
+        when = AUTH
+    elif smtp_ok and imap_ok is False:
+        when = IMAP
+    else:
+        return []
+    troubles = preset.troubles if preset is not None else OTHER_TROUBLES
+    return [t for t in troubles if t.when == when]

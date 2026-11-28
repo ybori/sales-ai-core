@@ -8,6 +8,9 @@ import ssl
 from salesai import credentials, inbox, mailer
 from salesai.accounts import Account
 
+#: ログインを断られたときの説明の書き出し（画面で、サービスごとの対処を出すのに使う）
+AUTH_FAILED = "ログインを断られました"
+
 
 def explain(e: Exception) -> str:
     """接続の失敗を、テスターが次に何をすればよいか分かる文にする。元の例外名は括弧で残す。"""
@@ -16,10 +19,9 @@ def explain(e: Exception) -> str:
     low = text.lower()
     if name == "SMTPAuthenticationError" or "authentication" in low or "login" in low:
         why = (
-            "ログインを断られました。メールアドレスとパスワードを確認してください。"
-            "Gmail は通常のパスワードでは使えず、2段階認証をオンにしてから作る"
-            "「アプリパスワード」（16文字）が必要です。会社の Google Workspace では、"
-            "管理者がアプリパスワードや IMAP を禁止していることがあります"
+            f"{AUTH_FAILED}。メールアドレスとパスワードを確認してください。"
+            "Gmail・Google Workspace・iCloud などは、ふだんのパスワードではなく、"
+            "2段階認証をオンにしてから作る専用のパスワード（アプリパスワード）が必要です"
         )
     elif "starttls" in low:
         why = (

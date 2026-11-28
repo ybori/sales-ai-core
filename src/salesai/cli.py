@@ -682,9 +682,10 @@ def cmd_account_detect(args: argparse.Namespace, paths: Paths) -> tuple[Any, str
 
     preset = mailsetup.detect(args.address)
     if preset is None:
-        return {"found": False}, (
-            "メールサービスを判別できませんでした。契約しているサービスの「メールソフトの設定」の"
-            "案内で、SMTP と IMAP のホスト名とポートを確かめてください"
+        guide = mailsetup.unknown_guide()
+        steps = [f"{i}. {st['text']}" for i, st in enumerate(guide["steps"], 1)]
+        return guide, "\n".join(
+            ["メールサービスを判別できませんでした。次の順で設定します:", *steps]
         )
     data = {"found": True, **preset.to_dict()}
     lines = [f"{preset.label}{'（推測）' if preset.guessed else ''}"]
@@ -696,6 +697,14 @@ def cmd_account_detect(args: argparse.Namespace, paths: Paths) -> tuple[Any, str
             lines.append(f"作成ページ: {preset.login_help_url}")
     if preset.warning:
         lines.append(f"注意: {preset.warning}")
+    if preset.personal:
+        lines.append(f"注意: {mailsetup.PERSONAL_NOTE}")
+    for i, st in enumerate(preset.steps, 1):
+        lines.append(f"{i}. {st.text}" + (f"（{st.url}）" if st.url else ""))
+    for t in preset.troubles:
+        lines.append(
+            f"うまくいかないとき: {t.symptom} → {t.fix}" + (f"（{t.url}）" if t.url else "")
+        )
     return data, "\n".join(lines)
 
 

@@ -8,7 +8,7 @@
       <p class="help">入力すると、メールサービスを判別して設定を自動で入れます</p></div>
     <div><label for="acc_password_{{ fid }}">パスワード</label>
       <input type="password" id="acc_password_{{ fid }}" name="password" autocomplete="new-password" required>
-      <p class="help pw-help">OS のキーチェーンに保存します。Gmail・Google Workspace は「アプリパスワード」</p></div>
+      <p class="help pw-help">OS のキーチェーンに保存します。メールアドレスを入れると、下に用意のしかたが出ます</p></div>
     <div><label for="acc_cap_{{ fid }}">1日上限（通）</label>
       <input type="number" id="acc_cap_{{ fid }}" name="daily_cap" min="0" max="{{ hard_max }}" value="{{ hard_max }}">
       <p class="help">最大 {{ hard_max }} 通。新しいアドレスは10通から段階的に増えます</p></div>
@@ -55,11 +55,37 @@
       el.dataset.auto = el.value;
     }
     function esc(t) { var d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+    function link(url, label) {
+      return url ? ' <a class="btn small" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(label || '開く') + '</a>' : '';
+    }
+    // 登録の前にすること（番号付き）と、うまくいかないとき
+    function guide(p) {
+      var html = '';
+      if (p.steps && p.steps.length) {
+        html += '<ol class="guide-steps">';
+        p.steps.forEach(function (st) { html += '<li>' + esc(st.text) + link(st.url, st.link_label) + '</li>'; });
+        html += '</ol>';
+      }
+      if (p.troubles && p.troubles.length) {
+        html += '<details class="guide-troubles"><summary>うまくいかないとき</summary><ul>';
+        p.troubles.forEach(function (t) {
+          html += '<li><strong>' + esc(t.symptom) + '</strong><br>' + esc(t.fix) + link(t.url, t.link_label) + '</li>';
+        });
+        html += '</ul></details>';
+      }
+      return html;
+    }
     function show(p) {
+      out.hidden = false;
       if (!p.found) {
-        out.hidden = false;
-        out.className = 'detect-out notice';
-        out.innerHTML = 'メールサービスを判別できませんでした。「送信・受信の設定」に、契約しているサービスの案内にあるホスト名とポートを入れてください。';
+        // 前に別のアドレスで自動で入れた値は消す（手で直した値は残す）
+        ['host', 'port', 'security', 'imap_host', 'imap_port'].forEach(function (name) {
+          var el = form.querySelector('[name=' + name + ']');
+          if (el && el.dataset.auto !== undefined && el.value === el.dataset.auto) { el.value = ''; el.dataset.auto = ''; }
+        });
+        form.querySelector('[name=kind]').value = 'smtp';
+        out.className = 'detect-out guide';
+        out.innerHTML = '<p class="guide-head">メールサービスを判別できませんでした。次の順で設定してください。</p>' + guide(p);
         details.open = true;
         return;
       }
@@ -70,15 +96,14 @@
         put('imap_host', p.imap_host); put('imap_port', p.imap_port);
       }
       details.open = p.kind === 'smtp' && (p.guessed || !p.supported);
-      var html = '<strong>' + esc(p.label) + '</strong> と判別しました。';
-      if (p.supported) {
-        html += ' 設定を自動で入れました' + (p.guessed ? '（推測）' : '') + '。';
-        if (p.login_hint) html += '<br>パスワード：' + esc(p.login_hint) + '。';
-        if (p.login_help_url) html += ' <a href="' + esc(p.login_help_url) + '" target="_blank" rel="noopener noreferrer">作成ページを開く</a>';
-      }
-      if (p.warning) html += '<br><span class="' + (p.supported ? 'hint' : '') + '">' + esc(p.warning) + '</span>';
-      out.hidden = false;
-      out.className = 'detect-out ' + (p.supported ? 'flash ok' : 'flash ng');
+      var html = '<p class="guide-head ' + (p.supported ? 'ok' : 'ng') + '"><strong>' + esc(p.label) + '</strong> と判別しました。';
+      if (p.supported) html += '送信・受信の設定は自動で入れました' + (p.guessed ? '（推測）' : '') + '。あとはパスワードを用意します。';
+      html += '</p>';
+      if (p.warning) html += '<p class="' + (p.supported ? 'hint' : 'guide-warn') + '">' + esc(p.warning) + '</p>';
+      if (p.personal_note) html += '<p class="notice">' + esc(p.personal_note) + '</p>';
+      if (p.supported && p.steps && p.steps.length) html += '<p class="guide-sub">パスワードの用意と登録（この順に進めてください）</p>';
+      html += guide(p);
+      out.className = 'detect-out guide';
       out.innerHTML = html;
     }
     function run() {
