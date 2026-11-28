@@ -667,6 +667,15 @@ def cmd_account_list(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     )
 
 
+def cmd_account_test_send(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    """送信アドレス自身にテストメールを1通送る（見た目と届き方の確認）。"""
+    out = sender.send_self_test(_open(paths), args.id)
+    return out, (
+        f"{out['to']} にテストメールを送りました。受信トレイ（迷惑メールのフォルダも）で、"
+        "届き方と末尾の表示を確かめてください"
+    )
+
+
 def cmd_account_detect(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     """メールアドレスからメールサービスを判別し、設定と案内を返す（管理画面の自動入力と同じ）。"""
     from salesai import mailsetup
@@ -827,6 +836,13 @@ def build_parser() -> argparse.ArgumentParser:
         acc,
     )
     p.add_argument("--address", required=True)
+    p = add(
+        "test-send",
+        cmd_account_test_send,
+        "送信アドレス自身にテストメールを1通送る（営業先には送らない。1日3通まで）",
+        acc,
+    )
+    p.add_argument("--id", type=int, required=True, help="送信アドレスの id（account list）")
     for name in ("enable", "disable"):
         p = add(
             name,

@@ -43,7 +43,7 @@ CLAUDE.md はこのファイルを参照するだけです。ルールはここ�
 
 - 1イシュー1プルリクエスト。受け入れ条件を確かめるテストを同じプルリクエストに入れる。
 - AI の API を呼ばない（NFR-01）。外部との通信は SMTP、IMAP、営業先サイトだけ（NFR-02）。新しい通信先を足さない。
-- 送信に至る経路はすべて `rules.evaluate()` を通す。`mailer.deliver()` は `rules.Clearance` がないと送れない。
+- 送信に至る経路はすべて `rules.evaluate()` を通す（送信アドレス自身へのテスト送信だけは `rules.clear_self_test()`）。`mailer.deliver()` は `rules.Clearance` がないと送れない。
 - `smtplib` は `mailer.py`、`imaplib` は `inbox.py`、`playwright` は `formfill.py` だけが読み込める。
 - DB を変えるときは `src/salesai/migrations/` に番号付きの移行ファイルを足す。既存の移行ファイルは書き換えない。
 - パスワード、宛先、本文をログ・例外メッセージ・診断ファイルに出さない。
