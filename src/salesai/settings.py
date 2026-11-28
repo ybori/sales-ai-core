@@ -30,6 +30,9 @@ DEFAULTS: dict[str, str] = {
     "timezone": "Asia/Tokyo",
     "test_mode": "0",
     "strategy_version": "0",
+    #: 自動送信モード（管理画面のスイッチだけで切り替える）。オンなら、自動チェックを通った
+    #: 下書きをスクリプトが承認し、定期実行が送信まで行う。固定ルールはそのまま効く
+    "auto_send": "0",
     #: 定期実行のオン・オフ（管理画面のスイッチ）。オフなら routine は何もせずに終わる
     "routine_enabled": "1",
     #: AI ツールの定期実行機能に登録した内容（例「毎日 9:00 に毎日の営業作業」）。空なら未登録
@@ -99,6 +102,10 @@ def validate(key: str, value: str) -> str:
         if not days or any(d < 0 or d > 6 for d in days):
             raise ValidationError("invalid_days", "曜日は 0（月）〜6（日）をカンマ区切りで")
         return ",".join(str(d) for d in days)
+    if key == "auto_send":
+        if value not in ("0", "1"):
+            raise ValidationError("invalid_bool", "auto_send は 0 か 1 です")
+        return value
     if key == "routine_enabled":
         if value not in ("0", "1"):
             raise ValidationError("invalid_bool", "routine_enabled は 0 か 1 です")

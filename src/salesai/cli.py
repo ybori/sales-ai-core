@@ -237,6 +237,13 @@ def _doctor_checks(paths: Paths, network: bool) -> list[dict[str, Any]]:
         level="warn",
     )
     add("test_mode", True, "試験モード（実際には送らない）" if s.test_mode else "本番モード")
+    add(
+        "auto_send",
+        True,
+        "オン（自動チェックを通った下書きを自動で承認し、定期実行が送信する）"
+        if settings.get(conn, "auto_send") == "1"
+        else "オフ（人が承認したものだけを送る）",
+    )
     from salesai import routine
 
     rt = routine.status(conn, limit=1)
@@ -498,11 +505,16 @@ def cmd_draft_put(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     items = payload if isinstance(payload, list) else [payload]
     conn = _open(paths)
     limits = strategy.load_limits(paths.strategy)
+    from salesai import autosend
+
     saved = []
     for obj in items:
-        saved.append(drafts.put_draft(conn, obj, limits))
+        d = drafts.put_draft(conn, obj, limits)
+        # 自動送信モードなら、自動チェックを通った下書きはスクリプトが承認する
+        result = autosend.try_approve(conn, int(d["id"]), paths.strategy)
+        saved.append({**drafts.get_draft(conn, int(d["id"])), **result})
     return {"drafts": saved}, _table(
-        saved, ["id", "lead_id", "status", "subject", "strategy_version"]
+        saved, ["id", "lead_id", "status", "subject", "strategy_version", "auto_check"]
     )
 
 

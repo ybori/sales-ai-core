@@ -176,6 +176,8 @@ def list_drafts(
     *,
     status: str | None = None,
     channel: str | None = None,
+    approved_by: str | None = None,
+    newest_first: bool = False,
     limit: int = 100,
     offset: int = 0,
 ) -> list[dict[str, Any]]:
@@ -189,13 +191,17 @@ def list_drafts(
     if channel:
         where.append("d.channel = ?")
         params.append(channel)
+    if approved_by:
+        where.append("d.approved_by = ?")
+        params.append(approved_by)
     sql = (
         "SELECT d.*, l.company, l.domain, l.email, l.industry, l.memo, l.url"
         " FROM drafts d JOIN leads l ON l.id = d.lead_id"
     )
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY d.id LIMIT ? OFFSET ?"
+    sql += " ORDER BY d.updated_at DESC, d.id DESC" if newest_first else " ORDER BY d.id"
+    sql += " LIMIT ? OFFSET ?"
     params += [limit, offset]
     return [dict(r) for r in conn.execute(sql, params)]
 
@@ -208,9 +214,11 @@ def _transition(
 ) -> dict[str, Any]:
     d = get_draft(conn, draft_id)
     new = next_status(d["status"], action)
+    # 承認したのが人か自動か（自動送信モード）を残す。承認以外の操作では消す
+    approved_by = ("auto" if actor == "auto" else "user") if action == "approve" else ""
     cur = conn.execute(
-        "UPDATE drafts SET status = ?, updated_at = ? WHERE id = ? AND status = ?",
-        (new, iso(system_clock()), draft_id, d["status"]),
+        "UPDATE drafts SET status = ?, approved_by = ?, updated_at = ? WHERE id = ? AND status = ?",
+        (new, approved_by, iso(system_clock()), draft_id, d["status"]),
     )
     if cur.rowcount != 1:
         raise StateError(
@@ -269,7 +277,8 @@ def edit(
     _check_text(subject, body, limits, _char_limit(conn, d["lead_id"], d["channel"]))
     new = next_status(d["status"], "edit")
     conn.execute(
-        "UPDATE drafts SET subject = ?, body_final = ?, status = ?, updated_at = ? WHERE id = ?",
+        "UPDATE drafts SET subject = ?, body_final = ?, status = ?, approved_by = '',"
+        " updated_at = ? WHERE id = ?",
         (subject, body, new, iso(system_clock()), draft_id),
     )
     audit(conn, actor, "draft.edit", str(draft_id), f"{d['status']} -> {new}")

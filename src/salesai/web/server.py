@@ -38,6 +38,8 @@ from salesai.paths import Paths
 BIND_HOST = "127.0.0.1"
 HERE = Path(__file__).parent
 PAGE_SIZE = 100
+#: 承認待ちの画面のタブ
+QUEUE_STATUSES = ("draft", "approved", "redo_requested", "rejected", "failed", "sent")
 DAY_NAMES = ["月", "火", "水", "木", "金", "土", "日"]
 #: 下書きの状態（画面に出す名前）
 DRAFT_STATUS_LABELS = {
@@ -215,6 +217,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             "counts": counts,
             "setup_done": settings_mod.setup_complete(conn),
             "test_mode": settings_mod.get(conn, "test_mode") == "1",
+            "auto_send": settings_mod.get(conn, "auto_send") == "1",
             "strategy_version": strategy.current_version(conn),
         }
         base.update(ctx)
@@ -414,13 +417,14 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         request: Request,
         id: int | None = None,
         status: str = "draft",
+        auto: int = 0,
         msg: str = "",
         error: str = "",
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
         if (r := needs_setup(conn)) is not None:
             return r
-        return _queue_page(request, conn, id, status, msg, error)
+        return _queue_page(request, conn, id, status, msg, error, only_auto=bool(auto))
 
     def _queue_page(
         request: Request,
@@ -431,10 +435,17 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         error: str = "",
         edits: dict[str, str] | None = None,
         status_code: int = 200,
+        only_auto: bool = False,
     ) -> Response:
-        if status not in ("draft", "approved", "redo_requested", "rejected", "failed"):
+        if status not in QUEUE_STATUSES:
             status = "draft"
-        items = drafts.list_drafts(conn, status=status, limit=PAGE_SIZE)
+        items = drafts.list_drafts(
+            conn,
+            status=status,
+            approved_by="auto" if only_auto else None,
+            newest_first=status == "sent",
+            limit=PAGE_SIZE,
+        )
         current = None
         if id is not None:
             try:
@@ -457,8 +468,11 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         body_max = drafts.body_limit(conn, current, _limits()) if current else 0
         tabs = {
             s: conn.execute("SELECT COUNT(*) FROM drafts WHERE status = ?", (s,)).fetchone()[0]
-            for s in ("draft", "approved", "redo_requested", "rejected", "failed")
+            for s in QUEUE_STATUSES
         }
+        auto_sent = conn.execute(
+            "SELECT COUNT(*) FROM drafts WHERE status = 'sent' AND approved_by = 'auto'"
+        ).fetchone()[0]
         response = render(
             request,
             "queue.html",
@@ -478,6 +492,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             diff_subject=_diff(current["subject_ai"], current["subject"]) if current else "",
             job=job,
             edits=edits if current and edits else None,
+            only_auto=only_auto,
+            auto_sent=auto_sent,
             send_info=conn.execute(
                 "SELECT result, error, sent_at, dry_run FROM sends WHERE draft_id = ?",
                 (int(current["id"]),),
@@ -538,7 +554,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             edits = None
             if action in ("save", "approve") and form.get("body") is not None:
                 edits = {"subject": str(form.get("subject") or ""), "body": str(form.get("body"))}
-            if status not in ("draft", "approved", "redo_requested", "rejected", "failed"):
+            if status not in QUEUE_STATUSES:
                 status = "draft"
             return _queue_page(
                 request, conn, draft_id, status, error=_error_text(e), edits=edits, status_code=400
@@ -869,6 +885,24 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             msg = _error_text(e) if isinstance(e, SalesAIError) else "数値を入力してください"
             return flash_redirect("/settings", error=msg)
         return flash_redirect("/settings", msg="送信アドレスを更新しました")
+
+    @app.post("/settings/auto_send")
+    async def settings_auto_send(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        """自動送信モードの切り替え。管理画面からだけ行う（AI 用のコマンドはない）。"""
+        from salesai import autosend
+
+        form = await request.form()
+        on = form.get("action") == "enable"
+        autosend.set_enabled(conn, on)
+        return flash_redirect(
+            "/settings",
+            msg="自動送信モードをオンにしました。自動チェックを通った下書きは承認待ちにせず、"
+            "定期実行が送信します"
+            if on
+            else "自動送信モードをオフにしました。これからは人が承認したものだけを送ります",
+        )
 
     @app.post("/settings/routine")
     async def settings_routine(
