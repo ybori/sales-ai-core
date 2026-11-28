@@ -35,6 +35,12 @@ jobs:
       )
     runs-on: ubuntu-latest
     steps:
+      # 公開リポジトリの実行記録は誰でも見られるので、配布用リポジトリの名前を伏せる
+      - name: 配布用リポジトリの名前を記録に出さない
+        env:
+          TARGET: ${{ vars.SYNC_TARGET_REPO }}
+        run: echo "::add-mask::$TARGET"
+
       - name: 取り込むコード（CI が通ったコミット）
         uses: actions/checkout@v4
         with:
