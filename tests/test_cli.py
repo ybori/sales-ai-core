@@ -265,3 +265,29 @@ def test_global_options_before_or_after_subcommand(
 def test_strategy_validate_dir(home: Paths, capsys: pytest.CaptureFixture[str]) -> None:
     code, out = run(capsys, "strategy", "validate", "--dir", str(home.profile_example / "strategy"))
     assert code == 0 and out["data"]["valid"]
+
+
+def test_account_detect(
+    home: Paths, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """メールサービスの判別をコマンドでも使える（AI が設定のしかたを案内するときに使う）。"""
+    from salesai import mailsetup
+
+    monkeypatch.setattr(mailsetup, "lookup_mx", lambda d: ["route1.mx.cloudflare.net"])
+    real = mailsetup.detect
+    monkeypatch.setattr(mailsetup, "detect", lambda a: real(a, mx_lookup=mailsetup.lookup_mx))
+    code, out = run(capsys, "account", "detect", "--address", "me@gmail.com")
+    assert code == 0 and out["data"]["provider"] == "gmail"
+    assert "アプリパスワード" in out["data"]["login_hint"]
+    code, out = run(capsys, "account", "detect", "--address", "a@example.jp")
+    assert out["data"]["supported"] is False and "転送" in out["data"]["warning"]
+    code, out = run(capsys, "account", "detect", "--address", "nobody")
+    assert out["data"] == {"found": False}
+    # 人向けの表示
+    assert cli.main(["account", "detect", "--address", "me@gmail.com"]) == 0
+    text = capsys.readouterr().out
+    assert "smtp.gmail.com:465" in text and "作成ページ" in text
+    assert cli.main(["account", "detect", "--address", "a@example.jp"]) == 0
+    assert "注意:" in capsys.readouterr().out
+    assert cli.main(["account", "detect", "--address", "nobody"]) == 0
+    assert "判別できませんでした" in capsys.readouterr().out

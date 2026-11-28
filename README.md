@@ -65,6 +65,7 @@ Claude Code と Codex のどちらから呼んでも同じ結果になります�
 | AI への指示の例 | スキル（`skills/`） | 呼ぶコマンド |
 | --- | --- | --- |
 | セットアップして | setup | `init` `doctor` `ui` |
+| このアドレスの設定方法を教えて | mail-setup | `account detect` |
 | 〇〇を20件集めて | list-collect | `lead add` `lead update` |
 | 参考アカウントに似た人を探して | insta-similar | `lead add`（`source: instagram`） |
 | シートに反映して / 評価を取り込んで | sheet-sync | `sheet export` `lead feedback` |
