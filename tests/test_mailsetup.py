@@ -101,3 +101,55 @@ def test_lookup_mx_sorts_by_preference_and_never_raises(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(dns.resolver, "resolve", fail)
     assert mailsetup.lookup_mx("example.jp") == []
+
+
+ALL = [
+    mailsetup.GMAIL,
+    mailsetup.GOOGLE_WORKSPACE,
+    mailsetup.YAHOO_JP,
+    mailsetup.ICLOUD,
+    mailsetup.ZOHO_JP,
+    mailsetup.ZOHO,
+    mailsetup.MICROSOFT,
+    mailsetup.CLOUDFLARE_ROUTING,
+]
+
+
+@pytest.mark.parametrize("preset", ALL, ids=lambda p: p.provider)
+def test_every_service_has_steps(preset: mailsetup.Preset) -> None:
+    """どのサービスでも、画面に「次にすること」が出る（止まらない）。"""
+    assert preset.steps
+    if preset.supported:
+        assert preset.steps[-1] == mailsetup._FINISH  # 最後は接続テストと登録
+        assert preset.troubles_for(mailsetup.AUTH)  # ログインを断られたときの対処がある
+    for item in (*preset.steps, *preset.troubles):
+        assert not item.url or item.url.startswith("https://")
+
+
+def test_personal_addresses_get_a_note() -> None:
+    gmail = mailsetup.GMAIL.to_dict()
+    assert gmail["personal"] and gmail["personal_note"] == mailsetup.PERSONAL_NOTE
+    work = mailsetup.GOOGLE_WORKSPACE.to_dict()
+    assert not work["personal"] and "personal_note" not in work
+    assert all("zoho.com" in st.url for st in mailsetup.ZOHO.steps if st.url)
+
+
+def test_unknown_service_still_has_a_guide() -> None:
+    guide = mailsetup.unknown_guide()
+    assert guide["found"] is False and len(guide["steps"]) == len(mailsetup.OTHER_STEPS)
+    p = mailsetup.detect("a@example.jp", mx_lookup=fake_mx({"example.jp": ["mail.example.jp"]}))
+    assert p is not None and p.steps == mailsetup.OTHER_STEPS
+
+
+def test_troubles_after_test() -> None:
+    from salesai.connectivity import AUTH_FAILED
+
+    auth = f"{AUTH_FAILED}。…"
+    ws = mailsetup.GOOGLE_WORKSPACE
+    assert [t.when for t in mailsetup.troubles_after_test(ws, False, auth, False)] == ["auth"]
+    assert [t.when for t in mailsetup.troubles_after_test(ws, True, "ok", False)] == ["imap"]
+    assert mailsetup.troubles_after_test(ws, True, "ok", True) == []
+    assert mailsetup.troubles_after_test(ws, True, "ok", None) == []
+    assert mailsetup.troubles_after_test(ws, False, "サーバーが見つかりません", None) == []
+    other = mailsetup.troubles_after_test(None, False, auth, None)
+    assert other and other[0] in mailsetup.OTHER_TROUBLES

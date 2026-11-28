@@ -569,7 +569,11 @@ def test_detect_mail_settings_endpoint(client: TestClient, monkeypatch: pytest.M
     assert r.json()["provider"] == "gmail" and r.json()["host"] == "smtp.gmail.com"
     r = post(client, "/setup/detect", {"address": "a@example.jp"})
     assert r.json()["provider"] == "cloudflare_routing" and r.json()["supported"] is False
-    assert post(client, "/setup/detect", {"address": "x"}).json() == {"found": False}
+    unknown = post(client, "/setup/detect", {"address": "x"}).json()
+    assert unknown["found"] is False and unknown["steps"] and unknown["troubles"]
+    gmail = post(client, "/setup/detect", {"address": "me@gmail.com"}).json()
+    assert gmail["personal"] and gmail["personal_note"]  # 営業の送信元にはすすめない
+    assert gmail["steps"][1]["url"] == "https://myaccount.google.com/apppasswords"
     # 書き込みと同じくトークンが要る（他のサイトから DNS を引かせない）
     assert client.post("/setup/detect", data={"address": "me@gmail.com"}).status_code == 403
 
@@ -673,3 +677,26 @@ def test_self_test_button(
     monkeypatch.setattr(sender, "send_self_test", blocked)
     r = post(client, f"/settings/account/{acc.id}/self_test")
     assert "失敗" in r.text and "3 通まで" in r.text
+
+
+def test_connection_test_shows_next_tries_for_the_service(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ログインを断られたら、そのメールサービスでの「次に試すこと」を出す。"""
+    from salesai import connectivity
+
+    monkeypatch.setattr(
+        connectivity,
+        "check_smtp",
+        lambda acc, pw=None: (False, f"{connectivity.AUTH_FAILED}。パスワードを確認してください"),
+    )
+    monkeypatch.setattr(connectivity, "check_imap", lambda acc, pw=None: (False, "x"))
+    form = {"kind": "gmail", "address": "me@gmail.com", "password": "pw"}
+    r = post(client, "/setup/test", form)
+    assert "次に試すこと" in r.text and "https://myaccount.google.com/apppasswords" in r.text
+    # 送信はできて受信だけ失敗（Gmail には受信だけの対処がないので出さない）
+    monkeypatch.setattr(connectivity, "check_smtp", lambda acc, pw=None: (True, "ok"))
+    assert "次に試すこと" not in post(client, "/setup/test", form).text
+    # どちらも成功なら出さない
+    monkeypatch.setattr(connectivity, "check_imap", lambda acc, pw=None: (True, "ok"))
+    assert "次に試すこと" not in post(client, "/setup/test", form).text

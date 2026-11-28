@@ -88,6 +88,33 @@ def _safe_back(value: object, default: str) -> str:
     return back
 
 
+def _next_tries(address: str, results: list[tuple[str, bool, str]]) -> str:
+    """接続テストが失敗したとき、そのメールサービスに合った「次に試すこと」を HTML で返す。"""
+    from salesai import mailsetup
+
+    smtp_ok, smtp_detail = results[0][1], results[0][2]
+    imap_ok = results[1][1] if len(results) > 1 else None
+    if smtp_ok and imap_ok is not False:
+        return ""
+    preset = mailsetup.detect(address)
+    troubles = mailsetup.troubles_after_test(preset, smtp_ok, smtp_detail, imap_ok)
+    if not troubles:
+        return ""
+    items = "".join(
+        "<li>"
+        + html.escape(t.fix)
+        + (
+            f' <a class="btn small" href="{html.escape(t.url)}" target="_blank"'
+            f' rel="noopener noreferrer">{html.escape(t.link_label or "開く")}</a>'
+            if t.url
+            else ""
+        )
+        + "</li>"
+        for t in troubles
+    )
+    return f'<div class="next-try"><strong>次に試すこと</strong><ul>{items}</ul></div>'
+
+
 def _error_text(e: SalesAIError) -> str:
     """エラーの文と対処を1つの文にする（句点が重ならないように）。"""
     parts = [p.strip().rstrip("。") for p in (e.message, e.hint) if p and p.strip()]
@@ -341,7 +368,9 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
 
         form = await request.form()
         preset = mailsetup.detect(str(form.get("address") or ""))
-        return JSONResponse({"found": preset is not None, **(preset.to_dict() if preset else {})})
+        if preset is None:
+            return JSONResponse(mailsetup.unknown_guide())
+        return JSONResponse({"found": True, **preset.to_dict()})
 
     @app.post("/setup/test", response_class=HTMLResponse)
     async def setup_test(
@@ -353,6 +382,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         form = await request.form()
         results: list[tuple[str, bool, str]] = []
         account_id = form.get("account_id")
+        address = ""
         try:
             if account_id:
                 acc = accounts_mod.get_account(conn, int(str(account_id)))
@@ -389,6 +419,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                     created_at=datetime.now().astimezone(),
                 )
                 password = accounts_mod.normalize_password(f["kind"], f["password"])
+            address = acc.address
             ok, detail = connectivity.check_smtp(acc, password)
             results.append(("送信（SMTP）", ok, detail))
             if acc.imap_host:
@@ -403,7 +434,10 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             f"{'成功' if ok else '失敗'} — {html.escape(detail)}</li>"
             for name, ok, detail in results
         )
-        return HTMLResponse(f'<ul class="test-result">{rows}</ul>')
+        out = f'<ul class="test-result">{rows}</ul>'
+        if address and results and results[0][0] == "送信（SMTP）":
+            out += _next_tries(address, results)
+        return HTMLResponse(out)
 
     @app.post("/settings/account/{account_id}/self_test", response_class=HTMLResponse)
     def account_self_test(
