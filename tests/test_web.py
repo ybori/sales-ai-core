@@ -588,3 +588,39 @@ def test_routine_switch_on_settings_page(client: TestClient, conn: sqlite3.Conne
     routine.finish(conn, int(run["run_id"]), summary="登録 7 件")
     page = client.get("/settings")
     assert "毎日 9:00 に毎日の営業作業" in page.text and "登録 7 件" in page.text
+
+
+def test_auto_send_switch_and_sent_tab(client: TestClient, conn: sqlite3.Connection) -> None:
+    from salesai import autosend
+    from tests.conftest import add_approved_draft
+
+    setup_done(conn)
+    page = client.get("/settings")
+    assert "自動送信モード" in page.text and "自動送信モードをオンにする" in page.text
+    post(client, "/settings/auto_send", {"action": "enable"})
+    assert autosend.enabled(conn) is True
+    assert "自動送信オン" in client.get("/queue").text
+    # 自動で承認・送信したものを送信済みタブで見られる
+    d = add_approved_draft(conn, 1)
+    conn.execute("UPDATE drafts SET status = 'sent', approved_by = 'auto' WHERE id = ?", (d["id"],))
+    d2 = add_approved_draft(conn, 2)
+    conn.execute("UPDATE drafts SET status = 'sent' WHERE id = ?", (d2["id"],))
+    page = client.get("/queue?status=sent&auto=1")
+    assert "自動で承認" in page.text and "株式会社テスト1" in page.text
+    assert "株式会社テスト2" not in page.text
+    assert "株式会社テスト2" in client.get("/queue?status=sent").text
+    # 自動チェックで止まった理由を表示する
+    from salesai import drafts as drafts_mod
+    from salesai import strategy
+
+    d3 = drafts_mod.put_draft(
+        conn,
+        {"lead_id": add_lead(conn, 3)["id"], "subject": "s", "body": "確認中"},
+        strategy.Limits(40, 500),
+    )
+    conn.execute(
+        "UPDATE drafts SET auto_check = '書きかけの印が残っています' WHERE id = ?", (d3["id"],)
+    )
+    assert "自動チェックで止まりました" in client.get(f"/queue?id={d3['id']}").text
+    post(client, "/settings/auto_send", {"action": "disable"})
+    assert autosend.enabled(conn) is False

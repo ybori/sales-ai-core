@@ -19,7 +19,8 @@
     <a href="/report" class="{{ 'on' if here.startswith('/report') }}">レポート {% if counts.pending %}<span class="badge warn">要確認 {{ counts.pending }}</span>{% endif %}</a>
     <a href="/history" class="{{ 'on' if here.startswith('/history') }}">ロジック履歴</a>
     <a href="/settings" class="{{ 'on' if here.startswith('/settings') }}">設定</a>
-    {% if setup_done %}<span class="mode-pill mode {{ 'test' if test_mode else 'live' }}">{{ '試験モード（送信しません）' if test_mode else '本番モード' }}</span>{% endif %}
+    {% if setup_done %}<span class="mode-pill mode {{ 'test' if test_mode else 'live' }}">{{ '試験モード（送信しません）' if test_mode else '本番モード' }}</span>
+    {% if auto_send %}<span class="mode-pill mode live" style="margin-top:6px">自動送信オン</span>{% endif %}{% endif %}
   </nav>
   <main>
     {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}

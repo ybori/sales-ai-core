@@ -9,6 +9,22 @@
   {% include "_mode_field.html" %}
   <div class="actions"><button type="submit">モードを保存</button></div>
 </form>
+<div class="panel {{ 'warn' if auto_send }}" id="auto-send">
+  <h3>自動送信モード <span class="tag {{ 'warn' if auto_send else 'muted' }}">{{ 'オン' if auto_send else 'オフ' }}</span></h3>
+  <p class="hint" style="margin-bottom:8px">オンにすると、AI が作った下書きを承認待ちにせず、自動チェックを通ったものはそのまま承認され、毎日の定期実行が送信まで行います。
+    上限・送信時間帯・停止リスト・試験モードなどの固定ルールは、オンでもそのまま効きます。</p>
+  <ul class="hint" style="margin:0 0 8px 1.2em;padding:0">
+    <li>自動チェック：書きかけの印（「確認中」など）が残っていない／相手の会社名・代表者名に触れている／「使える実績」と相手の調査結果にない数字を書いていない</li>
+    <li>チェックで止まった下書きは「承認待ち」に残り、理由が表示されます</li>
+    <li>自動で送ったものは「承認待ち」→「送信済み」→「自動で承認・送信したもの」で確かめられます</li>
+  </ul>
+  <form method="post" action="/settings/auto_send" class="actions" style="margin-top:0"
+    {% if not auto_send %}onsubmit="return confirm('自動送信モードをオンにします。人が文面を確認せずに送られるようになります（{{ '試験モードのため実際には送られません' if test_mode else '本番モードのため実際に送られます' }}）。よろしいですか？')"{% endif %}>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if auto_send %}<input type="hidden" name="action" value="disable"><button type="submit" class="primary">自動送信モードをオフにする</button>
+    {% else %}<input type="hidden" name="action" value="enable"><button type="submit" class="danger">自動送信モードをオンにする</button>{% endif %}
+  </form>
+</div>
 <div class="panel {{ 'warn' if routine.overdue or not routine.registered }}" id="routine">
   <h3>定期実行 <span class="tag {{ 'ok' if routine.enabled and routine.registered else ('muted' if not routine.enabled else 'warn') }}">{{ ('オン' if routine.registered else '未登録') if routine.enabled else 'オフ' }}</span></h3>
   <p class="hint" style="margin-bottom:8px">毎日のリスト収集・文面案・返信の確認などを、AI ツールの定期実行機能が自動で行います。承認と本番の送信は行いません。</p>
