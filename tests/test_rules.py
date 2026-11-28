@@ -300,3 +300,22 @@ def test_helpers() -> None:
     assert rules.email_domain("A@Example.COM ") == "example.com"
     assert rules.is_valid_email("a@b.jp")
     assert not rules.is_valid_email("a@b")
+
+
+def test_r07_shared_mail_domains_are_judged_per_address() -> None:
+    """Gmail などの共有のドメインは、ドメインではなくアドレスで「同じ相手」を判定する。"""
+    assert rules.recipient_key("Info@Company.example.jp") == "company.example.jp"
+    assert rules.recipient_key(" Shop.A@Gmail.com ") == "shop.a@gmail.com"
+    assert rules.recipient_key("taro@abc.so-net.ne.jp") == "taro@abc.so-net.ne.jp"  # サブドメイン
+    assert rules.is_shared_mail_domain("docomo.ne.jp")
+    assert not rules.is_shared_mail_domain("notgmail.com")
+    gmail = dict(lead_domain="shop-b.example.jp", recipient="shop.b@gmail.com")
+    # 別の事業者が gmail.com に送信済みでも、送れる
+    d = rules.evaluate(ctx(**gmail, sent_domains=frozenset({"shop.a@gmail.com"})))
+    assert d.allowed
+    # 同じアドレスには送らない
+    d = rules.evaluate(ctx(**gmail, sent_domains=frozenset({"shop.b@gmail.com"})))
+    assert not d.allowed and rules_of(d) == {"R-07"}
+    # 同じ事業者（サイトのドメイン）に送っていれば、アドレスが違っても送らない
+    d = rules.evaluate(ctx(**gmail, sent_domains=frozenset({"shop-b.example.jp"})))
+    assert not d.allowed and rules_of(d) == {"R-07"}

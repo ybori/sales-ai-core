@@ -109,13 +109,19 @@ def _load_state(conn: sqlite3.Connection, now: datetime, tz: str, dry_run: bool)
     account_sent: Counter[int] = Counter(
         {int(r["account_id"]): int(r["n"]) for r in rows if r["account_id"] is not None}
     )
-    domains = {
-        str(r["recipient_domain"])
-        for r in conn.execute(
-            "SELECT recipient_domain FROM sends WHERE result IN ('sent', 'pending')" + dry_filter
-        )
-        if r["recipient_domain"]
-    }
+    # 送った相手の鍵（rules.recipient_key）。以前の記録は共有のドメイン（gmail.com など）を
+    # そのまま持っているので、そのときはリードのアドレスに置き換えて読む
+    domains = set()
+    for r in conn.execute(
+        "SELECT s.recipient_domain, l.email FROM sends s"
+        " LEFT JOIN drafts d ON d.id = s.draft_id LEFT JOIN leads l ON l.id = d.lead_id"
+        " WHERE s.result IN ('sent', 'pending')" + dry_filter.replace("dry_run", "s.dry_run")
+    ):
+        key = str(r["recipient_domain"] or "")
+        if key and "@" not in key and rules.is_shared_mail_domain(key) and r["email"]:
+            key = rules.recipient_key(str(r["email"]))
+        if key:
+            domains.add(key)
     domains |= {
         str(r["domain"])
         for r in conn.execute(
@@ -227,7 +233,7 @@ def _claim(
     dry_run: bool,
 ) -> int | None:
     """pending の行を作って送信権を得る。すでに pending / sent / failed なら None。"""
-    domain = rules.email_domain(recipient)
+    domain = rules.recipient_key(recipient)
     conn.execute("BEGIN IMMEDIATE")
     try:
         cur = conn.execute(
@@ -410,7 +416,7 @@ def run(
         if item.result in ("sent", "would_send", "failed"):
             state.account_sent[account.id] += 1
             state.total_sent += 1
-            state.sent_domains |= {row["domain"], rules.email_domain(clearance.recipient)}
+            state.sent_domains |= {row["domain"], rules.recipient_key(clearance.recipient)}
             if not dry_run and not preview:
                 state.last_sent_at = clock()
         items.append(item)

@@ -367,3 +367,34 @@ def test_unpublished_address_is_not_sent(
     assert results(report) == ["skipped"]
     assert report.items[0].reasons[0]["rule"] == "R-03"
     assert smtp.messages == []
+
+
+def test_r07_two_businesses_on_gmail_are_both_sent(
+    ready: sqlite3.Connection, smtp: DummySmtp, clock: FakeClock
+) -> None:
+    """別々の事業者が Gmail を使っていても、両方に送る。同じアドレスには2通目を送らない。"""
+    add_approved_draft(ready, 1, email="shop.one@gmail.com")
+    add_approved_draft(ready, 2, email="shop.two@gmail.com")
+    report = run(ready, clock)
+    assert results(report) == ["sent", "sent"]
+    assert len(smtp.messages) == 2
+    keys = [r[0] for r in ready.execute("SELECT recipient_domain FROM sends ORDER BY id")]
+    assert keys == ["shop.one@gmail.com", "shop.two@gmail.com"]
+    # 同じアドレスの別のリード（サイトのドメインは違う）には送らない
+    add_approved_draft(ready, 3, email="shop.one@gmail.com")
+    report = run(ready, clock)
+    assert results(report) == ["skipped"] and report.items[0].reasons[0]["rule"] == "R-07"
+
+
+def test_r07_reads_old_records_of_shared_domains_per_address(
+    ready: sqlite3.Connection, smtp: DummySmtp, clock: FakeClock
+) -> None:
+    """以前の記録（共有のドメインをそのまま保存していた）も、アドレス単位に読み替える。"""
+    add_approved_draft(ready, 1, email="shop.one@gmail.com")
+    run(ready, clock)
+    ready.execute("UPDATE sends SET recipient_domain = 'gmail.com'")  # 以前の形の記録
+    add_approved_draft(ready, 2, email="shop.two@gmail.com")
+    add_approved_draft(ready, 3, email="shop.one@gmail.com")
+    report = run(ready, clock)
+    assert results(report) == ["sent", "skipped"]
+    assert report.items[1].reasons[0]["rule"] == "R-07"
