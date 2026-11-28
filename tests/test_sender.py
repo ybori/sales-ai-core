@@ -413,7 +413,7 @@ def test_self_test_goes_only_to_the_account_itself(
     assert msg.message["Subject"] == sender.SELF_TEST_SUBJECT
     body = msg.message.get_content()
     assert rules.BASIS_NOTE in body and "配信停止の受付先" in body  # 営業と同じ固定フッター
-    assert str(msg.message["List-Unsubscribe"]).startswith(f"<mailto:{USER}")
+    assert str(msg.message["List-Unsubscribe"]).strip().startswith(f"<mailto:{USER}")
     # 送信の記録・レポートには数えない
     assert ready.execute("SELECT COUNT(*) FROM sends").fetchone()[0] == 0
     assert drafts.get_draft(ready, 1)["status"] == "approved"
