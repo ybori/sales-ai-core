@@ -2,65 +2,88 @@
 {% block title %}レポート{% endblock %}
 {% block main %}
 <h2>レポート</h2>
+{% if sending %}<div class="notice">送信中です。送信が終わるまで、送信中の記録は「要確認」に出しません。</div>{% endif %}
 {% if pending %}
-<div class="panel" style="border-color: var(--warn)">
+<div class="panel warn">
   <h3>要確認（送信中のまま止まった記録）</h3>
   <p class="hint">送信の途中で止まったため、届いたか分かりません。自動では再送しません。送信アドレスの「送信済み」フォルダーを見て判断してください。</p>
-  <table><tr><th>会社</th><th>送信元</th><th>時刻</th><th></th></tr>
-  {% for p in pending %}<tr><td>{{ p.company }}</td><td>{{ p.address }}</td><td>{{ p.sent_at }}</td>
-    <td><form method="post" action="/sends/{{ p.id }}/resolve" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="delivered" value="1"><button type="submit">届いていた</button></form>
-        <form method="post" action="/sends/{{ p.id }}/resolve" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="delivered" value="0"><button type="submit">届いていない</button></form></td></tr>{% endfor %}
-  </table>
+  <div class="table-wrap"><table><tr><th>会社</th><th>送信元</th><th>時刻</th><th></th></tr>
+  {% for p in pending %}<tr><td>{{ p.company }}</td><td>{{ p.address }}</td><td class="nowrap">{{ p.sent_at|localtime }}</td>
+    <td><div class="cell-row">
+      <form method="post" action="/sends/{{ p.id }}/resolve"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="delivered" value="1"><button type="submit" class="small">届いていた</button></form>
+      <form method="post" action="/sends/{{ p.id }}/resolve"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="delivered" value="0"><button type="submit" class="small">届いていない</button></form></div></td></tr>{% endfor %}
+  </table></div>
 </div>
 {% endif %}
 <form class="panel row" method="get" action="/report">
-  <div><label>開始日</label><input type="date" name="since" value="{{ since }}"></div>
-  <div><label>終了日（含まない）</label><input type="date" name="until" value="{{ until }}"></div>
-  <div><label>送信アドレス</label><select name="account"><option value="">すべて</option>{% for a in accounts %}<option value="{{ a.address }}" {{ 'selected' if a.address == account }}>{{ a.address }}</option>{% endfor %}</select></div>
-  <div><label>試験モードの記録</label><select name="dry"><option value="0">含めない</option><option value="1" {{ 'selected' if dry }}>含める</option></select></div>
-  <div style="align-self:end"><button type="submit" class="primary">表示</button></div>
+  <div><label for="r_since">開始日</label><input type="date" id="r_since" name="since" value="{{ since }}"></div>
+  <div><label for="r_until">終了日</label><input type="date" id="r_until" name="until" value="{{ until }}"></div>
+  <div><label for="r_account">送信アドレス</label><select id="r_account" name="account"><option value="">すべて</option>{% for a in accounts %}<option value="{{ a.address }}" {{ 'selected' if a.address == account }}>{{ a.address }}</option>{% endfor %}</select></div>
+  <div><label for="r_dry">試験モードの記録</label><select id="r_dry" name="dry"><option value="0">含めない</option><option value="1" {{ 'selected' if dry }}>含める</option></select></div>
+  <div class="end"><div class="cell-row"><button type="submit" class="primary">表示</button>{% if since or until or account %}<a class="btn" href="/report">クリア</a>{% endif %}</div></div>
 </form>
 {% set f = data.funnel %}
 <div class="panel">
-  <h3>営業分析（収集から成約まで）</h3>
-  <table><tr><th class="num">収集</th><th class="num">Instagram候補</th><th class="num">評価済み</th><th class="num">営業したい</th><th class="num">適合率</th><th class="num">メール送信</th><th class="num">フォーム送信</th><th class="num">返信</th><th class="num">商談</th><th class="num">成約</th></tr>
-  <tr><td class="num">{{ f.leads }}</td><td class="num">{{ f.instagram_candidates }}</td><td class="num">{{ f.evaluated }}</td><td class="num">{{ f.want }}</td><td class="num">{{ '%.0f'|format(f.want_rate * 100) }}%</td><td class="num">{{ f.mail_sent }}</td><td class="num">{{ f.form_sent }}</td><td class="num">{{ f.replies }}</td><td class="num">{{ f.meetings }}</td><td class="num">{{ f.won }}</td></tr></table>
+  <h3>営業分析（収集から成約まで） <span class="hint">全期間・すべてのアドレス</span></h3>
+  <div class="stats">
+    <div class="stat"><span>収集</span><strong>{{ f.leads }}</strong><small>Instagram 候補 {{ f.instagram_candidates }}</small></div>
+    <div class="stat"><span>クライアント評価</span><strong>{{ f.evaluated }}</strong><small>営業したい {{ f.want }}（{{ '%.0f'|format(f.want_rate * 100) }}%）</small></div>
+    <div class="stat"><span>送信</span><strong>{{ f.mail_sent + f.form_sent }}</strong><small>メール {{ f.mail_sent }} ／ フォーム {{ f.form_sent }}</small></div>
+    <div class="stat"><span>反応</span><strong>{{ f.replies }}</strong><small>返信と配信停止の合計（{{ '%.1f'|format(f.reply_rate * 100) }}%）</small></div>
+    <div class="stat"><span>商談</span><strong>{{ f.meetings }}</strong><small>{{ '%.1f'|format(f.meeting_rate * 100) }}%</small></div>
+    <div class="stat"><span>成約</span><strong>{{ f.won }}</strong></div>
+  </div>
   {% if f.by_category %}
-  <table style="margin-top:10px"><tr><th>ターゲット区分</th><th class="num">収集</th><th class="num">平均スコア</th><th class="num">営業したい率</th><th class="num">商談</th><th class="num">成約</th></tr>
+  <div class="table-wrap" style="margin-top:16px"><table class="breakdown"><tr><th>ターゲット区分</th><th class="num">収集</th><th class="num">平均スコア</th><th class="num">営業したい率</th><th class="num">商談</th><th class="num">成約</th></tr>
   {% for c in f.by_category %}<tr><td>{{ c.key }}</td><td class="num">{{ c.leads }}</td><td class="num">{{ c.avg_fit_score if c.avg_fit_score is not none else '—' }}</td><td class="num">{{ '%.0f'|format(c.want_rate * 100) }}%</td><td class="num">{{ c.meetings }}</td><td class="num">{{ c.won }}</td></tr>{% endfor %}
-  </table>{% endif %}
+  </table></div>{% endif %}
 </div>
 {% if deals %}
 <div class="panel">
   <h3>返信・商談</h3>
-  <table><tr><th>営業先</th><th>返信</th><th>返信内容</th><th>状況・次回対応</th></tr>
-  {% for r in deals %}<tr><td>{{ r.company }}</td><td>{{ reply_labels.get(r.kind, '返信なし') }}</td><td class="hint">{{ r.snippet or '' }}</td>
-    <td><form method="post" action="/leads/{{ r.id }}/deal" style="display:flex;gap:6px;flex-wrap:wrap">
+  <div class="table-wrap"><table><tr><th>営業先</th><th>種類</th><th>返信内容</th><th>状況・次回対応</th></tr>
+  {% for r in deals %}<tr><td style="min-width:120px"><strong>{{ r.company }}</strong></td>
+    <td><span class="tag {{ 'ok' if r.kind == 'reply' else ('ng' if r.kind in ('unsubscribe', 'bounce') else 'muted') }}">{{ reply_labels.get(r.kind, '返信なし') }}</span></td>
+    <td class="hint" style="min-width:200px;max-width:360px">{{ r.snippet or '' }}</td>
+    <td style="min-width:420px"><form method="post" action="/leads/{{ r.id }}/deal" class="cell-row">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <select name="status">{% for k, v in deal_statuses.items() %}<option value="{{ k }}" {{ 'selected' if r.deal_status == k }}>{{ v }}</option>{% endfor %}</select>
-      <input type="text" name="next_action" value="{{ r.next_action }}" placeholder="次回対応" style="max-width:180px">
-      <input type="text" name="note" value="{{ r.deal_note }}" placeholder="メモ" style="max-width:180px">
-      <button type="submit">保存</button></form></td></tr>{% endfor %}
-  </table>
+      <select name="status" style="width:auto" aria-label="{{ r.company }} の商談の状況">{% for k, v in deal_statuses.items() %}<option value="{{ k }}" {{ 'selected' if r.deal_status == k }}>{{ v }}</option>{% endfor %}</select>
+      <input type="text" name="next_action" value="{{ r.next_action }}" placeholder="次回対応" style="flex:1;min-width:120px" aria-label="次回対応">
+      <input type="text" name="note" value="{{ r.deal_note }}" placeholder="メモ" style="flex:1;min-width:120px" aria-label="メモ">
+      <button type="submit" class="small">保存</button></form></td></tr>{% endfor %}
+  </table></div>
 </div>
 {% endif %}
 {% set t = data.total %}
 <div class="panel">
-  <h3>全体</h3>
-  <table><tr><th class="num">送信</th><th class="num">返信</th><th class="num">返信率</th><th class="num">配信停止</th><th class="num">不達</th><th class="num">自動応答</th><th class="num">エラー</th></tr>
-  <tr><td class="num">{{ t.sent|int }}</td><td class="num">{{ t.replies|int }}</td><td class="num">{{ '%.1f'|format(t.reply_rate * 100) }}%</td><td class="num">{{ t.unsubscribes|int }}</td><td class="num">{{ t.bounces|int }}</td><td class="num">{{ t.auto|int }}</td><td class="num">{{ t.errors|int }}</td></tr></table>
-  <label>要約 <span class="hint">AI やチームに共有するときにコピーしてください</span></label>
-  <textarea id="summary" readonly style="min-height:90px">{{ summary }}</textarea>
-  <div class="actions"><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('summary').value); this.textContent='コピーしました'">要約をコピー</button></div>
+  <h3>送信の結果</h3>
+  {% if t.sent or t.errors %}
+  <div class="stats">
+    <div class="stat"><span>送信</span><strong>{{ t.sent|int }}</strong></div>
+    <div class="stat"><span>返信</span><strong>{{ t.replies|int }}</strong><small>返信率 {{ '%.1f'|format(t.reply_rate * 100) }}%</small></div>
+    <div class="stat"><span>配信停止</span><strong>{{ t.unsubscribes|int }}</strong></div>
+    <div class="stat"><span>不達</span><strong>{{ t.bounces|int }}</strong></div>
+    <div class="stat"><span>自動応答</span><strong>{{ t.auto|int }}</strong></div>
+    <div class="stat"><span>エラー</span><strong>{{ t.errors|int }}</strong></div>
+  </div>
+  {% else %}<p class="empty" style="padding:16px">{{ 'この条件の送信記録はありません。' if since or until or account else 'まだ送信記録がありません。' }}{% if not dry and test_mode %}試験モードの記録を見るには「試験モードの記録：含める」にしてください。{% endif %}</p>{% endif %}
+  <label for="summary">要約 <span class="hint">AI やチームに共有するときにコピーしてください</span></label>
+  <textarea id="summary" readonly style="min-height:96px">{{ summary }}</textarea>
+  <div class="actions"><button type="button" onclick="var b=this; navigator.clipboard.writeText(document.getElementById('summary').value).then(function(){b.textContent='コピーしました'; setTimeout(function(){b.textContent='要約をコピー'}, 2000)})">要約をコピー</button></div>
 </div>
-{% for dim, label in [('category','ターゲット区分別'),('version','ロジックバージョン別'),('industry','業種別'),('account','アドレス別'),('day','日別'),('week','週別'),('month','月別')] %}
-{% set rows = data.by[dim] %}
-{% if rows %}
-<div class="panel"><h3>{{ label }}</h3>
-<table><tr><th></th><th class="num">送信</th><th class="num">返信</th><th class="num">返信率</th><th class="num">停止</th><th class="num">不達</th><th class="num">エラー</th></tr>
-{% for r in rows %}<tr><td>{{ r.key }}</td><td class="num">{{ r.sent|int }}</td><td class="num">{{ r.replies|int }}</td><td class="num">{{ '%.1f'|format(r.reply_rate * 100) }}%</td><td class="num">{{ r.unsubscribes|int }}</td><td class="num">{{ r.bounces|int }}</td><td class="num">{{ r.errors|int }}</td></tr>{% endfor %}
-</table></div>
+{% set dims = [] %}{% for dim, label in [('category','ターゲット区分別'),('version','ロジック別'),('industry','業種別'),('account','アドレス別'),('day','日別'),('week','週別'),('month','月別')] %}{% if data.by[dim] %}{% set _ = dims.append((dim, label)) %}{% endif %}{% endfor %}
+{% if dims %}
+<div class="panel">
+  <h3>内訳</h3>
+  <div class="tabs" role="tablist">
+    {% for dim, label in dims %}<a href="#by-{{ dim }}" role="tab" class="{{ 'on' if loop.first }}" onclick="event.preventDefault(); document.querySelectorAll('.by-table').forEach(function(t){t.hidden = t.id !== 'by-{{ dim }}'}); this.parentNode.querySelectorAll('a').forEach(function(a){a.classList.remove('on')}); this.classList.add('on')">{{ label }}</a>{% endfor %}
+  </div>
+  {% for dim, label in dims %}
+  <div class="table-wrap by-table" id="by-{{ dim }}" {{ 'hidden' if not loop.first }}>
+  <table class="breakdown"><tr><th>{{ label[:-1] }}</th><th class="num">送信</th><th class="num">返信</th><th class="num">返信率</th><th class="num">停止</th><th class="num">不達</th><th class="num">エラー</th></tr>
+  {% for r in data.by[dim] %}<tr><td>{{ r.key }}</td><td class="num">{{ r.sent|int }}</td><td class="num">{{ r.replies|int }}</td><td class="num">{{ '%.1f'|format(r.reply_rate * 100) }}%</td><td class="num">{{ r.unsubscribes|int }}</td><td class="num">{{ r.bounces|int }}</td><td class="num">{{ r.errors|int }}</td></tr>{% endfor %}
+  </table></div>
+  {% endfor %}
+</div>
 {% endif %}
-{% endfor %}
-{% if not t.sent and not t.errors %}<div class="panel empty">まだ送信記録がありません。</div>{% endif %}
 {% endblock %}

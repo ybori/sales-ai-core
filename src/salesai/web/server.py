@@ -15,7 +15,7 @@ import sqlite3
 import threading
 import webbrowser
 from collections.abc import Iterator
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
@@ -38,6 +38,70 @@ BIND_HOST = "127.0.0.1"
 HERE = Path(__file__).parent
 PAGE_SIZE = 100
 DAY_NAMES = ["月", "火", "水", "木", "金", "土", "日"]
+#: 下書きの状態（画面に出す名前）
+DRAFT_STATUS_LABELS = {
+    "draft": "承認待ち",
+    "approved": "承認済み",
+    "redo_requested": "再作成依頼中",
+    "rejected": "却下",
+    "sending": "送信中",
+    "sent": "送信済み",
+    "failed": "送信失敗",
+}
+#: 送信の結果（画面に出す名前）
+SEND_RESULT_LABELS = {
+    "sent": "送信",
+    "would_send": "送信予定",
+    "skipped": "送らない",
+    "failed": "失敗",
+    "already_processed": "処理済み",
+    "pending": "要確認",
+}
+#: 送信者情報の欄（空では保存できない）
+SENDER_KEYS = ("sender_name", "sender_company", "sender_address", "sender_contact")
+SENDER_KEY_LABELS = {
+    "sender_name": "送信者名",
+    "sender_company": "会社名",
+    "sender_address": "住所",
+    "sender_contact": "連絡先",
+}
+#: 設定画面から保存できる項目
+FORM_SETTING_KEYS = (
+    *SENDER_KEYS,
+    "daily_cap_total",
+    "daily_cap_forms",
+    "min_interval_seconds",
+    "window_start",
+    "window_end",
+    "timezone",
+)
+
+
+def _safe_back(value: object, default: str) -> str:
+    """戻り先は、この画面の中のパスだけにする（外のサイトへ飛ばさない）。"""
+    back = str(value or "")
+    if not back.startswith("/") or back.startswith("//") or "\\" in back:
+        return default
+    return back
+
+
+def _error_text(e: SalesAIError) -> str:
+    """エラーの文と対処を1つの文にする（句点が重ならないように）。"""
+    parts = [p.strip().rstrip("。") for p in (e.message, e.hint) if p and p.strip()]
+    return "。".join(parts)
+
+
+def _localtime(value: object, tz: str = "Asia/Tokyo") -> str:
+    """DB の UTC の時刻（ISO 形式）を、画面用に「2026-11-28 12:30」の形にする。"""
+    if not value:
+        return ""
+    try:
+        dt = datetime.fromisoformat(str(value))
+    except ValueError:
+        return str(value)
+    if dt.tzinfo is None:
+        return dt.strftime("%Y-%m-%d %H:%M")
+    return dt.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d %H:%M")
 
 
 class _Guard:
@@ -99,6 +163,9 @@ class _SendJob:
         self.running = False
         self.last: dict[str, Any] | None = None
         self.error: str = ""
+        self.test_mode = False
+        #: 送信を始めた時刻（UTC の ISO 形式）。進み具合の数え始め
+        self.started_at = ""
 
 
 def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clock) -> FastAPI:
@@ -108,7 +175,17 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     app.add_middleware(_Guard, token=token)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
-    templates.env.globals.update(csrf_token=token, day_names=DAY_NAMES)
+    templates.env.globals.update(
+        csrf_token=token,
+        day_names=DAY_NAMES,
+        hard_max=rules.HARD_MAX_PER_ACCOUNT,
+        hard_total=rules.HARD_MAX_TOTAL,
+        hard_interval=rules.HARD_MIN_INTERVAL_SECONDS,
+        hard_forms=rules.HARD_MAX_FORMS_PER_DAY,
+        draft_status_labels=DRAFT_STATUS_LABELS,
+        send_result_labels=SEND_RESULT_LABELS,
+    )
+    templates.env.filters["localtime"] = _localtime
     job = _SendJob()
     app.state.send_job = job
 
@@ -123,12 +200,14 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
 
     def render(request: Request, name: str, conn: sqlite3.Connection, **ctx: Any) -> HTMLResponse:
         counts = {
-            "queue": conn.execute(
-                "SELECT COUNT(*) FROM drafts WHERE status IN ('draft', 'approved')"
-            ).fetchone()[0],
-            "pending": conn.execute(
-                "SELECT COUNT(*) FROM sends WHERE result = 'pending'"
-            ).fetchone()[0],
+            # 人の判断を待っているもの（承認待ち）だけを数える。承認済みは送信の操作で扱う
+            "queue": conn.execute("SELECT COUNT(*) FROM drafts WHERE status = 'draft'").fetchone()[
+                0
+            ],
+            # 送信中は pending が正常に生まれるので、止まったもの（要確認）として数えない
+            "pending": 0
+            if job.running
+            else conn.execute("SELECT COUNT(*) FROM sends WHERE result = 'pending'").fetchone()[0],
         }
         base = {
             "request": request,
@@ -184,28 +263,32 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         request: Request, conn: sqlite3.Connection = Depends(get_conn)
     ) -> Response:
         form = await request.form()
-        back = str(form.get("back") or "/setup")
+        back = _safe_back(form.get("back"), "/setup")
+        # 先に全部の値を確かめ、1つでも不正なら何も保存しない（途中まで保存されるのを防ぐ）
+        values: dict[str, str] = {}
         try:
-            for key in (
-                "sender_name",
-                "sender_company",
-                "sender_address",
-                "sender_contact",
-                "daily_cap_total",
-                "min_interval_seconds",
-                "window_start",
-                "window_end",
-                "timezone",
-            ):
+            for key in FORM_SETTING_KEYS:
                 if key in form:
-                    settings_mod.set_value(conn, key, str(form[key]))
+                    value = str(form[key])
+                    if key in SENDER_KEYS and not value.strip():
+                        return flash_redirect(
+                            back, error=f"{SENDER_KEY_LABELS[key]}を入力してください"
+                        )
+                    values[key] = settings_mod.validate(key, value)
             if "window_days_present" in form:
                 days = ",".join(str(v) for v in form.getlist("window_days"))
-                settings_mod.set_value(conn, "window_days", days)
+                if not days:
+                    return flash_redirect(back, error="送信する曜日を1つ以上選んでください")
+                values["window_days"] = settings_mod.validate("window_days", days)
             if "test_mode_present" in form:
-                settings_mod.set_value(conn, "test_mode", "1" if form.get("test_mode") else "0")
+                values["test_mode"] = "1" if form.get("test_mode") else "0"
+            for key, value in values.items():
+                settings_mod.set_value(conn, key, value)
         except SalesAIError as e:
-            return flash_redirect(back, error=f"{e.message}。{e.hint}")
+            return flash_redirect(back, error=_error_text(e))
+        if values.keys() == {"test_mode"}:
+            mode = "試験モード" if values["test_mode"] == "1" else "本番モード"
+            return flash_redirect(back, msg=f"{mode}にしました")
         return flash_redirect(back, msg="保存しました")
 
     def _account_from_form(form: Any) -> dict[str, Any]:
@@ -228,14 +311,14 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         request: Request, conn: sqlite3.Connection = Depends(get_conn)
     ) -> Response:
         form = await request.form()
-        back = str(form.get("back") or "/setup")
+        back = _safe_back(form.get("back"), "/setup")
         try:
             acc = accounts_mod.add_account(conn, **_account_from_form(form))
         except (SalesAIError, ValueError) as e:
             msg = (
-                f"{e.message}。{e.hint}"
+                _error_text(e)
                 if isinstance(e, SalesAIError)
-                else "数値の欄を確認してください"
+                else "ポート番号と1日上限は数字で入力してください"
             )
             return flash_redirect(back, error=msg)
         return flash_redirect(
@@ -258,6 +341,16 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 password = None
             else:
                 f = _account_from_form(form)
+                if not f["address"] or not f["password"]:
+                    raise SalesAIError(
+                        "missing_input", "メールアドレスとパスワードを入力してください"
+                    )
+                if f["kind"] == "smtp" and (not f["host"] or not f["port"]):
+                    raise SalesAIError(
+                        "missing_input",
+                        "SMTP のホストとポートを入力してください",
+                        hint="「SMTP / IMAP の詳細」を開いて入力します",
+                    )
                 if f["kind"] == "gmail":
                     f = {**accounts_mod.GMAIL_DEFAULTS, **{k: v for k, v in f.items() if v}}
                 acc = accounts_mod.Account(
@@ -283,8 +376,10 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             if acc.imap_host:
                 ok, detail = connectivity.check_imap(acc, password)
                 results.append(("受信（IMAP）", ok, detail))
-        except (SalesAIError, ValueError) as e:
-            results.append(("入力", False, str(e)))
+        except SalesAIError as e:
+            results.append(("入力", False, _error_text(e)))
+        except ValueError:
+            results.append(("入力", False, "ポート番号は数字で入力してください"))
         rows = "".join(
             f'<li class="{"ok" if ok else "ng"}">{html.escape(name)}: '
             f"{'成功' if ok else '失敗'} — {html.escape(detail)}</li>"
@@ -311,6 +406,18 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     ) -> Response:
         if (r := needs_setup(conn)) is not None:
             return r
+        return _queue_page(request, conn, id, status, msg, error)
+
+    def _queue_page(
+        request: Request,
+        conn: sqlite3.Connection,
+        id: int | None,
+        status: str,
+        msg: str = "",
+        error: str = "",
+        edits: dict[str, str] | None = None,
+        status_code: int = 200,
+    ) -> Response:
         if status not in ("draft", "approved", "redo_requested", "rejected", "failed"):
             status = "draft"
         items = drafts.list_drafts(conn, status=status, limit=PAGE_SIZE)
@@ -338,7 +445,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             s: conn.execute("SELECT COUNT(*) FROM drafts WHERE status = ?", (s,)).fetchone()[0]
             for s in ("draft", "approved", "redo_requested", "rejected", "failed")
         }
-        return render(
+        response = render(
             request,
             "queue.html",
             conn,
@@ -356,7 +463,16 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             diff_body=_diff(current["body_ai"], current["body_final"]) if current else "",
             diff_subject=_diff(current["subject_ai"], current["subject"]) if current else "",
             job=job,
+            edits=edits if current and edits else None,
+            send_info=conn.execute(
+                "SELECT result, error, sent_at, dry_run FROM sends WHERE draft_id = ?",
+                (int(current["id"]),),
+            ).fetchone()
+            if current
+            else None,
         )
+        response.status_code = status_code
+        return response
 
     @app.post("/drafts/{draft_id}/{action}")
     async def draft_action(
@@ -404,7 +520,15 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             else:
                 return Response(status_code=404)
         except SalesAIError as e:
-            return flash_redirect(back, error=f"{e.message}。{e.hint}".rstrip("。"))
+            # 入力した件名と本文を捨てずに、同じ画面をエラーつきで表示し直す
+            edits = None
+            if action in ("save", "approve") and form.get("body") is not None:
+                edits = {"subject": str(form.get("subject") or ""), "body": str(form.get("body"))}
+            if status not in ("draft", "approved", "redo_requested", "rejected", "failed"):
+                status = "draft"
+            return _queue_page(
+                request, conn, draft_id, status, error=_error_text(e), edits=edits, status_code=400
+            )
         return flash_redirect(back, msg=msg)
 
     @app.post("/send/preview", response_class=HTMLResponse)
@@ -423,6 +547,10 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 )
             job.running = True
             job.error = ""
+            job.last = None
+            job.test_mode = settings_mod.get(conn, "test_mode") == "1"
+
+        job.started_at = clock().astimezone(UTC).isoformat(timespec="seconds")
 
         def work() -> None:
             c = db.open_db(paths.db)
@@ -438,7 +566,34 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         t.start()
         if settings_mod.get(conn, "test_mode") == "1":
             t.join(timeout=30)
-        return flash_redirect("/queue?status=approved", msg="送信を開始しました")
+        if job.running:
+            return flash_redirect(
+                "/queue?status=approved",
+                msg="送信を開始しました。送信間隔を空けて1通ずつ送ります。この画面で進み具合を確認できます",
+            )
+        return flash_redirect("/queue?status=approved", msg="送信が終わりました")
+
+    @app.get("/send/status", response_class=HTMLResponse)
+    def send_status(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        """送信の進み具合（承認済みタブが数秒ごとに読み直す）。"""
+        done = (
+            conn.execute(
+                "SELECT COUNT(*) FROM sends WHERE sent_at >= ? AND result != 'pending'",
+                (job.started_at,),
+            ).fetchone()[0]
+            if job.started_at
+            else 0
+        )
+        left = conn.execute("SELECT COUNT(*) FROM drafts WHERE status = 'approved'").fetchone()[0]
+        response = templates.TemplateResponse(
+            request,
+            "_send_status.html",
+            {"request": request, "job": job, "done": done, "left": left},
+        )
+        if not job.running:
+            # 終わったら画面ごと読み直して、一覧と件数を新しくする
+            response.headers["HX-Refresh"] = "true"
+        return response
 
     # ---- リスト ------------------------------------------------------------------------
 
@@ -501,8 +656,12 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         lead_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)
     ) -> Response:
         form = await request.form()
-        leads.exclude_lead(conn, lead_id, str(form.get("reason") or "手動で除外"))
-        return flash_redirect("/leads", msg="送信対象から外しました")
+        back = _safe_back(form.get("back"), "/leads")
+        try:
+            lead = leads.exclude_lead(conn, lead_id, str(form.get("reason") or "手動で除外"))
+        except SalesAIError as e:
+            return flash_redirect(back, error=_error_text(e))
+        return flash_redirect(back, msg=f"{lead['company']} を送信対象から外しました")
 
     @app.post("/leads/{lead_id}/eval")
     async def lead_eval(
@@ -518,8 +677,12 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 actor="user",
             )
         except SalesAIError as e:
-            return flash_redirect("/leads", error=e.message)
-        return flash_redirect(str(form.get("back") or "/leads"), msg="評価を保存しました")
+            if request.headers.get("hx-request"):
+                return Response(_error_text(e), status_code=400)
+            return flash_redirect(_safe_back(form.get("back"), "/leads"), error=_error_text(e))
+        if request.headers.get("hx-request"):  # 一覧の中で保存したときは、画面を読み直さない
+            return Response(status_code=204)
+        return flash_redirect(_safe_back(form.get("back"), "/leads"), msg="評価を保存しました")
 
     @app.post("/leads/{lead_id}/deal")
     async def lead_deal(
@@ -536,8 +699,10 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 actor="user",
             )
         except SalesAIError as e:
-            return flash_redirect("/report", error=e.message)
-        return flash_redirect(str(form.get("back") or "/report"), msg="商談の状況を保存しました")
+            return flash_redirect(_safe_back(form.get("back"), "/report"), error=_error_text(e))
+        return flash_redirect(
+            _safe_back(form.get("back"), "/report"), msg="商談の状況を保存しました"
+        )
 
     # ---- レポート ----------------------------------------------------------------------
 
@@ -566,7 +731,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         data = report.build(
             conn,
             since=parse(since),
-            until=parse(until),
+            # 画面の終了日はその日を含む（集計は「その日の翌日 0 時より前」）
+            until=(u + timedelta(days=1)) if (u := parse(until)) else None,
             account=account or None,
             include_dry_run=bool(dry),
             labels=strategy.categories(paths.strategy),
@@ -582,7 +748,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             account=account,
             dry=dry,
             accounts=accounts_mod.list_accounts(conn),
-            pending=sender.pending_sends(conn),
+            pending=[] if job.running else sender.pending_sends(conn),
+            sending=job.running,
             deals=sheets.deal_rows(conn),
             reply_labels=sheets.REPLY_LABELS,
             deal_statuses=leads.DEAL_STATUSES,
@@ -593,8 +760,14 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         send_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)
     ) -> Response:
         form = await request.form()
-        sender.resolve_pending(conn, send_id, delivered=form.get("delivered") == "1")
-        return flash_redirect("/report")
+        delivered = form.get("delivered") == "1"
+        sender.resolve_pending(conn, send_id, delivered=delivered)
+        return flash_redirect(
+            "/report",
+            msg="送信済みとして記録しました"
+            if delivered
+            else "届いていないものとして記録しました（「承認待ち」の送信失敗に移ります）",
+        )
 
     # ---- ロジック履歴 ------------------------------------------------------------------
 
@@ -664,6 +837,12 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             action = str(form.get("action") or "update")
             if action in ("enable", "disable"):
                 accounts_mod.set_enabled(conn, account_id, action == "enable")
+                done = (
+                    "有効にしました"
+                    if action == "enable"
+                    else "無効にしました（このアドレスからは送りません）"
+                )
+                return flash_redirect("/settings", msg=f"送信アドレスを{done}")
             else:
                 fields: dict[str, Any] = {}
                 if form.get("daily_cap"):
@@ -672,11 +851,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                     conn, account_id, password=str(form.get("password") or "") or None, **fields
                 )
         except (SalesAIError, ValueError) as e:
-            msg = (
-                f"{e.message}。{e.hint}"
-                if isinstance(e, SalesAIError)
-                else "数値を入力してください"
-            )
+            msg = _error_text(e) if isinstance(e, SalesAIError) else "数値を入力してください"
             return flash_redirect("/settings", error=msg)
         return flash_redirect("/settings", msg="送信アドレスを更新しました")
 

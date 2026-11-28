@@ -1,79 +1,104 @@
 {% extends "base.html" %}
 {% block title %}承認待ち{% endblock %}
 {% block main %}
-<h2>承認待ち <span class="mode {{ 'test' if test_mode else 'live' }}">{{ '試験モード' if test_mode else '本番モード' }}</span></h2>
-<div class="tabs">
+<div class="page-head"><h2>承認待ち</h2><span class="mode {{ 'test' if test_mode else 'live' }}">{{ '試験モード' if test_mode else '本番モード' }}</span></div>
+<nav class="tabs">
   {% for key, label in [('draft','承認待ち'),('approved','承認済み（送信待ち）'),('redo_requested','再作成依頼中'),('rejected','却下'),('failed','送信失敗')] %}
-  <a href="/queue?status={{ key }}" class="{{ 'on' if status == key }}">{{ label }} {{ tabs[key] }}</a>
+  <a href="/queue?status={{ key }}" class="{{ 'on' if status == key }}">{{ label }}<span class="count">{{ tabs[key] }}</span></a>
   {% endfor %}
-</div>
+</nav>
 {% if status == 'approved' %}
 <div class="panel" id="send-panel">
   <h3>送信</h3>
-  <p class="hint">承認済みの下書きを、固定ルール（上限・間隔・時間帯・停止リストなど）に通して送ります。先に事前判定で件数と送らない理由を確認できます。</p>
+  <p class="hint">承認済みの下書きを、固定ルール（上限・間隔・時間帯・停止リストなど）に通して送ります。先に「事前判定」で、送る件数と送らない理由を確認できます。</p>
   <div class="actions">
-    <button hx-post="/send/preview" hx-target="#send-result">事前判定</button>
-    <form method="post" action="/send/start" onsubmit="return confirm('{{ '試験モードで送信します（実際には送りません）' if test_mode else '本番の送信を開始します。よろしいですか？' }}')">
+    <button hx-post="/send/preview" hx-target="#send-result" hx-disabled-elt="this" {{ 'disabled' if job.running or not tabs.approved }}>事前判定</button>
+    <form method="post" action="/send/start" onsubmit="return confirm('{{ '試験モードで送信します（実際には送りません）' if test_mode else '本番の送信を開始します。承認済みの ' ~ tabs.approved ~ ' 件が実際に送られます。よろしいですか？' }}')">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button class="primary" type="submit" {{ 'disabled' if job.running }}>{{ '送信中…' if job.running else ('送信を開始（試験モード）' if test_mode else '送信を開始') }}</button>
+      <button class="primary" type="submit" {{ 'disabled' if job.running or not tabs.approved }}>{{ '送信中…' if job.running else ('送信を開始（試験モード）' if test_mode else '送信を開始') }}</button>
     </form>
   </div>
-  <div id="send-result">{% if job.last %}{% set rep = job.last %}{% include "_send_result.html" %}{% endif %}{% if job.error %}<div class="flash ng">{{ job.error }}</div>{% endif %}</div>
+  <div id="send-result">
+    {% if job.running %}<div class="panel" hx-get="/send/status" hx-trigger="load" hx-swap="innerHTML"><span class="send-status"><span class="spinner"></span>送信しています…</span></div>
+    {% elif job.last %}{% set rep = job.last %}{% include "_send_result.html" %}{% endif %}
+    {% if job.error %}<div class="flash ng" style="margin:12px 0 0">送信中にエラーが起きました: {{ job.error }}</div>{% endif %}
+  </div>
 </div>
 {% endif %}
 {% if not items and not current %}
-<div class="panel empty">この状態の下書きはありません。{% if status == 'draft' %}AI に「リストを集めて文面を作って」と指示してください。{% endif %}</div>
+<div class="panel empty">
+  {% if status == 'draft' %}
+    {% if tabs.approved %}承認待ちの下書きはありません。承認済みの {{ tabs.approved }} 件は送信を待っています。<br><a class="btn primary" href="/queue?status=approved">承認済み（送信待ち）へ</a>
+    {% elif tabs.redo_requested %}承認待ちの下書きはありません。再作成を依頼した {{ tabs.redo_requested }} 件は、AI に「再作成依頼の下書きを書き直して」と伝えると戻ってきます。
+    {% else %}承認待ちの下書きはありません。AI に「リストを集めて文面を作って」と指示してください。{% endif %}
+  {% elif status == 'approved' %}送信を待っている下書きはありません。
+  {% else %}この状態の下書きはありません。{% endif %}
+</div>
 {% else %}
 <div class="three">
-  <div class="panel list">
+  <nav class="panel list" aria-label="下書きの一覧">
     {% for d in items %}
-    <a href="/queue?status={{ status }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}">{{ d.company }}<small>{{ d.subject }}</small></a>
+    <a href="/queue?status={{ status }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {{ 'aria-current="true"' if current and current.id == d.id }}>{{ d.company }}<small>{{ d.subject }}</small></a>
     {% endfor %}
-  </div>
+  </nav>
   {% if current %}
+  {% set editable = current.status in ('draft', 'approved') %}
   <form class="panel" method="post" action="/drafts/{{ current.id }}/save" id="editor">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="status" value="{{ status }}">
-    <h3>{{ lead.company }} <span class="tag">{{ current.status }}</span> <span class="tag">v{{ current.strategy_version }}</span>
-      <span class="tag {{ 'warn' if current.channel == 'form' else '' }}">{{ 'フォーム' if current.channel == 'form' else 'メール' }}</span></h3>
-    {% set editable = current.status in ('draft', 'approved') %}
-    <label>件名 <span class="count" data-for="subject" data-max="{{ limits.subject_max }}"></span></label>
-    <input type="text" name="subject" value="{{ current.subject }}" {{ '' if editable else 'readonly' }}>
-    <label>本文 <span class="count" data-for="body" data-max="{{ body_max }}"></span> <span class="hint">{{ 'フォームの文字数の上限から署名の分を引いた文字数まで書けます。署名は送信時に自動で付きます' if current.channel == 'form' else '固定フッターは送信時に自動で付きます' }}</span></label>
-    <textarea name="body" {{ '' if editable else 'readonly' }}>{{ current.body_final }}</textarea>
-    {% if editable %}
-    <div class="actions">
-      <button type="submit">保存</button>
-      {% if current.status == 'draft' %}
-      <button class="primary" type="submit" formaction="/drafts/{{ current.id }}/approve">承認</button>
-      {% endif %}
-      <button class="danger" type="submit" formaction="/drafts/{{ current.id }}/reject" onclick="return confirm('却下しますか？')">却下</button>
+    <div class="editor-head">
+      <h3>{{ lead.company }}</h3>
+      <div class="cell-row">
+        <span class="tag {{ 'warn' if current.channel == 'form' else '' }}">{{ 'フォーム' if current.channel == 'form' else 'メール' }}</span>
+        <span class="tag {{ 'ok' if current.status == 'approved' else ('ng' if current.status in ('rejected', 'failed') else 'muted') }}">{{ draft_status_labels.get(current.status, current.status) }}</span>
+        <span class="tag muted" title="この下書きを作った営業ロジックのバージョン">ロジック v{{ current.strategy_version }}</span>
+      </div>
     </div>
-    {% if current.status == 'approved' %}<p class="hint">承認済みです。編集して保存すると下書きに戻り、再承認が必要になります。</p>{% endif %}
+    {% if current.status == 'failed' %}<p class="flash ng" style="margin:12px 0 0">送信できませんでした{% if send_info %}（{{ send_info.sent_at|localtime }}）{% if send_info.error %}: {{ send_info.error }}{% endif %}{% endif %}。自動では再送しません。</p>{% endif %}
+    {% if current.redo_comment and current.status == 'draft' %}<p class="notice" style="margin:12px 0 0">前回の再作成の依頼: {{ current.redo_comment }}</p>{% endif %}
+    <label for="subject">件名 <span class="count" data-for="subject" data-max="{{ limits.subject_max }}"></span></label>
+    <input type="text" id="subject" name="subject" value="{{ edits.subject if edits else current.subject }}" {{ '' if editable else 'readonly' }}>
+    <label for="body">本文 <span class="count" data-for="body" data-max="{{ body_max }}"></span></label>
+    <textarea class="body" id="body" name="body" {{ '' if editable else 'readonly' }}>{{ edits.body if edits else current.body_final }}</textarea>
+    <p class="help">{{ 'フォームの文字数の上限から署名の分を引いた文字数まで書けます。署名は送信時に自動で付きます。' if current.channel == 'form' else '固定フッターは送信時に自動で付きます（内容は「固定フッター」の欄で確認できます）。' }}</p>
+    {% if editable %}
+    <p class="help over-msg" hidden style="color:var(--ng)">文字数が上限を超えています。短くしてから保存・承認してください。</p>
+    <div class="actions">
+      {% if current.status == 'draft' %}<button class="primary" type="submit" formaction="/drafts/{{ current.id }}/approve">承認</button>{% endif %}
+      <button type="submit">保存</button>
+      <button class="danger push" type="submit" formaction="/drafts/{{ current.id }}/reject" formnovalidate onclick="return confirm('この下書きを却下しますか？')">却下</button>
+    </div>
+    {% if current.status == 'approved' %}<p class="help">承認済みです。編集して保存すると承認待ちに戻り、もう一度承認が必要になります。</p>{% endif %}
     {% if current.status == 'draft' %}
-    <label>再作成を依頼 <span class="hint">AI に直してほしい点</span></label>
-    <input type="text" name="comment" placeholder="例: もっと短く。相手の新製品に触れて">
-    <div class="actions"><button type="submit" formaction="/drafts/{{ current.id }}/redo">再作成を依頼</button></div>
+    <h3 class="section-title">AI に書き直してもらう</h3>
+    <label for="comment" style="margin-top:0">直してほしい点</label>
+    <input type="text" id="comment" name="comment" placeholder="例: もっと短く。相手の新製品に触れて">
+    <div class="actions"><button type="submit" formaction="/drafts/{{ current.id }}/redo" onclick="var c=document.getElementById('comment'); if(!c.value.trim()){c.focus(); c.setCustomValidity('直してほしい点を入力してください'); c.reportValidity(); c.setCustomValidity(''); return false;}">再作成を依頼</button></div>
     {% endif %}
     {% elif current.redo_comment %}
-    <p class="hint">再作成の依頼: {{ current.redo_comment }}</p>
+    <p class="notice" style="margin:16px 0 0">再作成の依頼: {{ current.redo_comment }}</p>
     {% endif %}
   </form>
   <div>
     <div class="panel">
       <h3>相手</h3>
-      <p><a href="{{ lead.url }}" target="_blank" rel="noopener noreferrer">{{ lead.domain }}</a><br>
-      {% if current.channel == 'form' %}フォーム: <a href="{{ lead.form_url }}" target="_blank" rel="noopener noreferrer">{{ lead.form_url }}</a><br>
-      {% if form_map %}対応表: 入力欄 {{ form_map.fields|length }} 個{% if form_map.char_limit %}・上限 {{ form_map.char_limit }} 文字{% endif %}{% if form_map.captcha %}・<span class="tag ng">CAPTCHA</span>{% endif %}{% else %}<span class="tag ng">対応表なし（送信できません）</span>{% endif %}<br>
-      {% else %}宛先: {{ lead.email or '（なし）' }}<br>{% endif %}
-      事業内容: {{ lead.business or '（未確認：送信できません）' }}</p>
-      {% if lead.memo %}<p class="hint">調査メモ: {{ lead.memo }}</p>{% endif %}
+      <dl class="facts">
+        <dt>サイト</dt><dd><a href="{{ lead.url }}" target="_blank" rel="noopener noreferrer">{{ lead.domain }}</a></dd>
+        {% if current.channel == 'form' %}
+        <dt>フォーム</dt><dd><a href="{{ lead.form_url }}" target="_blank" rel="noopener noreferrer">{{ lead.form_url }}</a></dd>
+        <dt>対応表</dt><dd>{% if form_map %}入力欄 {{ form_map.fields|length }} 個{% if form_map.char_limit %}・上限 {{ form_map.char_limit }} 文字{% endif %}{% if form_map.captcha %} <span class="tag ng">CAPTCHA</span>{% endif %}{% else %}<span class="tag ng">対応表なし（送信できません）</span>{% endif %}</dd>
+        {% else %}
+        <dt>宛先</dt><dd>{{ lead.email or '（なし）' }}</dd>
+        {% endif %}
+        <dt>事業内容</dt><dd>{{ lead.business or '（未確認：送信できません）' }}</dd>
+        {% if lead.memo %}<dt>調査メモ</dt><dd class="hint">{{ lead.memo }}</dd>{% endif %}
+      </dl>
     </div>
     <div class="panel">
       <h3>AI案との差分</h3>
       {% if diff_subject or diff_body %}
         {% if diff_subject %}<p class="hint">件名</p><div class="diff">{{ diff_subject|safe }}</div>{% endif %}
-        {% if diff_body %}<p class="hint">本文</p><div class="diff">{{ diff_body|safe }}</div>{% endif %}
+        {% if diff_body %}<p class="hint" {{ 'style="margin-top:8px"'|safe if diff_subject }}>本文</p><div class="diff">{{ diff_body|safe }}</div>{% endif %}
       {% else %}<p class="hint">AI案から変更していません。</p>{% endif %}
     </div>
     <div class="panel">
@@ -84,16 +109,34 @@
   {% endif %}
 </div>
 {% endif %}
+{% if edits and current %}<script>history.replaceState(null, '', '/queue?status={{ status }}&id={{ current.id }}');</script>{% endif %}
 <script>
-document.querySelectorAll('.count').forEach(function (el) {
-  var input = document.querySelector('[name="' + el.dataset.for + '"]');
-  if (!input) return;
+(function () {
+  var editor = document.getElementById('editor');
+  var counters = document.querySelectorAll('.count[data-for]');
   function update() {
-    var n = input.value.trim().length, max = parseInt(el.dataset.max, 10);
-    el.textContent = n + ' / ' + max + ' 文字';
-    el.classList.toggle('over', n > max);
+    var over = false;
+    counters.forEach(function (el) {
+      var input = document.querySelector('[name="' + el.dataset.for + '"]');
+      if (!input) return;
+      var n = input.value.trim().length, max = parseInt(el.dataset.max, 10);
+      el.textContent = n + ' / ' + max + ' 文字';
+      el.classList.toggle('over', n > max);
+      input.classList.toggle('is-over', n > max);
+      if (n > max && !input.readOnly) over = true;
+    });
+    if (!editor) return;
+    // 上限を超えている間は、保存と承認を押せないようにする（押して入力が消えるのを防ぐ）
+    editor.querySelectorAll('button[type=submit]:not(.danger)').forEach(function (b) {
+      if (!b.formAction || b.formAction.indexOf('/redo') === -1) b.disabled = over;
+    });
+    var m = editor.querySelector('.over-msg'); if (m) m.hidden = !over;
   }
-  input.addEventListener('input', update); update();
-});
+  counters.forEach(function (el) {
+    var input = document.querySelector('[name="' + el.dataset.for + '"]');
+    if (input) input.addEventListener('input', update);
+  });
+  update();
+})();
 </script>
 {% endblock %}

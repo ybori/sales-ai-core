@@ -1,26 +1,37 @@
-<form method="post" action="/setup/account">
+<form method="post" action="/setup/account" class="account-form">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="back" value="{{ back }}">
   <div class="row">
-    <div><label>種類</label>
-      <select name="kind"><option value="gmail">Gmail（アプリパスワード）</option><option value="smtp">一般的な SMTP</option></select></div>
-    <div><label>メールアドレス</label><input type="email" name="address" required></div>
-    <div><label>パスワード <span class="hint">OSのキーチェーンに保存</span></label><input type="password" name="password" autocomplete="new-password" required></div>
-    <div><label>1日上限 <span class="hint">最大 {{ hard_max }} 通。新しいアドレスは10通から</span></label>
-      <input type="number" name="daily_cap" min="0" max="{{ hard_max }}" value="{{ hard_max }}"></div>
+    <div><label for="acc_kind_{{ back|replace('/', '') }}">種類</label>
+      <select id="acc_kind_{{ back|replace('/', '') }}" name="kind" onchange="this.form.querySelector('details.smtp').open = this.value === 'smtp'">
+        <option value="gmail">Gmail（アプリパスワード）</option><option value="smtp">一般的な SMTP</option></select></div>
+    <div><label for="acc_address_{{ back|replace('/', '') }}">メールアドレス</label>
+      <input type="email" id="acc_address_{{ back|replace('/', '') }}" name="address" required placeholder="sales@example.jp"></div>
+    <div><label for="acc_password_{{ back|replace('/', '') }}">パスワード</label>
+      <input type="password" id="acc_password_{{ back|replace('/', '') }}" name="password" autocomplete="new-password" required>
+      <p class="help">OS のキーチェーンに保存します。Gmail はアプリパスワードを入力</p></div>
+    <div><label for="acc_cap_{{ back|replace('/', '') }}">1日上限（通）</label>
+      <input type="number" id="acc_cap_{{ back|replace('/', '') }}" name="daily_cap" min="0" max="{{ hard_max }}" value="{{ hard_max }}">
+      <p class="help">最大 {{ hard_max }} 通。新しいアドレスは10通から段階的に増えます</p></div>
   </div>
-  <details><summary>SMTP / IMAP の詳細（Gmail 以外）</summary>
+  <details class="smtp"><summary>SMTP / IMAP の詳細（Gmail 以外）</summary>
     <div class="row">
-      <div><label>SMTP ホスト</label><input type="text" name="host" placeholder="smtp.example.jp"></div>
-      <div><label>SMTP ポート</label><input type="number" name="port" placeholder="587"></div>
-      <div><label>暗号化</label><select name="security"><option value="">自動（465=SSL、他=STARTTLS）</option><option value="ssl">SSL</option><option value="starttls">STARTTLS</option></select></div>
-      <div><label>IMAP ホスト <span class="hint">返信の取り込み用</span></label><input type="text" name="imap_host" placeholder="imap.example.jp"></div>
-      <div><label>IMAP ポート</label><input type="number" name="imap_port" placeholder="993"></div>
+      <div><label>SMTP ホスト<input type="text" name="host" placeholder="smtp.example.jp" style="margin-top:6px;font-weight:400"></label></div>
+      <div><label>SMTP ポート<input type="number" name="port" placeholder="587" style="margin-top:6px;font-weight:400"></label></div>
+      <div><label>暗号化<select name="security" style="margin-top:6px;font-weight:400"><option value="">自動（465=SSL、他=STARTTLS）</option><option value="ssl">SSL</option><option value="starttls">STARTTLS</option></select></label></div>
+    </div>
+    <div class="row">
+      <div><label>IMAP ホスト<input type="text" name="imap_host" placeholder="imap.example.jp" style="margin-top:6px;font-weight:400"></label>
+        <p class="help">返信の取り込みに使います</p></div>
+      <div><label>IMAP ポート<input type="number" name="imap_port" placeholder="993" style="margin-top:6px;font-weight:400"></label></div>
+      <div></div>
     </div>
   </details>
   <div class="actions">
-    <button type="button" hx-post="/setup/test" hx-include="closest form" hx-target="next .test-out">接続テスト</button>
+    <button type="button" hx-post="/setup/test" hx-include="closest form" hx-target="next .test-out" hx-disabled-elt="this"
+      hx-on::before-request="this.nextElementSibling.nextElementSibling.innerHTML='<span class=&quot;send-status&quot;><span class=&quot;spinner&quot;></span>接続しています…</span>'">接続テスト</button>
     <button class="primary" type="submit">登録する</button>
-    <div class="test-out"></div>
+    <div class="test-out" aria-live="polite"></div>
   </div>
+  <p class="help">登録の前に「接続テスト」で、送信（SMTP）と受信（IMAP）につながるか確かめてください。</p>
 </form>
