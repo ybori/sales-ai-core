@@ -57,6 +57,43 @@ def _sections(text: str) -> dict[str, str]:
     return out
 
 
+@dataclass(frozen=True)
+class DailyTarget:
+    """毎日の収集の目標（targeting.md の「## 毎日の収集」）。"""
+
+    #: その日に新しく登録した「送信対象」のリードが、この件数になるまで探す
+    sendable: int
+    #: 1日に登録する候補の上限（送信対象にならなかった候補も数える）
+    max_candidates: int
+
+
+#: 「## 毎日の収集」がないときの目標
+DEFAULT_DAILY_TARGET = DailyTarget(sendable=10, max_candidates=40)
+_TARGET_RE = re.compile(r"^\s*[-*]\s*送信対象\s*[:：]\s*(\d+)", re.MULTILINE)
+_CAP_RE = re.compile(r"^\s*[-*]\s*調べる上限\s*[:：]\s*(\d+)", re.MULTILINE)
+
+
+def parse_daily_target(targeting_text: str) -> DailyTarget | None:
+    """targeting.md の「## 毎日の収集」から目標を読む。
+
+    見出しがなければ既定値、読めなければ None。
+    """
+    sections = _sections(targeting_text)
+    if "毎日の収集" not in sections:
+        return DEFAULT_DAILY_TARGET
+    sec = sections["毎日の収集"]
+    target, cap = _TARGET_RE.search(sec), _CAP_RE.search(sec)
+    if not target or not cap:
+        return None
+    return DailyTarget(int(target.group(1)), int(cap.group(1)))
+
+
+def load_daily_target(strategy_dir: Path) -> DailyTarget:
+    path = strategy_dir / "targeting.md"
+    found = parse_daily_target(path.read_text(encoding="utf-8")) if path.is_file() else None
+    return found or DEFAULT_DAILY_TARGET
+
+
 def parse_limits(messaging_text: str) -> Limits | None:
     sec = _sections(messaging_text).get("文字数", "")
     subj = re.search(r"件名[^\d\n]*(\d+)", sec)
@@ -131,6 +168,16 @@ def validate_dir(strategy_dir: Path) -> list[str]:
         elif limits.subject_max <= 0 or limits.body_max <= 0:
             errors.append("messaging.md の文字数は 1 以上にしてください")
     if targeting.is_file():
+        daily = parse_daily_target(targeting.read_text(encoding="utf-8"))
+        if daily is None:
+            errors.append(
+                "targeting.md の「## 毎日の収集」に、送信対象と調べる上限を数値で書いてください"
+                "（例: 「- 送信対象: 10 件」「- 調べる上限: 40 件」）"
+            )
+        elif daily.sendable > daily.max_candidates:
+            errors.append(
+                "targeting.md の「## 毎日の収集」は、調べる上限を送信対象の件数以上にしてください"
+            )
         cats = parse_categories(targeting.read_text(encoding="utf-8"))
         if not cats:
             errors.append(

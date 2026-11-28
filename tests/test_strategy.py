@@ -260,3 +260,22 @@ def test_single_profile_in_profiles_is_used(tmp_path: object) -> None:
     assert paths.profile_source == tmp_path / "profiles" / "acme"
     shutil.copytree(ROOT / "profile.example", tmp_path / "profiles" / "other")
     assert paths.profile_source == paths.profile_example  # 2つ以上なら選べないので見本
+
+
+def test_daily_target_parse_and_validate(home: Paths) -> None:
+    """毎日の収集の目標（送信対象の件数・調べる上限）を targeting.md から読む。"""
+    assert strategy.parse_daily_target("## 区分\n- a: A\n") == strategy.DEFAULT_DAILY_TARGET
+    text = "## 毎日の収集\n- 送信対象: 25 件\n- 調べる上限: 80 件\n"
+    assert strategy.parse_daily_target(text) == strategy.DailyTarget(25, 80)
+    assert strategy.parse_daily_target("## 毎日の収集\n- 送信対象: たくさん\n") is None
+
+    path = home.strategy / "targeting.md"
+    original = path.read_text("utf-8")
+    assert strategy.load_daily_target(home.strategy) == strategy.DailyTarget(10, 40)
+    path.write_text(original.replace("- 送信対象: 10 件", "- 送信対象: 50 件"), encoding="utf-8")
+    errors = strategy.validate_dir(home.strategy)
+    assert any("調べる上限を送信対象の件数以上" in e for e in errors)
+    path.write_text(original.replace("- 調べる上限: 40 件", "- 調べる上限: 多め"), "utf-8")
+    assert any("毎日の収集" in e for e in strategy.validate_dir(home.strategy))
+    # 読めないときは既定値で動く
+    assert strategy.load_daily_target(home.strategy) == strategy.DEFAULT_DAILY_TARGET

@@ -371,6 +371,47 @@ def cmd_lead_list(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     return {"leads": rows}, _table(rows, cols)
 
 
+def cmd_lead_today(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    """今日の収集の進み具合を、営業ロジックの「毎日の収集」の目標と比べて返す。"""
+    from zoneinfo import ZoneInfo
+
+    from salesai.clock import system_clock
+
+    conn = _open(paths)
+    tz = ZoneInfo(settings.get(conn, "timezone"))
+    local = system_clock().astimezone(tz)
+    start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    counts = leads.added_since(conn, start)
+    target = strategy.load_daily_target(paths.strategy)
+    added = sum(counts.values())
+    sendable = counts.get("ok", 0)
+    remaining = max(target.sendable - sendable, 0)
+    room = max(target.max_candidates - added, 0)
+    done = remaining == 0 or room == 0
+    data = {
+        "date": local.date().isoformat(),
+        "added": added,
+        "sendable": sendable,
+        "by_eligibility": counts,
+        "target": {"sendable": target.sendable, "max_candidates": target.max_candidates},
+        "remaining_sendable": remaining,
+        "remaining_candidates": room,
+        "done": done,
+        "reason": (
+            "目標に達しました"
+            if remaining == 0
+            else ("調べる上限に達しました" if room == 0 else "まだ目標に届いていません")
+        ),
+    }
+    text = (
+        f"{data['date']}: 登録 {added} 件（送信対象 {sendable} 件）。"
+        f"目標は送信対象 {target.sendable} 件・調べる上限 {target.max_candidates} 件。"
+        f"{data['reason']}"
+        + ("" if done else f"（あと送信対象 {remaining} 件、調べられるのは最大 {room} 件）")
+    )
+    return data, text
+
+
 def cmd_lead_update(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     payload = _read_json(args)
     items = payload if isinstance(payload, list) else [payload]
@@ -634,6 +675,7 @@ def build_parser() -> argparse.ArgumentParser:
     lead = sub.add_parser("lead", help="リード").add_subparsers(dest="sub", required=True)
     p = add("add", cmd_lead_add, "リードを検証して保存（重複排除、適格判定つき）", lead)
     json_input(p)
+    add("today", cmd_lead_today, "今日の収集の進み具合（毎日の収集の目標と比べる）", lead)
     p = add("list", cmd_lead_list, "条件でリードを取り出す", lead)
     p.add_argument("--eligibility", choices=leads.ELIGIBILITY)
     p.add_argument("--industry")
