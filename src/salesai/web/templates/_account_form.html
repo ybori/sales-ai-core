@@ -1,21 +1,23 @@
+{% set fid = back|replace('/', '') %}
 <form method="post" action="/setup/account" class="account-form">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="back" value="{{ back }}">
   <div class="row">
-    <div><label for="acc_kind_{{ back|replace('/', '') }}">種類</label>
-      <select id="acc_kind_{{ back|replace('/', '') }}" name="kind" onchange="this.form.querySelector('details.smtp').open = this.value === 'smtp'">
-        <option value="gmail">Gmail（アプリパスワード）</option><option value="smtp">一般的な SMTP</option></select></div>
-    <div><label for="acc_address_{{ back|replace('/', '') }}">メールアドレス</label>
-      <input type="email" id="acc_address_{{ back|replace('/', '') }}" name="address" required placeholder="sales@example.jp"></div>
-    <div><label for="acc_password_{{ back|replace('/', '') }}">パスワード</label>
-      <input type="password" id="acc_password_{{ back|replace('/', '') }}" name="password" autocomplete="new-password" required>
-      <p class="help">OS のキーチェーンに保存します。Gmail はアプリパスワードを入力</p></div>
-    <div><label for="acc_cap_{{ back|replace('/', '') }}">1日上限（通）</label>
-      <input type="number" id="acc_cap_{{ back|replace('/', '') }}" name="daily_cap" min="0" max="{{ hard_max }}" value="{{ hard_max }}">
+    <div><label for="acc_address_{{ fid }}">メールアドレス</label>
+      <input type="email" id="acc_address_{{ fid }}" name="address" required placeholder="sales@example.jp" autocomplete="email">
+      <p class="help">入力すると、メールサービスを判別して設定を自動で入れます</p></div>
+    <div><label for="acc_password_{{ fid }}">パスワード</label>
+      <input type="password" id="acc_password_{{ fid }}" name="password" autocomplete="new-password" required>
+      <p class="help pw-help">OS のキーチェーンに保存します。Gmail・Google Workspace は「アプリパスワード」</p></div>
+    <div><label for="acc_cap_{{ fid }}">1日上限（通）</label>
+      <input type="number" id="acc_cap_{{ fid }}" name="daily_cap" min="0" max="{{ hard_max }}" value="{{ hard_max }}">
       <p class="help">最大 {{ hard_max }} 通。新しいアドレスは10通から段階的に増えます</p></div>
   </div>
-  <details class="smtp"><summary>SMTP / IMAP の詳細（Gmail 以外）</summary>
+  <div class="detect-out" aria-live="polite" hidden></div>
+  <details class="smtp"><summary>送信・受信の設定（自動で入ります。必要なときだけ直してください）</summary>
     <div class="row">
+      <div><label>種類<select name="kind" style="margin-top:6px;font-weight:400" onchange="this.form.querySelector('details.smtp').open = true">
+        <option value="gmail">Gmail・Google Workspace</option><option value="smtp">一般的な SMTP</option></select></label></div>
       <div><label>SMTP ホスト<input type="text" name="host" placeholder="smtp.example.jp" style="margin-top:6px;font-weight:400"></label></div>
       <div><label>SMTP ポート<input type="number" name="port" placeholder="587" style="margin-top:6px;font-weight:400"></label></div>
       <div><label>暗号化<select name="security" style="margin-top:6px;font-weight:400"><option value="">自動（465=SSL、他=STARTTLS）</option><option value="ssl">SSL</option><option value="starttls">STARTTLS</option></select></label></div>
@@ -24,7 +26,7 @@
       <div><label>IMAP ホスト<input type="text" name="imap_host" placeholder="imap.example.jp" style="margin-top:6px;font-weight:400"></label>
         <p class="help">返信の取り込みに使います</p></div>
       <div><label>IMAP ポート<input type="number" name="imap_port" placeholder="993" style="margin-top:6px;font-weight:400"></label></div>
-      <div></div>
+      <div></div><div></div>
     </div>
   </details>
   <div class="actions">
@@ -35,3 +37,65 @@
   </div>
   <p class="help">登録の前に「接続テスト」で、送信（SMTP）と受信（IMAP）につながるか確かめてください。</p>
 </form>
+<script>
+(function () {
+  document.querySelectorAll('form.account-form').forEach(function (form) {
+    if (form.dataset.detectBound) return;
+    form.dataset.detectBound = '1';
+    var address = form.querySelector('[name=address]');
+    var out = form.querySelector('.detect-out');
+    var details = form.querySelector('details.smtp');
+    var last = '';
+    // 自動で入れた欄だけを上書きする（手で直した値は消さない）
+    function put(name, value) {
+      var el = form.querySelector('[name=' + name + ']');
+      if (!el) return;
+      if (el.value && el.dataset.auto !== el.value) return;
+      el.value = value === 0 ? '' : String(value);
+      el.dataset.auto = el.value;
+    }
+    function esc(t) { var d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+    function show(p) {
+      if (!p.found) {
+        out.hidden = false;
+        out.className = 'detect-out notice';
+        out.innerHTML = 'メールサービスを判別できませんでした。「送信・受信の設定」に、契約しているサービスの案内にあるホスト名とポートを入れてください。';
+        details.open = true;
+        return;
+      }
+      var kind = form.querySelector('[name=kind]');
+      kind.value = p.kind;
+      if (p.supported) {
+        put('host', p.host); put('port', p.port); put('security', p.security);
+        put('imap_host', p.imap_host); put('imap_port', p.imap_port);
+      }
+      details.open = p.kind === 'smtp' && (p.guessed || !p.supported);
+      var html = '<strong>' + esc(p.label) + '</strong> と判別しました。';
+      if (p.supported) {
+        html += ' 設定を自動で入れました' + (p.guessed ? '（推測）' : '') + '。';
+        if (p.login_hint) html += '<br>パスワード：' + esc(p.login_hint) + '。';
+        if (p.login_help_url) html += ' <a href="' + esc(p.login_help_url) + '" target="_blank" rel="noopener noreferrer">作成ページを開く</a>';
+      }
+      if (p.warning) html += '<br><span class="' + (p.supported ? 'hint' : '') + '">' + esc(p.warning) + '</span>';
+      out.hidden = false;
+      out.className = 'detect-out ' + (p.supported ? 'flash ok' : 'flash ng');
+      out.innerHTML = html;
+    }
+    function run() {
+      var v = address.value.trim();
+      if (!v || v === last || v.indexOf('@') < 1) return;
+      last = v;
+      out.hidden = false;
+      out.className = 'detect-out';
+      out.innerHTML = '<span class="send-status"><span class="spinner"></span>メールサービスを調べています…</span>';
+      var body = new URLSearchParams({address: v, csrf_token: form.querySelector('[name=csrf_token]').value});
+      fetch('/setup/detect', {method: 'POST', body: body})
+        .then(function (r) { return r.json(); })
+        .then(show)
+        .catch(function () { out.hidden = true; });
+    }
+    address.addEventListener('change', run);
+    address.addEventListener('blur', run);
+  });
+})();
+</script>

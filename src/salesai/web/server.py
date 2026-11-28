@@ -22,7 +22,7 @@ from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -324,6 +324,18 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         return flash_redirect(
             back, msg=f"{acc.address} を登録しました（パスワードはキーチェーンに保存）"
         )
+
+    @app.post("/setup/detect")
+    async def setup_detect(request: Request) -> Response:
+        """メールアドレスから送信・受信の設定を判別して返す（登録画面の自動入力）。
+
+        アドレスを URL に載せないよう POST で受け取る。
+        """
+        from salesai import mailsetup
+
+        form = await request.form()
+        preset = mailsetup.detect(str(form.get("address") or ""))
+        return JSONResponse({"found": preset is not None, **(preset.to_dict() if preset else {})})
 
     @app.post("/setup/test", response_class=HTMLResponse)
     async def setup_test(
