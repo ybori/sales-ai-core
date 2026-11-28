@@ -193,7 +193,9 @@ def _doctor_checks(paths: Paths, network: bool) -> list[dict[str, Any]]:
         "keychain",
         ok,
         detail,
-        "OSのキーチェーンが使えません。docs/troubleshooting.md を参照してください",
+        "OS のキーチェーンが使えません。AI ツールの中で動かしているなら、"
+        "ツールの制限（サンドボックス）の外で実行する許可を出してやり直すか、"
+        "「はじめる」から開いて確かめてください",
     )
 
     missing_skills = []
