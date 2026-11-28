@@ -55,6 +55,8 @@ RESTRICTED_IMPORTS = {
     "requests": "pagecheck.py",
     "httpx": "pagecheck.py",
     "aiohttp": "pagecheck.py",
+    # 送信アドレスの設定の自動入力で MX を引くのは mailsetup.py だけ
+    "dns": "mailsetup.py",
 }
 LOG_FUNCS = {"print", "debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 

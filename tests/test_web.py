@@ -554,3 +554,19 @@ def test_safe_back() -> None:
     assert server._safe_back("/leads?q=1", "/x") == "/leads?q=1"
     for bad in ("https://evil.example/", "//evil.example", "", None, "leads"):
         assert server._safe_back(bad, "/x") == "/x"
+
+
+def test_detect_mail_settings_endpoint(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from salesai import mailsetup
+
+    monkeypatch.setattr(mailsetup, "lookup_mx", lambda d: ["route1.mx.cloudflare.net"])
+    # 既定の引数は定義時に決まるので、detect も差し替えた lookup_mx を使うようにする
+    real = mailsetup.detect
+    monkeypatch.setattr(mailsetup, "detect", lambda a: real(a, mx_lookup=mailsetup.lookup_mx))
+    r = post(client, "/setup/detect", {"address": "me@gmail.com"})
+    assert r.json()["provider"] == "gmail" and r.json()["host"] == "smtp.gmail.com"
+    r = post(client, "/setup/detect", {"address": "a@example.jp"})
+    assert r.json()["provider"] == "cloudflare_routing" and r.json()["supported"] is False
+    assert post(client, "/setup/detect", {"address": "x"}).json() == {"found": False}
+    # 書き込みと同じくトークンが要る（他のサイトから DNS を引かせない）
+    assert client.post("/setup/detect", data={"address": "me@gmail.com"}).status_code == 403
