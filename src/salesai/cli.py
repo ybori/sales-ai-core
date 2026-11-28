@@ -372,42 +372,58 @@ def cmd_lead_list(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
 
 
 def cmd_lead_today(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
-    """今日の収集の進み具合を、営業ロジックの「毎日の収集」の目標と比べて返す。"""
+    """送信の設定（送れる枠）に届くまで集めるための、今日の目標と進み具合。
+
+    目標 = 1日に送れる枠 − まだ送っていない送信対象（在庫）。メールとフォームで別に数える。
+    1日に調べる候補には上限がある（営業ロジックの「毎日の収集」）。
+    """
     from zoneinfo import ZoneInfo
 
     from salesai.clock import system_clock
 
     conn = _open(paths)
-    tz = ZoneInfo(settings.get(conn, "timezone"))
-    local = system_clock().astimezone(tz)
+    now = system_clock()
+    local = now.astimezone(ZoneInfo(settings.get(conn, "timezone")))
     start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    capacity = sender.daily_capacity(conn, now)
+    stock = leads.sendable_stock(conn)
+    need = {k: max(capacity[k] - stock[k], 0) for k in ("email", "form")}
     counts = leads.added_since(conn, start)
-    target = strategy.load_daily_target(paths.strategy)
     added = sum(counts.values())
-    sendable = counts.get("ok", 0)
-    remaining = max(target.sendable - sendable, 0)
-    room = max(target.max_candidates - added, 0)
-    done = remaining == 0 or room == 0
+    cap = strategy.load_daily_target(paths.strategy).max_candidates
+    room = max(cap - added, 0)
+    need_total = need["email"] + need["form"]
+    if need_total == 0:
+        reason = "送れる枠の分だけ送信対象がそろっています"
+    elif room == 0:
+        reason = "今日調べる上限に達しました"
+    else:
+        reason = "送れる枠に届いていません"
     data = {
         "date": local.date().isoformat(),
-        "added": added,
-        "sendable": sendable,
-        "by_eligibility": counts,
-        "target": {"sendable": target.sendable, "max_candidates": target.max_candidates},
-        "remaining_sendable": remaining,
+        "capacity": capacity,
+        "stock": stock,
+        "need": need,
+        "need_total": need_total,
+        "added_today": added,
+        "sendable_today": counts.get("ok", 0),
+        "by_eligibility_today": counts,
+        "max_candidates": cap,
         "remaining_candidates": room,
-        "done": done,
-        "reason": (
-            "目標に達しました"
-            if remaining == 0
-            else ("調べる上限に達しました" if room == 0 else "まだ目標に届いていません")
-        ),
+        "done": need_total == 0 or room == 0,
+        "reason": reason,
     }
     text = (
-        f"{data['date']}: 登録 {added} 件（送信対象 {sendable} 件）。"
-        f"目標は送信対象 {target.sendable} 件・調べる上限 {target.max_candidates} 件。"
-        f"{data['reason']}"
-        + ("" if done else f"（あと送信対象 {remaining} 件、調べられるのは最大 {room} 件）")
+        f"{data['date']}: 1日に送れる枠はメール {capacity['email']} 通"
+        f"・フォーム {capacity['form']} 件。"
+        f"まだ送っていない送信対象はメール {stock['email']} 件・フォーム {stock['form']} 件。"
+        f"今日の登録 {added} 件（上限 {cap} 件）。{reason}"
+        + (
+            ""
+            if data["done"]
+            else f"（あとメール {need['email']} 件・フォーム {need['form']} 件。"
+            f"調べられるのは最大 {room} 件）"
+        )
     )
     return data, text
 
@@ -675,7 +691,7 @@ def build_parser() -> argparse.ArgumentParser:
     lead = sub.add_parser("lead", help="リード").add_subparsers(dest="sub", required=True)
     p = add("add", cmd_lead_add, "リードを検証して保存（重複排除、適格判定つき）", lead)
     json_input(p)
-    add("today", cmd_lead_today, "今日の収集の進み具合（毎日の収集の目標と比べる）", lead)
+    add("today", cmd_lead_today, "送れる枠に届くまでの、今日の収集の目標と進み具合", lead)
     p = add("list", cmd_lead_list, "条件でリードを取り出す", lead)
     p.add_argument("--eligibility", choices=leads.ELIGIBILITY)
     p.add_argument("--industry")

@@ -167,6 +167,24 @@ def _candidates(
     return rows if limit is None else rows[:limit]
 
 
+def daily_capacity(conn: sqlite3.Connection, now: datetime) -> dict[str, int]:
+    """1日に送れる枠（設定と固定ルールから、送信のときと同じ計算で出す）。
+
+    メール: 有効な送信アドレスごとの実効上限（慣らし段階を含む）の合計を、
+    全体の実効上限で抑えたもの。
+    フォーム: フォームの1日上限。
+    """
+    accs = accounts_mod.list_accounts(conn, enabled_only=True)
+    per_account = sum(
+        rules.effective_account_cap(a.daily_cap, a.warmup_stage_at(now)) for a in accs
+    )
+    total = rules.effective_total_cap(
+        int(settings_mod.get(conn, "daily_cap_total") or 0), len(accs)
+    )
+    form = rules.effective_form_cap(int(settings_mod.get(conn, "daily_cap_forms") or 0))
+    return {"email": min(per_account, total), "form": form}
+
+
 def _pick_account(
     accs: list[accounts_mod.Account], state: _State, now: datetime
 ) -> accounts_mod.Account | None:
