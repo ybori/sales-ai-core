@@ -291,3 +291,39 @@ def test_account_detect(
     assert "注意:" in capsys.readouterr().out
     assert cli.main(["account", "detect", "--address", "nobody"]) == 0
     assert "判別できませんでした" in capsys.readouterr().out
+
+
+def test_lead_today_counts_against_daily_target(
+    home: Paths, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """今日登録したリードと送信対象の数を、毎日の収集の目標と比べる。"""
+    from tests.conftest import add_lead
+
+    run(capsys, "init")
+    conn = db.open_db(home.db)
+    for n in range(1, 4):
+        add_lead(conn, n)
+    add_lead(conn, 4, no_solicit_text="営業お断り")
+    code, out = run(capsys, "lead", "today")
+    d = out["data"]
+    assert code == 0 and d["added"] == 4 and d["sendable"] == 3
+    assert d["by_eligibility"] == {"ok": 3, "no_solicit": 1}
+    assert d["target"] == {"sendable": 10, "max_candidates": 40}
+    assert (d["remaining_sendable"], d["remaining_candidates"], d["done"]) == (7, 36, False)
+
+    path = home.strategy / "targeting.md"
+    path.write_text(
+        path.read_text("utf-8").replace("- 送信対象: 10 件", "- 送信対象: 3 件"), "utf-8"
+    )
+    code, out = run(capsys, "lead", "today")
+    assert out["data"]["done"] is True and out["data"]["reason"] == "目標に達しました"
+    path.write_text(
+        path.read_text("utf-8")
+        .replace("- 送信対象: 3 件", "- 送信対象: 4 件")
+        .replace("- 調べる上限: 40 件", "- 調べる上限: 4 件"),
+        "utf-8",
+    )
+    code, out = run(capsys, "lead", "today")
+    assert out["data"]["done"] is True and out["data"]["reason"] == "調べる上限に達しました"
+    assert cli.main(["lead", "today"]) == 0
+    assert "調べる上限に達しました" in capsys.readouterr().out

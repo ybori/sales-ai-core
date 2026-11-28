@@ -616,6 +616,15 @@ def get_lead(conn: sqlite3.Connection, lead_id: int) -> dict[str, Any]:
     return dict(r)
 
 
+def added_since(conn: sqlite3.Connection, since: datetime) -> dict[str, int]:
+    """since 以降に新しく登録したリードの数を、適格判定ごとに返す（重複でまとめた分は数えない）。"""
+    rows = conn.execute(
+        "SELECT eligibility, COUNT(*) FROM leads WHERE created_at >= ? GROUP BY eligibility",
+        (iso(since),),
+    ).fetchall()
+    return {str(r[0]): int(r[1]) for r in rows}
+
+
 def list_leads(
     conn: sqlite3.Connection,
     *,
