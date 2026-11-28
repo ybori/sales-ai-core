@@ -164,6 +164,13 @@ docs/                   開発ドキュメント、コマンド規約、受け�
 - 別の場所のプロファイルを使うときは、環境変数 `SALESAI_PROFILE` でフォルダを指定します。
 - 公開用のリポジトリに入れる内容は `python scripts/export_public.py <空のフォルダ>` で書き出します。
   `profiles/` を除き、`profiles/*/private-terms.txt` の語（顧客名など）がどこにも残っていないことを確かめます（CI でも検査）。
+- **配布用（非公開）のリポジトリへの取り込みは自動です。** このリポジトリの main で CI が通るたびに、
+  GitHub Actions（`.github/workflows/sync-private.yml`）が、配布用リポジトリの `private/sync_from_core.py` でコードを取り込み、その main に入れます。
+  配布用リポジトリの `profiles/`（顧客のプロファイル）と `private/` には触れず、触れそうなら止まります。
+  - 使うには、このリポジトリの設定で、変数 `SYNC_TARGET_REPO`（配布用リポジトリの `owner/name`）と、
+    シークレット `SYNC_TOKEN`（配布用リポジトリだけに Contents の読み書きを許したトークン）を登録します。
+  - 手動で動かすときは、Actions の「配布用リポジトリへの取り込み」から Run workflow を押します。
+  - このリポジトリには、顧客のプロファイルや個人の設定（`profile/`・`data/`・`profiles/`）を入れません。
 
 ## デモ
 

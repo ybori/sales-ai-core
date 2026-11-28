@@ -1,0 +1,88 @@
+# 非公開の配布用リポジトリへの取り込み。
+# main の CI が通るたびに、配布用リポジトリ（顧客のプロファイルを持つ）の取り込みスクリプト
+# private/sync_from_core.py を動かし、コードの更新をその main に入れる。
+#
+# 顧客のプロファイル（profiles/）と取り込みの仕組み（private/）には触れない。触れそうなら止める。
+# 配布用リポジトリの名前は公開のコードに書かず、リポジトリの変数 SYNC_TARGET_REPO（例: owner/name）に置く。
+# 書き込みには、配布用リポジトリだけに Contents の書き込み権限を付けたトークンを、シークレット SYNC_TOKEN に置く。
+# どちらかが無ければ、何もしない。
+name: 配布用リポジトリへの取り込み
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-private
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    # main への push で CI が通ったとき（または手動）だけ。プルリクエストやフォークからは動かない
+    if: >-
+      vars.SYNC_TARGET_REPO != '' && (
+        github.event_name == 'workflow_dispatch' || (
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_repository.full_name == github.repository
+        )
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取り込むコード（CI が通ったコミット）
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          path: core
+          persist-credentials: false
+
+      - name: トークンがあるか確かめる
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          if [ -z "$SYNC_TOKEN" ]; then
+            echo "::error::シークレット SYNC_TOKEN がありません。配布用リポジトリに書き込めるトークンを登録してください"
+            exit 1
+          fi
+
+      - name: 配布用リポジトリ
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.SYNC_TARGET_REPO }}
+          token: ${{ secrets.SYNC_TOKEN }}
+          path: target
+
+      - name: 取り込む
+        run: python3 target/private/sync_from_core.py core
+
+      - name: 顧客のプロファイルと取り込みの仕組みが変わっていないことを確かめる
+        working-directory: target
+        run: |
+          git add -A
+          touched=$(git diff --cached --name-only -- profiles private)
+          if [ -n "$touched" ]; then
+            echo "::error::profiles/ か private/ が変わります。取り込みを止めました:"
+            echo "$touched"
+            exit 1
+          fi
+
+      - name: 配布用リポジトリの main に入れる
+        working-directory: target
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          if git diff --cached --quiet; then
+            echo "取り込む変更はありません"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "sales-ai-core の ${SHA::7} を取り込む" -m "main の CI が通ったコミットを、private/sync_from_core.py で取り込んだ（profiles/ と private/ はそのまま）。"
+          git push origin HEAD:main
+          echo "取り込みました: ${SHA::7}"
