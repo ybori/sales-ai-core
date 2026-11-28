@@ -237,6 +237,28 @@ def _doctor_checks(paths: Paths, network: bool) -> list[dict[str, Any]]:
         level="warn",
     )
     add("test_mode", True, "試験モード（実際には送らない）" if s.test_mode else "本番モード")
+    from salesai import routine
+
+    rt = routine.status(conn, limit=1)
+    if not rt["registered"]:
+        add(
+            "routine",
+            False,
+            "未登録",
+            "AI に「セットアップして」と伝えると、定期実行を登録します",
+            level="warn",
+        )
+    elif not rt["enabled"]:
+        add("routine", True, f"オフ（登録: {rt['schedule']}）")
+    else:
+        add(
+            "routine",
+            not rt["overdue"],
+            f"オン（登録: {rt['schedule']}）",
+            "毎日の定期実行が2日以上完了していません。AI ツールの定期実行の設定と、"
+            "PC が起動しているかを確かめてください",
+            level="warn",
+        )
     browser_ok, browser_detail = _browser_check()
     add(
         "browser",

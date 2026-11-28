@@ -28,6 +28,7 @@ from fastapi.templating import Jinja2Templates
 
 from salesai import accounts as accounts_mod
 from salesai import db, drafts, formmap, leads, report, rules, sender, sheets, strategy
+from salesai import routine as routine_mod
 from salesai import settings as settings_mod
 from salesai.clock import Clock, system_clock
 from salesai.errors import SalesAIError
@@ -256,6 +257,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             hard_max=rules.HARD_MAX_PER_ACCOUNT,
             hard_total=rules.HARD_MAX_TOTAL,
             hard_interval=rules.HARD_MIN_INTERVAL_SECONDS,
+            routine_registered=bool(settings_mod.get(conn, "routine_schedule")),
         )
 
     @app.post("/setup/sender")
@@ -833,6 +835,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             s=settings_mod.get_all(conn),
             accounts=accounts_mod.list_accounts(conn),
             suppressions=supp,
+            routine=routine_mod.status(conn),
             msg=msg,
             error=error,
             hard_max=rules.HARD_MAX_PER_ACCOUNT,
@@ -866,6 +869,20 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             msg = _error_text(e) if isinstance(e, SalesAIError) else "数値を入力してください"
             return flash_redirect("/settings", error=msg)
         return flash_redirect("/settings", msg="送信アドレスを更新しました")
+
+    @app.post("/settings/routine")
+    async def settings_routine(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        on = form.get("action") == "enable"
+        routine_mod.set_enabled(conn, on)
+        return flash_redirect(
+            "/settings",
+            msg="定期実行をオンにしました"
+            if on
+            else "定期実行をオフにしました（次の定期実行は、何もせずに終わります）",
+        )
 
     @app.post("/settings/suppression")
     async def settings_suppression(

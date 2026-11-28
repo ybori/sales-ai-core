@@ -6,6 +6,7 @@
 <div class="panel" style="border-color: var(--ok)">
   <h3>セットアップが完了しました</h3>
   <p>次は AI に「リストを集めて文面を作って」と伝えてください。作られた下書きは「承認待ち」に並びます。</p>
+  {% if not routine_registered %}<p class="hint">毎日の作業を自動にするには、AI に「セットアップして」と伝えて、定期実行を登録してください（設定の「定期実行」で状態を確かめられます）。</p>{% endif %}
   <div class="actions"><a class="btn primary" href="/queue">承認待ちへ進む</a></div>
 </div>
 {% else %}

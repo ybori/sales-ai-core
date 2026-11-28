@@ -345,3 +345,29 @@ def test_lead_today_collects_up_to_send_capacity(
     assert out["data"]["done"] is True and out["data"]["reason"] == "今日調べる上限に達しました"
     assert cli.main(["lead", "today"]) == 0
     assert "今日調べる上限に達しました" in capsys.readouterr().out
+
+
+def test_routine_commands_and_doctor(home: Paths, capsys: pytest.CaptureFixture[str]) -> None:
+    run(capsys, "init")
+    checks = {c["name"]: c for c in run(capsys, "doctor")[1]["data"]["checks"]}
+    assert checks["routine"]["level"] == "warn" and "セットアップして" in checks["routine"]["hint"]
+    code, out = run(capsys, "routine", "register", "--schedule", "毎日 9:00 に毎日の営業作業")
+    assert code == 0 and out["data"]["schedule"] == "毎日 9:00 に毎日の営業作業"
+    checks = {c["name"]: c for c in run(capsys, "doctor")[1]["data"]["checks"]}
+    assert checks["routine"]["level"] == "ok" and "オン" in checks["routine"]["detail"]
+    code, out = run(capsys, "routine", "start")
+    assert out["data"]["run"] is True
+    rid = str(out["data"]["run_id"])
+    code, out = run(capsys, "routine", "finish", "--run-id", rid, "--summary", "登録 5 件")
+    assert code == 0 and out["data"]["status"] == "done"
+    code, out = run(capsys, "routine", "status")
+    assert out["data"]["runs"][0]["summary"] == "登録 5 件"
+    assert cli.main(["routine", "status"]) == 0
+    assert "定期実行: オン" in capsys.readouterr().out
+    from salesai import routine
+
+    conn = db.open_db(home.db)
+    routine.set_enabled(conn, False)
+    assert run(capsys, "routine", "start")[1]["data"]["run"] is False
+    checks = {c["name"]: c for c in run(capsys, "doctor")[1]["data"]["checks"]}
+    assert "オフ" in checks["routine"]["detail"]

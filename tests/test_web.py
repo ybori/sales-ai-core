@@ -570,3 +570,21 @@ def test_detect_mail_settings_endpoint(client: TestClient, monkeypatch: pytest.M
     assert post(client, "/setup/detect", {"address": "x"}).json() == {"found": False}
     # 書き込みと同じくトークンが要る（他のサイトから DNS を引かせない）
     assert client.post("/setup/detect", data={"address": "me@gmail.com"}).status_code == 403
+
+
+def test_routine_switch_on_settings_page(client: TestClient, conn: sqlite3.Connection) -> None:
+    from salesai import routine
+
+    setup_done(conn)
+    page = client.get("/settings")
+    assert "定期実行" in page.text and "未登録" in page.text
+    r = post(client, "/settings/routine", {"action": "disable"})
+    assert "/settings" in r.headers["location"] and routine.enabled(conn) is False
+    assert "定期実行をオンにする" in client.get("/settings").text
+    post(client, "/settings/routine", {"action": "enable"})
+    assert routine.enabled(conn) is True
+    routine.register(conn, "毎日 9:00 に毎日の営業作業")
+    run = routine.start(conn)
+    routine.finish(conn, int(run["run_id"]), summary="登録 7 件")
+    page = client.get("/settings")
+    assert "毎日 9:00 に毎日の営業作業" in page.text and "登録 7 件" in page.text

@@ -179,11 +179,65 @@ def cmd_menu(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     return {"exit": code}, ""
 
 
+def cmd_routine_start(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    from salesai import routine
+    from salesai.cli import _open
+
+    out = routine.start(_open(paths), args.kind)
+    return out, out["message"]
+
+
+def cmd_routine_finish(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    from salesai import routine
+    from salesai.cli import _open
+
+    out = routine.finish(_open(paths), args.run_id, args.status, args.summary or "")
+    return (
+        out,
+        f"定期実行の記録 id={args.run_id} を「{routine.STATUS_LABELS[args.status]}」にしました",
+    )
+
+
+def cmd_routine_register(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    from salesai import routine
+    from salesai.cli import _open
+
+    out = routine.register(_open(paths), args.schedule)
+    return out, f"定期実行の登録を記録しました: {out['schedule']}"
+
+
+def cmd_routine_status(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    from salesai import routine
+    from salesai.cli import _open
+
+    st = routine.status(_open(paths))
+    lines = [
+        f"定期実行: {'オン' if st['enabled'] else 'オフ'}",
+        f"登録: {st['schedule'] or '未登録'}",
+    ]
+    if st["overdue"]:
+        lines.append("注意: 毎日の定期実行が2日以上完了していません")
+    for r in st["runs"]:
+        lines.append(f"- {r['started_at']} {r['kind_label']} {r['status_label']} {r['summary']}")
+    return st, "\n".join(lines)
+
+
 def register(
     sub: Any,
     add: Callable[..., argparse.ArgumentParser],
     json_input: Callable[[argparse.ArgumentParser], None],
 ) -> None:
+    rt = sub.add_parser("routine", help="定期実行").add_subparsers(dest="sub", required=True)
+    p = add("start", cmd_routine_start, "定期実行の始まり（オン・オフを確かめて記録を作る）", rt)
+    p.add_argument("--kind", choices=("daily", "weekly", "monthly"), default="daily")
+    p = add("finish", cmd_routine_finish, "定期実行の終わり（状態と要約を記録する）", rt)
+    p.add_argument("--run-id", type=int, required=True)
+    p.add_argument("--status", choices=("done", "stopped"), default="done")
+    p.add_argument("--summary", help="件数や止まった理由（宛先・本文は書かない）")
+    p = add("register", cmd_routine_register, "AI ツールの定期実行機能に登録した内容を記録する", rt)
+    p.add_argument("--schedule", required=True, help="例: 毎日 9:00 に毎日の営業作業")
+    add("status", cmd_routine_status, "定期実行のオン・オフ、登録した内容、最近の記録", rt)
+
     rep = sub.add_parser("replies", help="返信").add_subparsers(dest="sub", required=True)
     add("sync", cmd_replies_sync, "返信を取り込み、分類して停止リストを更新", rep)
 
