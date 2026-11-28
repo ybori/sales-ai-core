@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}ロジック履歴{% endblock %}
+{% block main %}
+<h2>ロジック履歴</h2>
+<div class="panel">
+  <p>現在のバージョン: <strong>v{{ current }}</strong></p>
+  <p class="hint">以前のバージョンに戻すには、AI に「営業ロジックをバージョン N に戻して」と伝えるか、<code>salesai strategy rollback N</code> を実行してください。戻した後の下書きと送信には、戻した先の番号が付きます。</p>
+</div>
+{% for v in items %}
+<div class="panel">
+  <h3>v{{ v.version }} {% if v.version == current %}<span class="tag ok">使用中</span>{% endif %} <span class="hint">{{ v.created_at }} / {{ (v.git_commit or '')[:8] }}</span></h3>
+  <p>{{ v.note }}</p>
+  {% if v.stats %}
+  <p>送信 {{ v.stats.sent|int }} / 返信 {{ v.stats.replies|int }}（{{ '%.1f'|format(v.stats.reply_rate * 100) }}%） / 停止 {{ v.stats.unsubscribes|int }} / 不達 {{ v.stats.bounces|int }}</p>
+  {% else %}<p class="hint">このバージョンでの送信はまだありません。</p>{% endif %}
+  {% if v.diff %}<details><summary>変更内容</summary><pre>{{ v.diff }}</pre></details>{% endif %}
+</div>
+{% endfor %}
+{% endblock %}

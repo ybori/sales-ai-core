@@ -1,0 +1,343 @@
+"""固定ルール（開発ドキュメント 3.7）。
+
+送信の直前に毎回判定する。このモジュールは純粋な関数だけを持ち、DB・送信・画面に依存しない
+（import-linter で強制）。ここにある上限値は「コード上の最大値」で、設定では下げられるが
+上げられない（R-04）。AI と strategy/ からは変更できない（NFR-04）。
+
+送信処理（mailer）は Clearance を引数に取る。Clearance は evaluate() だけが作れるので、
+固定ルールを通らない送信経路は作れない。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+# ---- コード上の最大値・下限（9章の仮の値） -------------------------------------------
+
+#: 1アドレスにつき1日の最大送信数
+HARD_MAX_PER_ACCOUNT = 50
+#: 新しいアドレスの慣らし（週ごとの段階）。段階0は1日10通から
+WARMUP_CAPS: tuple[int, ...] = (10, 20, 35, 50)
+#: 全体の1日の最大送信数の天井。実際の全体上限は「有効な送信アドレス数 × HARD_MAX_PER_ACCOUNT」で、
+#: この値を超えない。月1万件（平日22日で1日約455通）に届くよう、10アドレス以上で約600通まで
+HARD_MAX_TOTAL = 600
+#: 送信間隔の下限（秒）。設定でこれより短くはできない
+HARD_MIN_INTERVAL_SECONDS = 60
+#: 問い合わせフォームからの送信の、1日の最大件数（9章の仮の値）
+HARD_MAX_FORMS_PER_DAY = 20
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+# ---- 入力 ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SenderInfo:
+    """固定フッターに載せる送信者情報（R-06）。"""
+
+    name: str
+    company: str
+    address: str
+    contact: str
+
+    def is_complete(self) -> bool:
+        return all(v.strip() for v in (self.name, self.company, self.address, self.contact))
+
+
+@dataclass(frozen=True)
+class SendWindow:
+    """送信時間帯（R-05）。days は 0=月曜 … 6=日曜。"""
+
+    start: time
+    end: time
+    days: frozenset[int]
+    tz: str = "Asia/Tokyo"
+
+    def contains(self, now: datetime) -> bool:
+        local = now.astimezone(ZoneInfo(self.tz))
+        return local.weekday() in self.days and self.start <= local.time() < self.end
+
+
+@dataclass(frozen=True)
+class FormFacts:
+    """フォーム送信（channel=form）の判定材料（R-09）。"""
+
+    form_url: str | None
+    #: AI が作り、検証済みの項目対応表があるか
+    has_map: bool
+    #: フォームに CAPTCHA があるか（調査時・対応表作成時に検出）
+    captcha: bool
+    #: 送る文面（固定の署名を含む）の文字数
+    body_length: int
+    #: フォームの文字数の上限（不明なら None）
+    char_limit: int | None
+    sent_today: int
+    daily_cap: int
+
+
+@dataclass(frozen=True)
+class SendContext:
+    """1件の下書きを、1つの送信アドレスで送ってよいかを判定するための材料。"""
+
+    draft_id: int
+    draft_status: str
+    channel: str
+    lead_eligibility: str
+    lead_domain: str
+    #: 事業内容が記録されているか（事業者であることの確認。空なら送らない）
+    lead_has_business: bool
+    recipient: str | None
+    #: 宛先のメールアドレスが、本人のサイトや SNS に公表されていることを確認済みか
+    recipient_published: bool
+    suppressed_emails: frozenset[str]
+    suppressed_domains: frozenset[str]
+    #: すでに送信済み（または送信中）のドメイン。この下書き自身の分は含めない
+    sent_domains: frozenset[str]
+    account_id: int | None
+    #: 送信元アドレス。固定フッターの「配信停止の受付先」に載せる
+    account_address: str | None
+    account_sent_today: int
+    account_daily_cap: int
+    account_warmup_stage: int
+    total_sent_today: int
+    total_daily_cap: int
+    #: 有効な送信アドレスの数。全体の上限はこの数 × HARD_MAX_PER_ACCOUNT を超えない
+    enabled_accounts: int
+    now: datetime
+    window: SendWindow
+    last_sent_at: datetime | None
+    min_interval_seconds: int
+    sender: SenderInfo | None
+    #: フォーム送信のときだけ渡す
+    form: FormFacts | None = None
+
+
+# ---- 出力 ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Reason:
+    rule: str
+    message: str
+
+
+_TOKEN = object()
+
+
+@dataclass(frozen=True)
+class Clearance:
+    """固定ルールを通ったことの証明。evaluate() だけが作る。"""
+
+    draft_id: int
+    #: メールの送信元アカウント。フォームでは None
+    account_id: int | None
+    #: メールなら宛先アドレス、フォームならフォームの URL
+    recipient: str
+    footer: str
+    channel: str = "email"
+    _token: object = field(repr=False, compare=False, default=None)
+
+    def __post_init__(self) -> None:
+        if self._token is not _TOKEN:
+            raise PermissionError("Clearance は rules.evaluate() だけが作れます")
+
+
+@dataclass(frozen=True)
+class Decision:
+    reasons: tuple[Reason, ...]
+    clearance: Clearance | None
+
+    @property
+    def allowed(self) -> bool:
+        return self.clearance is not None
+
+
+# ---- 上限の計算 ------------------------------------------------------------------------
+
+
+def effective_account_cap(configured: int, warmup_stage: int) -> int:
+    """アドレス別の実効上限 = min(設定値, 慣らし段階の上限, コード上の最大値)。"""
+    stage = min(max(warmup_stage, 0), len(WARMUP_CAPS) - 1)
+    return max(0, min(configured, WARMUP_CAPS[stage], HARD_MAX_PER_ACCOUNT))
+
+
+def effective_total_cap(configured: int, enabled_accounts: int) -> int:
+    """全体の実効上限 = min(設定値, 有効なアドレス数 × 1アドレスの最大値, 天井)。"""
+    linked = max(enabled_accounts, 0) * HARD_MAX_PER_ACCOUNT
+    return max(0, min(configured, linked, HARD_MAX_TOTAL))
+
+
+def effective_form_cap(configured: int) -> int:
+    return max(0, min(configured, HARD_MAX_FORMS_PER_DAY))
+
+
+def effective_min_interval(configured: int) -> int:
+    return max(configured, HARD_MIN_INTERVAL_SECONDS)
+
+
+def warmup_stage_for_age(age_days: int) -> int:
+    """アドレスを登録してからの日数から慣らし段階を出す（1週ごとに1段階）。"""
+    return min(max(age_days, 0) // 7, len(WARMUP_CAPS) - 1)
+
+
+# ---- 固定フッター（R-06） ---------------------------------------------------------------
+
+UNSUBSCRIBE_INSTRUCTION = (
+    "今後このようなご連絡が不要な場合は、本メールに「配信停止」とご返信いただくか、"
+    "下記の受付先までご連絡ください。以後、送信いたしません。"
+)
+#: 固定フッターで配信停止の受付先を示す行の見出し（返信の分類では、引用されたこの行を無視する）
+OPTOUT_LABEL = "配信停止の受付先："
+
+
+def build_footer(sender: SenderInfo, optout_address: str) -> str:
+    """固定フッター（R-06）。送信者名・住所・連絡先・配信停止の方法と受付先を必ず載せる。"""
+    return (
+        "\n\n--\n"
+        f"{sender.company}\n"
+        f"{sender.name}\n"
+        f"住所：{sender.address}\n"
+        f"連絡先：{sender.contact}\n"
+        f"{UNSUBSCRIBE_INSTRUCTION}\n"
+        f"{OPTOUT_LABEL}{optout_address}\n"
+    )
+
+
+FORM_OPTOUT = "今後このようなご連絡が不要な場合は、お手数ですが下記までお知らせください。"
+
+
+def build_form_footer(sender: SenderInfo) -> str:
+    """フォームに書く文面の末尾に付ける署名（送信者情報と停止の方法）。"""
+    return (
+        "\n\n"
+        f"{sender.company} {sender.name}\n"
+        f"住所：{sender.address}\n"
+        f"連絡先：{sender.contact}\n"
+        f"{FORM_OPTOUT}\n"
+    )
+
+
+# ---- 判定 ------------------------------------------------------------------------------
+
+
+def email_domain(address: str) -> str:
+    return address.rsplit("@", 1)[-1].strip().lower()
+
+
+def is_valid_email(address: str) -> bool:
+    return bool(_EMAIL_RE.match(address))
+
+
+def evaluate(ctx: SendContext) -> Decision:
+    """R-01〜R-09 を判定し、送れない理由をすべて返す。送れる場合は Clearance を付ける。"""
+    reasons: list[Reason] = []
+
+    # R-01 承認済みだけ
+    if ctx.draft_status != "approved":
+        reasons.append(Reason("R-01", f"承認されていません（状態: {ctx.draft_status}）"))
+
+    recipient = (ctx.recipient or "").strip().lower()
+    recipient_domain = email_domain(recipient) if recipient else ""
+    lead_domain = ctx.lead_domain.lower()
+
+    # R-02 停止リスト
+    if recipient and recipient in ctx.suppressed_emails:
+        reasons.append(Reason("R-02", "停止リストに登録されたアドレスです"))
+    domains = {d for d in (recipient_domain, lead_domain) if d}
+    if domains & ctx.suppressed_domains:
+        reasons.append(Reason("R-02", "停止リストに登録されたドメインです"))
+
+    # R-03 適格判定 ok だけ。事業者であること。メールは本人が公表した宛先だけ
+    if not ctx.lead_has_business:
+        reasons.append(
+            Reason("R-03", "事業内容が確認できていません（事業者であることを確認してから送ります）")
+        )
+    if ctx.lead_eligibility != "ok":
+        reasons.append(Reason("R-03", f"適格判定が ok ではありません（{ctx.lead_eligibility}）"))
+    form = ctx.form
+    if ctx.channel == "form":
+        if form is None or not form.form_url:
+            reasons.append(Reason("R-03", "問い合わせフォームの URL がありません"))
+    elif not (recipient and is_valid_email(recipient)):
+        reasons.append(Reason("R-03", "送信先のメールアドレスがないか、形式が不正です"))
+    elif not ctx.recipient_published:
+        reasons.append(
+            Reason("R-03", "本人が公表している事業用アドレスであることを確認できていません")
+        )
+
+    # R-04 1日上限（メールはアドレス別・全体、フォームはフォームの上限）
+    if ctx.channel == "form":
+        cap = effective_form_cap(form.daily_cap if form else 0)
+        if form is None or form.sent_today >= cap:
+            reasons.append(Reason("R-04", f"フォーム送信の1日上限（{cap}件）に達しています"))
+    else:
+        if ctx.account_id is None:
+            reasons.append(Reason("R-04", "上限に空きのある送信アドレスがありません"))
+        else:
+            cap = effective_account_cap(ctx.account_daily_cap, ctx.account_warmup_stage)
+            if ctx.account_sent_today >= cap:
+                reasons.append(Reason("R-04", f"このアドレスの1日上限（{cap}通）に達しています"))
+        total_cap = effective_total_cap(ctx.total_daily_cap, ctx.enabled_accounts)
+        if ctx.total_sent_today >= total_cap:
+            reasons.append(Reason("R-04", f"全体の1日上限（{total_cap}通）に達しています"))
+
+    # R-09 フォーム：対応表がない・CAPTCHA・文字数超過なら送らない
+    if ctx.channel == "form" and form is not None:
+        if not form.has_map:
+            reasons.append(Reason("R-09", "フォームの項目対応表がありません"))
+        if form.captcha:
+            reasons.append(Reason("R-09", "フォームに CAPTCHA があります"))
+        if form.char_limit is not None and form.body_length > form.char_limit:
+            reasons.append(
+                Reason(
+                    "R-09",
+                    f"文面が {form.body_length} 文字で、"
+                    f"フォームの上限 {form.char_limit} 文字を超えています",
+                )
+            )
+
+    # R-05 送信時間帯
+    if not ctx.window.contains(ctx.now):
+        reasons.append(Reason("R-05", "送信時間帯の外です"))
+
+    # R-06 送信者情報（固定フッター）
+    if ctx.sender is None or not ctx.sender.is_complete():
+        reasons.append(Reason("R-06", "送信者情報（名前・会社・住所・連絡先）が未設定です"))
+
+    # R-07 同じドメインに2通目を送らない
+    if domains & ctx.sent_domains:
+        reasons.append(Reason("R-07", "このドメインにはすでに送信しています"))
+
+    # R-08 送信間隔
+    interval = effective_min_interval(ctx.min_interval_seconds)
+    if ctx.last_sent_at is not None and ctx.now - ctx.last_sent_at < timedelta(seconds=interval):
+        reasons.append(Reason("R-08", f"前回の送信から {interval} 秒たっていません"))
+
+    if reasons or ctx.sender is None:
+        return Decision(tuple(reasons), None)
+    if ctx.channel == "form" and form is not None and form.form_url:
+        return Decision(
+            (),
+            Clearance(
+                draft_id=ctx.draft_id,
+                account_id=None,
+                recipient=form.form_url,
+                footer=build_form_footer(ctx.sender),
+                channel="form",
+                _token=_TOKEN,
+            ),
+        )
+    if ctx.account_id is None or not ctx.account_address:
+        return Decision((Reason("R-04", "送信元アドレスがありません"),), None)
+    clearance = Clearance(
+        draft_id=ctx.draft_id,
+        account_id=ctx.account_id,
+        recipient=recipient,
+        footer=build_footer(ctx.sender, ctx.account_address),
+        _token=_TOKEN,
+    )
+    return Decision((), clearance)

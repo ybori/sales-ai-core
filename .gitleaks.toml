@@ -1,0 +1,7 @@
+# gitleaks の設定。既定のルールに加え、テスト用のダミーの値を除外する。
+[extend]
+useDefault = true
+
+[allowlist]
+description = "テスト用のダミーのパスワード"
+paths = ['''tests/.*''']

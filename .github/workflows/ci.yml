@@ -1,0 +1,106 @@
+# 機械的検証（開発ドキュメント 7章）。1つでも失敗したらマージできない。
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: checks (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.12"]
+    env:
+      PYTHONUTF8: "1"
+      # CI の実行環境には OS のキーチェーンがないため、doctor の確認にはファイル保存の実装を使う
+      # （テストは tests/conftest.py のメモリ上の実装に差し替える）
+      PYTHON_KEYRING_BACKEND: keyrings.alt.file.PlaintextKeyring
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - name: "#12 uv.lock の整合"
+        run: uv lock --check
+      - name: 依存の導入
+        run: uv sync --frozen
+      - name: フォーム送信のテスト用ブラウザ（Chromium）
+        run: uv run playwright install --with-deps chromium
+      - name: "#1 書式と静的解析（ruff）"
+        run: |
+          uv run ruff format --check .
+          uv run ruff check .
+      - name: "#2 型検査（mypy strict）"
+        run: uv run mypy
+      - name: "#6 禁止パターン（check_policy.py）"
+        run: uv run python scripts/check_policy.py
+      - name: "#7 読み込みの規約（import-linter）"
+        run: uv run lint-imports
+      - name: "#8 スキルの検査（check_skills.py）"
+        run: uv run python scripts/check_skills.py
+      - name: "#9 営業ロジックの検査（salesai strategy validate）"
+        shell: bash
+        run: |
+          uv run salesai strategy validate --dir profile.example/strategy
+          for d in profiles/*/strategy; do
+            [ -d "$d" ] && uv run salesai strategy validate --dir "$d"
+          done
+          true
+      - name: "#3 #10 テスト（単体・結合・通し・移行）と #4 網羅率"
+        run: uv run pytest -q --cov --cov-report=term-missing --cov-report=xml
+      - name: "#4 網羅率：rules.py と mailer.py は分岐網羅率100%"
+        run: uv run coverage report --include="*/salesai/rules.py,*/salesai/mailer.py" --fail-under=100
+      - name: 空の状態からの init と doctor（M0 の完了条件）
+        shell: bash
+        run: |
+          set -e
+          tmp="$(mktemp -d)"
+          cp -r profile.example skills "$tmp/"
+          git -C "$tmp" init -q -b main
+          git -C "$tmp" -c user.email=ci@example.com -c user.name=ci add -A
+          git -C "$tmp" -c user.email=ci@example.com -c user.name=ci commit -q -m init
+          uv run salesai --home "$tmp" init
+          uv run salesai --home "$tmp" doctor
+      - name: ダブルクリックで起動するファイル（macOS / Linux）
+        if: runner.os != 'Windows'
+        run: bash "はじめる-Mac.command" --choice 4
+      - name: ダブルクリックで起動するファイル（Windows）
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start.ps1 -Choice 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  security:
+    name: security
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # gitleaks-action は PR のコミット一覧を読む
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 公開用の検査（利用者固有の情報が profiles/ の外にないこと）
+        run: python3 scripts/export_public.py --check
+      - name: "#11 秘密情報の混入（gitleaks）"
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: "#12 依存の脆弱性（pip-audit）"
+        run: |
+          uv export --frozen --no-dev --no-emit-project --no-hashes -o requirements-audit.txt
+          uvx pip-audit -r requirements-audit.txt --strict

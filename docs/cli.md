@@ -1,0 +1,70 @@
+# salesai コマンドの規約
+
+AI と人の操作はすべて `salesai` コマンドを通ります（開発ドキュメント 3.4）。
+導入後は `uv run salesai …` で呼び出します。
+
+## 共通オプション
+
+| オプション | 意味 |
+| --- | --- |
+| `--json` | 機械が読める JSON を標準出力に1つだけ書く |
+| `--home <dir>` | 作業ディレクトリ（既定はカレント。環境変数 `SALESAI_HOME` でも指定できる） |
+| 環境変数 `SALESAI_PROFILE` | プロファイル（営業ロジック・区分・参考アカウント）の場所。既定は `profile/` |
+| `--db <path>` | DB の場所（既定は `data/salesai.db`。環境変数 `SALESAI_DB`）。デモは `data/demo.db` |
+
+どちらもサブコマンドの前後どちらに書いても構いません。
+
+## JSON の形
+
+成功:
+
+```json
+{"ok": true, "command": "lead add", "data": { ... }}
+```
+
+失敗:
+
+```json
+{"ok": false, "command": "lead add",
+ "error": {"code": "invalid_lead", "message": "…", "hint": "直し方", "details": [ ... ]}}
+```
+
+- `code` は機械向けの識別子、`message` と `hint` は人向けの文です。AI は `hint` をそのままテスターに伝えます。
+- 入力が不正なときは何も保存しません（配列で渡した場合、1件でも不正なら全件を保存しません）。
+
+## 終了コード
+
+| コード | 意味 | 例 |
+| --- | --- | --- |
+| 0 | 成功 | |
+| 1 | 一般の失敗 | 未初期化、doctor の不合格 |
+| 2 | 入力が不正 | JSON が読めない、必須項目がない、文字数超過、上限を超える設定 |
+| 3 | 対象がない | 存在しないリード・下書き・バージョン |
+| 4 | 状態やルールで不可 | 下書きが既にある、状態遷移できない、profile/strategy/ 以外に変更がある |
+
+## コマンド一覧
+
+| コマンド | 役割 |
+| --- | --- |
+| `salesai init` | DB 作成・移行、営業ロジックの初期バージョン記録、スキルの配置（何度実行しても安全） |
+| `salesai doctor [--network]` | 環境の自己診断。`--network` で SMTP / IMAP への接続も確かめる |
+| `salesai lead add --data '<JSON>'` / `--input <file\|->` | リードを検証して保存（ドメインで重複排除、適格判定つき） |
+| `salesai lead list [--eligibility ok] [--without-draft] [--category A] [--source instagram] [--client-eval want\|conditional\|no\|none] [--min-score N] [--unscored] [--sort score\|similarity\|id]` | 条件でリードを取り出す |
+| `salesai lead update --data '{"id": N, …}'` | 調査結果（スコア・SNS・年商など）を書き足す。会社名と URL は変えられない |
+| `salesai lead feedback --data '[{"id": N, "evaluation": "営業したい", "note": "…"}]'` | シートのクライアント評価を取り込む |
+| `salesai deal set --data '{"lead_id": N, "status": "meeting_set", "next_action": "…"}'` | 返信・商談の状況を記録（none / replied / meeting_set / proposal / won / lost） |
+| `salesai form map-put --data '<JSON>'` | 問い合わせフォームの項目対応表を検証して保存する |
+| `salesai demo seed` | 架空の事業者でデモ用のデータを作る。`--db data/demo.db` のように demo で始まる DB にだけ入れられる |
+| `salesai sheet export [--tab 営業リスト]` | スプレッドシートの7タブに貼る表を JSON と CSV（`data/exports/sheets/`）で書き出す |
+| `salesai draft put --data '<JSON>'` | 下書きを保存。`{"lead_id", "subject", "body"}`、再作成依頼への書き直しは `{"draft_id", …}` |
+| `salesai draft list [--status redo_requested] [--full]` | 状態で下書きを取り出す |
+| `salesai send [--preview] [--dry-run] [--limit N] [--channel all/email/form]` | 承認済みを固定ルールに通して送信。`--preview` は事前判定だけ、`--dry-run` は試験モード。フォームは送信前後の画面を `data/screenshots/` に残す |
+| `salesai replies sync` | 返信を取り込み、分類して停止リストを更新 |
+| `salesai report [--by …] [--since] [--until] [--account] [--include-dry-run]` | 集計を返す |
+| `salesai strategy validate` / `commit --note` / `rollback <N>` / `list` | 営業ロジックの検査と版管理 |
+| `salesai account add --address … [--kind gmail\|smtp] [--password-stdin]` / `list` / `enable` / `disable` | 送信アドレス（通常は管理画面で登録する） |
+| `salesai ui [--port 8765]` | 管理画面を 127.0.0.1 で起動してブラウザで開く |
+| `salesai export-logs` | 伏せ字済みの診断ファイルを `data/exports/` に書き出す |
+| `salesai backup` | DB の控えを `data/backups/` に取る |
+
+承認・却下・編集のコマンドはありません。人が管理画面で行います。

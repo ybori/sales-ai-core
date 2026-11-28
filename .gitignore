@@ -1,0 +1,24 @@
+# データ（DB・画像・ログ）は git 管理外
+data/*
+!data/.gitkeep
+
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+.import_linter_cache/
+
+# スキルの配置先（salesai init が生成する）
+.claude/skills/
+.agents/skills/
+
+# 利用者ごとのプロファイル（営業ロジック・顧客の資料）。リポジトリには含めない
+profile/

@@ -1,0 +1,8 @@
+<div class="row">
+  <div><label>送信者名</label><input type="text" name="sender_name" value="{{ s.sender_name }}" required></div>
+  <div><label>会社名</label><input type="text" name="sender_company" value="{{ s.sender_company }}" required></div>
+</div>
+<label>住所 <span class="hint">固定フッターに載ります（特定電子メール法の表示項目）</span></label>
+<input type="text" name="sender_address" value="{{ s.sender_address }}" required>
+<label>連絡先 <span class="hint">電話番号・メールアドレスなど</span></label>
+<input type="text" name="sender_contact" value="{{ s.sender_contact }}" required>

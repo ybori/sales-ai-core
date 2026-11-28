@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}初回セットアップ{% endblock %}
+{% block main %}
+<h2>初回セットアップ</h2>
+<p class="hint">上から順に登録してください。送信者情報と送信アドレスがそろうまで、他の画面には進めません。</p>
+<form method="post" action="/setup/sender" class="panel">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="back" value="/setup">
+  <h3>1. 送信者情報</h3>
+  {% include "_sender_fields.html" %}
+  <h3 style="margin-top:20px">2. 上限と送信時間帯</h3>
+  {% include "_limit_fields.html" %}
+  <div class="actions"><button class="primary" type="submit">保存する</button></div>
+</form>
+<div class="panel">
+  <h3>3. 送信アドレス</h3>
+  {% if accounts %}
+  <table><tr><th>アドレス</th><th>種類</th><th>SMTP</th><th class="num">1日上限</th><th></th></tr>
+  {% for a in accounts %}<tr><td>{{ a.address }}</td><td>{{ a.kind }}</td><td>{{ a.host }}:{{ a.port }}</td><td class="num">{{ a.daily_cap }}</td>
+    <td><button hx-post="/setup/test" hx-vals='{"account_id": "{{ a.id }}"}' hx-target="next .test-out">接続テスト</button><div class="test-out"></div></td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% set back = "/setup" %}
+  {% include "_account_form.html" %}
+</div>
+{% if setup_done %}<div class="panel"><p>セットアップが完了しました。</p><a class="btn" href="/queue">承認待ちへ進む</a></div>{% endif %}
+{% endblock %}

@@ -1,0 +1,26 @@
+<form method="post" action="/setup/account">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="back" value="{{ back }}">
+  <div class="row">
+    <div><label>種類</label>
+      <select name="kind"><option value="gmail">Gmail（アプリパスワード）</option><option value="smtp">一般的な SMTP</option></select></div>
+    <div><label>メールアドレス</label><input type="email" name="address" required></div>
+    <div><label>パスワード <span class="hint">OSのキーチェーンに保存</span></label><input type="password" name="password" autocomplete="new-password" required></div>
+    <div><label>1日上限 <span class="hint">最大 {{ hard_max }} 通。新しいアドレスは10通から</span></label>
+      <input type="number" name="daily_cap" min="0" max="{{ hard_max }}" value="{{ hard_max }}"></div>
+  </div>
+  <details><summary>SMTP / IMAP の詳細（Gmail 以外）</summary>
+    <div class="row">
+      <div><label>SMTP ホスト</label><input type="text" name="host" placeholder="smtp.example.jp"></div>
+      <div><label>SMTP ポート</label><input type="number" name="port" placeholder="587"></div>
+      <div><label>暗号化</label><select name="security"><option value="">自動（465=SSL、他=STARTTLS）</option><option value="ssl">SSL</option><option value="starttls">STARTTLS</option></select></div>
+      <div><label>IMAP ホスト <span class="hint">返信の取り込み用</span></label><input type="text" name="imap_host" placeholder="imap.example.jp"></div>
+      <div><label>IMAP ポート</label><input type="number" name="imap_port" placeholder="993"></div>
+    </div>
+  </details>
+  <div class="actions">
+    <button type="button" hx-post="/setup/test" hx-include="closest form" hx-target="next .test-out">接続テスト</button>
+    <button class="primary" type="submit">登録する</button>
+    <div class="test-out"></div>
+  </div>
+</form>

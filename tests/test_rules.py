@@ -1,0 +1,302 @@
+"""固定ルール R-01〜R-08 の単体テスト（イシュー #7）。分岐網羅率100%を目標にする。"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime, time, timedelta
+
+import pytest
+
+from salesai import rules
+
+NOW = datetime(2026, 11, 30, 1, 0, tzinfo=UTC)  # 月曜 10:00 JST
+SENDER = rules.SenderInfo("山田", "テスト株式会社", "東京都千代田区", "03-0000-0000")
+WINDOW = rules.SendWindow(time(9, 0), time(18, 0), frozenset(range(5)), "Asia/Tokyo")
+
+
+def ctx(**over: object) -> rules.SendContext:
+    base = rules.SendContext(
+        draft_id=1,
+        draft_status="approved",
+        channel="email",
+        lead_eligibility="ok",
+        lead_domain="company.example.jp",
+        lead_has_business=True,
+        recipient="info@company.example.jp",
+        recipient_published=True,
+        suppressed_emails=frozenset(),
+        suppressed_domains=frozenset(),
+        sent_domains=frozenset(),
+        account_id=1,
+        account_address="me@sender.example",
+        account_sent_today=0,
+        account_daily_cap=50,
+        account_warmup_stage=3,
+        total_sent_today=0,
+        total_daily_cap=100,
+        enabled_accounts=10,
+        now=NOW,
+        window=WINDOW,
+        last_sent_at=None,
+        min_interval_seconds=120,
+        sender=SENDER,
+    )
+    return replace(base, **over)  # type: ignore[arg-type]
+
+
+def rules_of(d: rules.Decision) -> set[str]:
+    return {r.rule for r in d.reasons}
+
+
+def test_allowed_returns_clearance_with_footer() -> None:
+    d = rules.evaluate(ctx())
+    assert d.allowed and d.reasons == ()
+    assert d.clearance is not None
+    assert d.clearance.recipient == "info@company.example.jp"
+    assert "テスト株式会社" in d.clearance.footer
+    assert "配信停止" in d.clearance.footer
+    assert "配信停止の受付先：me@sender.example" in d.clearance.footer
+
+
+def test_business_must_be_confirmed() -> None:
+    d = rules.evaluate(ctx(lead_has_business=False))
+    assert not d.allowed and rules_of(d) == {"R-03"} and "事業内容" in d.reasons[0].message
+
+
+def test_clearance_cannot_be_forged() -> None:
+    with pytest.raises(PermissionError):
+        rules.Clearance(draft_id=1, account_id=1, recipient="a@b.jp", footer="x")
+
+
+@pytest.mark.parametrize(
+    "status", ["draft", "rejected", "redo_requested", "sending", "sent", "failed"]
+)
+def test_t01_unapproved_not_sent(status: str) -> None:
+    d = rules.evaluate(ctx(draft_status=status))
+    assert not d.allowed and "R-01" in rules_of(d)
+
+
+def test_t02_suppressed_email_and_domain() -> None:
+    d = rules.evaluate(ctx(suppressed_emails=frozenset({"info@company.example.jp"})))
+    assert not d.allowed and "R-02" in rules_of(d)
+    d = rules.evaluate(ctx(suppressed_domains=frozenset({"company.example.jp"})))
+    assert not d.allowed and "R-02" in rules_of(d)
+    # 宛先のドメインとリードのドメインが違っても、どちらかが停止なら送らない
+    d = rules.evaluate(
+        ctx(
+            recipient="sales@other.example.jp", suppressed_domains=frozenset({"company.example.jp"})
+        )
+    )
+    assert "R-02" in rules_of(d)
+    # 大文字小文字の違いは同じとみなす
+    d = rules.evaluate(
+        ctx(
+            recipient="INFO@Company.Example.JP",
+            suppressed_emails=frozenset({"info@company.example.jp"}),
+        )
+    )
+    assert "R-02" in rules_of(d)
+
+
+@pytest.mark.parametrize("elig", ["no_solicit", "captcha", "no_contact", "excluded"])
+def test_t06_not_eligible(elig: str) -> None:
+    d = rules.evaluate(ctx(lead_eligibility=elig))
+    assert not d.allowed and "R-03" in rules_of(d)
+
+
+@pytest.mark.parametrize("recipient", [None, "", "not-an-email"])
+def test_email_requires_valid_recipient(recipient: str | None) -> None:
+    d = rules.evaluate(ctx(recipient=recipient))
+    assert not d.allowed and "R-03" in rules_of(d)
+
+
+def test_email_must_be_published_by_the_recipient() -> None:
+    """公表されている事業用アドレスだけに送る（2026-11-27 決定）。"""
+    d = rules.evaluate(ctx(recipient_published=False))
+    assert not d.allowed and rules_of(d) == {"R-03"}
+    assert "公表" in d.reasons[0].message
+
+
+FORM = rules.FormFacts(
+    form_url="https://company.example.jp/contact",
+    has_map=True,
+    captcha=False,
+    body_length=300,
+    char_limit=500,
+    sent_today=0,
+    daily_cap=20,
+)
+
+
+def fctx(**over: object) -> rules.SendContext:
+    form = replace(FORM, **{k: v for k, v in over.items() if k in FORM.__dataclass_fields__})
+    rest = {k: v for k, v in over.items() if k not in FORM.__dataclass_fields__}
+    base = {
+        "channel": "form",
+        "recipient": None,
+        "recipient_published": False,
+        "account_id": None,
+        "account_address": None,
+        "form": form,
+    }
+    return ctx(**{**base, **rest})
+
+
+def test_form_channel_does_not_need_email_or_account() -> None:
+    d = rules.evaluate(fctx())
+    assert d.allowed and d.clearance is not None
+    assert d.clearance.channel == "form" and d.clearance.account_id is None
+    assert d.clearance.recipient == "https://company.example.jp/contact"
+    assert "テスト株式会社" in d.clearance.footer and "お知らせください" in d.clearance.footer
+
+
+def test_t09_form_with_captcha_is_not_sent() -> None:
+    d = rules.evaluate(fctx(captcha=True))
+    assert not d.allowed and rules_of(d) == {"R-09"} and "CAPTCHA" in d.reasons[0].message
+
+
+def test_t16_form_text_over_limit_is_not_sent() -> None:
+    d = rules.evaluate(fctx(body_length=501))
+    assert not d.allowed and rules_of(d) == {"R-09"}
+    assert rules.evaluate(fctx(body_length=500)).allowed
+    assert rules.evaluate(fctx(char_limit=None, body_length=5000)).allowed
+
+
+def test_form_needs_map_and_url() -> None:
+    d = rules.evaluate(fctx(has_map=False))
+    assert rules_of(d) == {"R-09"}
+    d = rules.evaluate(fctx(form_url=None))
+    assert "R-03" in rules_of(d)
+    d = rules.evaluate(fctx(form=None))
+    assert {"R-03", "R-04"} <= rules_of(d)
+
+
+def test_form_daily_cap() -> None:
+    d = rules.evaluate(fctx(sent_today=20))
+    assert rules_of(d) == {"R-04"}
+    d = rules.evaluate(fctx(daily_cap=999, sent_today=rules.HARD_MAX_FORMS_PER_DAY))
+    assert rules_of(d) == {"R-04"}  # 設定でコード上の最大値を超えられない
+    assert rules.effective_form_cap(-1) == 0
+    assert rules.effective_form_cap(5) == 5
+
+
+def test_no_solicit_form_is_not_sent() -> None:
+    d = rules.evaluate(fctx(lead_eligibility="no_solicit"))
+    assert not d.allowed and "R-03" in rules_of(d)
+
+
+def test_email_needs_sender_address() -> None:
+    d = rules.evaluate(ctx(account_address=None))
+    assert not d.allowed and rules_of(d) == {"R-04"}
+
+
+def test_t06_second_mail_to_same_domain() -> None:
+    d = rules.evaluate(ctx(sent_domains=frozenset({"company.example.jp"})))
+    assert not d.allowed and rules_of(d) == {"R-07"}
+
+
+def test_t03_account_cap_reached() -> None:
+    d = rules.evaluate(ctx(account_sent_today=50))
+    assert not d.allowed and rules_of(d) == {"R-04"}
+    assert rules.evaluate(ctx(account_sent_today=49)).allowed
+
+
+def test_t03_total_cap_reached() -> None:
+    d = rules.evaluate(ctx(total_sent_today=100))
+    assert not d.allowed and rules_of(d) == {"R-04"}
+
+
+def test_t03_no_account_available() -> None:
+    d = rules.evaluate(ctx(account_id=None, account_address=None))
+    assert not d.allowed and "R-04" in rules_of(d)
+
+
+def test_t03_settings_cannot_exceed_hard_max() -> None:
+    # DB を直接書き換えて上限を上げても、実効値はコード上の最大値で止まる
+    d = rules.evaluate(ctx(account_daily_cap=10_000, account_sent_today=rules.HARD_MAX_PER_ACCOUNT))
+    assert "R-04" in rules_of(d)
+    d = rules.evaluate(
+        ctx(total_daily_cap=10_000, enabled_accounts=100, total_sent_today=rules.HARD_MAX_TOTAL)
+    )
+    assert "R-04" in rules_of(d)
+
+
+def test_t03_total_cap_is_linked_to_account_count() -> None:
+    """全体の上限は「有効なアドレス数 × 50通」。アドレスを増やせば上がるが、天井は超えない。"""
+    assert rules.effective_total_cap(10_000, 1) == rules.HARD_MAX_PER_ACCOUNT
+    assert rules.effective_total_cap(10_000, 3) == 3 * rules.HARD_MAX_PER_ACCOUNT
+    assert rules.effective_total_cap(10_000, 100) == rules.HARD_MAX_TOTAL
+    assert rules.effective_total_cap(10_000, 0) == 0
+    assert rules.effective_total_cap(10_000, -1) == 0
+    d = rules.evaluate(
+        ctx(total_daily_cap=10_000, enabled_accounts=2, total_sent_today=100, account_sent_today=0)
+    )
+    assert "R-04" in rules_of(d)
+    # 月1万件（平日22日）に届く天井がある
+    assert rules.HARD_MAX_TOTAL * 22 >= 10_000
+
+
+def test_warmup_caps() -> None:
+    assert rules.effective_account_cap(50, 0) == 10
+    assert rules.effective_account_cap(50, 1) == 20
+    assert rules.effective_account_cap(5, 3) == 5
+    assert rules.effective_account_cap(50, 99) == rules.HARD_MAX_PER_ACCOUNT
+    assert rules.effective_account_cap(50, -1) == 10
+    assert rules.effective_account_cap(-5, 3) == 0
+    d = rules.evaluate(ctx(account_warmup_stage=0, account_sent_today=10))
+    assert "R-04" in rules_of(d)
+    assert rules.warmup_stage_for_age(0) == 0
+    assert rules.warmup_stage_for_age(7) == 1
+    assert rules.warmup_stage_for_age(100) == len(rules.WARMUP_CAPS) - 1
+    assert rules.warmup_stage_for_age(-3) == 0
+
+
+def test_effective_total_and_interval() -> None:
+    assert rules.effective_total_cap(-1, 10) == 0
+    assert rules.effective_total_cap(10, 10) == 10
+    assert rules.effective_min_interval(1) == rules.HARD_MIN_INTERVAL_SECONDS
+    assert rules.effective_min_interval(600) == 600
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        datetime(2026, 11, 29, 1, 0, tzinfo=UTC),  # 日曜 10:00 JST
+        datetime(2026, 11, 29, 23, 59, tzinfo=UTC),  # 月曜 08:59 JST
+        datetime(2026, 11, 30, 9, 0, tzinfo=UTC),  # 月曜 18:00 JST（終了時刻は含まない）
+    ],
+)
+def test_t17_outside_window(now: datetime) -> None:
+    d = rules.evaluate(ctx(now=now))
+    assert not d.allowed and rules_of(d) == {"R-05"}
+
+
+def test_t17_window_start_is_inclusive() -> None:
+    assert rules.evaluate(ctx(now=datetime(2026, 11, 30, 0, 0, tzinfo=UTC))).allowed
+
+
+def test_t17_interval_below_minimum() -> None:
+    d = rules.evaluate(ctx(last_sent_at=NOW - timedelta(seconds=119)))
+    assert not d.allowed and rules_of(d) == {"R-08"}
+    assert rules.evaluate(ctx(last_sent_at=NOW - timedelta(seconds=120))).allowed
+    # 設定で下限より短くしても、コード上の下限は守られる
+    d = rules.evaluate(ctx(min_interval_seconds=1, last_sent_at=NOW - timedelta(seconds=30)))
+    assert "R-08" in rules_of(d)
+
+
+def test_t05_sender_info_missing() -> None:
+    d = rules.evaluate(ctx(sender=None))
+    assert not d.allowed and rules_of(d) == {"R-06"}
+    d = rules.evaluate(ctx(sender=replace(SENDER, address=" ")))
+    assert not d.allowed and rules_of(d) == {"R-06"}
+
+
+def test_all_reasons_are_reported_together() -> None:
+    d = rules.evaluate(ctx(draft_status="draft", lead_eligibility="no_solicit", sender=None))
+    assert {"R-01", "R-03", "R-06"} <= rules_of(d)
+
+
+def test_helpers() -> None:
+    assert rules.email_domain("A@Example.COM ") == "example.com"
+    assert rules.is_valid_email("a@b.jp")
+    assert not rules.is_valid_email("a@b")

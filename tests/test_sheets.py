@@ -1,0 +1,157 @@
+"""スプレッドシートへの書き出し（クライアント仕様書 9章）と、評価・商談の取り込み。"""
+
+from __future__ import annotations
+
+import csv
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from salesai import cli, drafts, leads, report, sender, sheets, strategy
+from salesai.paths import Paths
+from tests.conftest import FakeClock, add_approved_draft, add_lead, set_sender
+
+
+def test_seven_tabs_in_spec_order(conn: sqlite3.Connection, home: Paths) -> None:
+    tabs = sheets.build(conn, home.strategy)
+    assert list(tabs) == list(sheets.TABS)
+    assert tabs["営業リスト"]["columns"][:3] == ["ID", "企業名・屋号", "経営者名"]
+
+
+def test_sales_list_marks_unknown_and_never_guesses(conn: sqlite3.Connection, home: Paths) -> None:
+    add_lead(conn, 1, category="A", fit_score=80, fit_reason="業種: 30", revenue="未確認")
+    t = sheets.sales_list(conn)
+    row = dict(zip(t["columns"], t["rows"][0], strict=True))
+    assert row["事業カテゴリー"] == "スクール・養成講座の運営者"
+    assert row["年商"] == "未確認" and row["経営者名"] == "未確認" and row["確認状況"] == "未確認"
+    assert row["営業適合スコア"] == "80" and row["送信可否"] == "送信可"
+    assert row["営業ステータス"] == "未対応" and row["クライアント評価"] == ""
+
+
+def test_instagram_tab_has_references_and_candidates(conn: sqlite3.Connection, home: Paths) -> None:
+    leads.add_lead(
+        conn,
+        leads.parse_input(
+            {
+                "company": "B",
+                "url": "https://www.instagram.com/trainer_b/",
+                "source_url": "https://www.instagram.com/trainer_b/",
+                "source": "instagram",
+                "similarity_score": 80,
+                "similarity_reason": "養成講座＋開業支援",
+            }
+        ),
+    )
+    rows = sheets.instagram_targets(conn, home.strategy)["rows"]
+    assert [r[1] for r in rows] == ["参考", "候補"]
+    assert rows[0][3] == "@instagram" and rows[1][3] == "@trainer_b"
+
+
+def test_mail_reply_deal_and_analysis_tabs(
+    conn: sqlite3.Connection, home: Paths, clock: FakeClock
+) -> None:
+    from datetime import UTC, datetime
+
+    from salesai import accounts
+
+    set_sender(conn)
+    accounts.add_account(
+        conn,
+        address="me@sender.example",
+        password="p",
+        kind="smtp",
+        host="127.0.0.1",
+        port=1,
+        security="plain",
+        now=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    d = add_approved_draft(conn, 1)
+    sender.run(conn, dry_run=True, clock=clock, sleep=clock.sleep)
+    mail = sheets.mail_management(conn)["rows"]
+    assert mail[0][0] == d["id"] and mail[0][6] == "送信済み" and mail[0][9] == "はい"
+    leads.set_deal(conn, d["lead_id"], "meeting_set", "12/5 14時")
+    deals = sheets.replies_and_deals(conn)["rows"]
+    assert deals[0][5] == "商談設定済み" and deals[0][6] == "12/5 14時"
+    analysis = dict(sheets.analysis(conn)["rows"])
+    assert analysis["収集企業数"] == 1 and analysis["商談獲得数"] == 1
+    settings_rows = dict(sheets.system_settings(conn, home.strategy)["rows"])
+    assert settings_rows["全体の1日上限（実効）"] == 50  # アドレス1つ × 50通
+
+
+def test_form_tab(conn: sqlite3.Connection) -> None:
+    add_lead(conn, 1, email=None, form_url="https://company1.example.jp/contact")
+    add_lead(
+        conn,
+        2,
+        email=None,
+        form_url="https://company2.example.jp/contact",
+        no_solicit_text="営業お断り",
+    )
+    rows = sheets.form_management(conn)["rows"]
+    assert [r[3] for r in rows] == ["可", "営業お断り"]
+
+
+def test_funnel_want_rate(conn: sqlite3.Connection) -> None:
+    for n, ev in ((1, "want"), (2, "want"), (3, "no"), (4, None)):
+        add_lead(conn, n, category="B")
+        if ev:
+            leads.set_client_eval(conn, n, ev)
+    f = report.funnel(conn)
+    assert (f["leads"], f["evaluated"], f["want"]) == (4, 3, 2)
+    assert f["want_rate"] == round(2 / 3, 4)
+    assert f["by_category"][0]["key"] == "オンライン講座・コンテンツの販売者"
+
+
+def test_cli_sheet_export_feedback_and_deal(
+    home: Paths, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def run(*args: str) -> dict[str, object]:
+        code = cli.main([*args, "--json"])
+        out = json.loads(capsys.readouterr().out)
+        assert code == 0, out
+        return out["data"]  # type: ignore[no-any-return]
+
+    run("init")
+    run(
+        "lead",
+        "add",
+        "--data",
+        json.dumps(
+            {
+                "company": "A",
+                "url": "https://a.example.jp",
+                "source_url": "https://a.example.jp",
+                "email": "info@a.example.jp",
+                "email_source_url": "https://a.example.jp/contact",
+                "category": "C",
+            }
+        ),
+    )
+    run("lead", "update", "--data", json.dumps({"id": 1, "fit_score": 70, "fit_reason": "x"}))
+    run(
+        "lead",
+        "feedback",
+        "--data",
+        json.dumps([{"id": 1, "evaluation": "営業したい", "note": "最優先"}]),
+    )
+    run("deal", "set", "--data", json.dumps({"lead_id": 1, "status": "replied"}))
+    listed = run("lead", "list", "--client-eval", "want", "--sort", "score")
+    assert listed["leads"][0]["fit_score"] == 70  # type: ignore[index]
+    data = run("sheet", "export")
+    assert set(data["tabs"]) == set(sheets.TABS)  # type: ignore[arg-type]
+    first = Path(data["csv"][0])  # type: ignore[index]
+    with first.open(encoding="utf-8-sig") as f:
+        rows = list(csv.reader(f))
+    assert rows[0][0] == "ID" and rows[1][1] == "A" and "営業したい" in rows[1]
+    one = run("sheet", "export", "--tab", "営業分析")
+    assert list(one["tabs"]) == ["営業分析"]  # type: ignore[arg-type]
+    assert cli.main(["sheet", "export", "--tab", "なし", "--json"]) == 2
+    capsys.readouterr()
+    assert cli.main(["lead", "feedback", "--data", '[{"evaluation": "want"}]', "--json"]) == 2
+    capsys.readouterr()
+    assert cli.main(["lead", "update", "--data", '{"fit_score": 1}', "--json"]) == 2
+    capsys.readouterr()
+    assert cli.main(["deal", "set", "--data", '{"status": "won"}', "--json"]) == 2
+    _ = (drafts, strategy)

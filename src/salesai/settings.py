@@ -1,0 +1,186 @@
+"""設定（settings テーブル）。
+
+上限・間隔はコード上の最大値（rules.py）を超える値を保存できない（R-04、T-03）。
+変更は監査ログに残す。
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from dataclasses import dataclass
+from datetime import time
+
+from salesai import rules
+from salesai.db import audit
+from salesai.errors import ValidationError
+
+DEFAULTS: dict[str, str] = {
+    "sender_name": "",
+    "sender_company": "",
+    "sender_address": "",
+    "sender_contact": "",
+    "sender_phone": "",
+    "daily_cap_forms": str(rules.HARD_MAX_FORMS_PER_DAY),
+    "daily_cap_total": "100",
+    "min_interval_seconds": "120",
+    "window_start": "09:00",
+    "window_end": "18:00",
+    "window_days": "0,1,2,3,4",
+    "timezone": "Asia/Tokyo",
+    "test_mode": "0",
+    "strategy_version": "0",
+}
+
+_TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def get(conn: sqlite3.Connection, key: str) -> str:
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return DEFAULTS.get(key, "")
+    return str(row["value"])
+
+
+def get_all(conn: sqlite3.Connection) -> dict[str, str]:
+    out = dict(DEFAULTS)
+    for row in conn.execute("SELECT key, value FROM settings"):
+        out[row["key"]] = row["value"]
+    return out
+
+
+def validate(key: str, value: str) -> str:
+    """値を検証して正規化した文字列を返す。不正なら ValidationError。"""
+    value = value.strip()
+    if key not in DEFAULTS:
+        raise ValidationError("unknown_setting", f"設定項目 {key} はありません")
+    if key == "daily_cap_total":
+        n = _int(key, value)
+        if not 0 <= n <= rules.HARD_MAX_TOTAL:
+            raise ValidationError(
+                "cap_exceeds_max",
+                f"全体の1日上限は 0〜{rules.HARD_MAX_TOTAL} 通の範囲で設定してください",
+                hint="上限はコード上の最大値を超えられません（固定ルール R-04）",
+            )
+        return str(n)
+    if key == "daily_cap_forms":
+        n = _int(key, value)
+        if not 0 <= n <= rules.HARD_MAX_FORMS_PER_DAY:
+            raise ValidationError(
+                "cap_exceeds_max",
+                f"フォーム送信の1日上限は 0〜{rules.HARD_MAX_FORMS_PER_DAY} 件の"
+                "範囲で設定してください",
+                hint="上限はコード上の最大値を超えられません（固定ルール R-04）",
+            )
+        return str(n)
+    if key == "min_interval_seconds":
+        n = _int(key, value)
+        if n < rules.HARD_MIN_INTERVAL_SECONDS:
+            raise ValidationError(
+                "interval_below_min",
+                f"送信間隔は {rules.HARD_MIN_INTERVAL_SECONDS} 秒以上にしてください",
+                hint="間隔の下限はコード上で決まっています（固定ルール R-08）",
+            )
+        return str(n)
+    if key in ("window_start", "window_end"):
+        if not _TIME_RE.match(value):
+            raise ValidationError("invalid_time", "時刻は HH:MM の形式で入力してください")
+        return value
+    if key == "window_days":
+        try:
+            days = sorted({int(d) for d in value.split(",") if d.strip()})
+        except ValueError as e:
+            raise ValidationError("invalid_days", "曜日は 0（月）〜6（日）をカンマ区切りで") from e
+        if not days or any(d < 0 or d > 6 for d in days):
+            raise ValidationError("invalid_days", "曜日は 0（月）〜6（日）をカンマ区切りで")
+        return ",".join(str(d) for d in days)
+    if key == "test_mode":
+        if value not in ("0", "1"):
+            raise ValidationError("invalid_bool", "test_mode は 0 か 1 です")
+        return value
+    if key == "strategy_version":
+        return str(_int(key, value))
+    if key == "timezone":
+        from zoneinfo import ZoneInfo
+
+        try:
+            ZoneInfo(value)
+        except Exception as e:
+            raise ValidationError("invalid_timezone", f"タイムゾーン {value} は使えません") from e
+        return value
+    if len(value) > 500:
+        raise ValidationError("too_long", f"{key} は500文字以内にしてください")
+    return value
+
+
+def set_value(conn: sqlite3.Connection, key: str, value: str, actor: str = "user") -> None:
+    normalized = validate(key, value)
+    before = get(conn, key)
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, normalized),
+    )
+    if before != normalized:
+        audit(conn, actor, "setting.change", key, f"{before!r} -> {normalized!r}")
+
+
+def _int(key: str, value: str) -> int:
+    try:
+        return int(value)
+    except ValueError as e:
+        raise ValidationError("invalid_number", f"{key} は整数で入力してください") from e
+
+
+# ---- 型付きの読み出し -----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SendSettings:
+    sender: rules.SenderInfo
+    window: rules.SendWindow
+    total_daily_cap: int
+    min_interval_seconds: int
+    test_mode: bool
+    timezone: str
+
+
+def _parse_time(value: str, fallback: str) -> time:
+    v = value if _TIME_RE.match(value) else fallback
+    h, m = v.split(":")
+    return time(int(h), int(m))
+
+
+def load_send_settings(conn: sqlite3.Connection) -> SendSettings:
+    s = get_all(conn)
+    tz = s["timezone"]
+    try:
+        days = frozenset(int(d) for d in s["window_days"].split(",") if d.strip())
+    except ValueError:
+        days = frozenset()
+    return SendSettings(
+        sender=rules.SenderInfo(
+            name=s["sender_name"],
+            company=s["sender_company"],
+            address=s["sender_address"],
+            contact=s["sender_contact"],
+        ),
+        window=rules.SendWindow(
+            start=_parse_time(s["window_start"], DEFAULTS["window_start"]),
+            end=_parse_time(s["window_end"], DEFAULTS["window_end"]),
+            days=days,
+            tz=tz,
+        ),
+        # DB を直接書き換えられても、実効値は rules 側で最大値に丸められる
+        total_daily_cap=int(s["daily_cap_total"] or 0),
+        min_interval_seconds=int(s["min_interval_seconds"] or 0),
+        test_mode=s["test_mode"] == "1",
+        timezone=tz,
+    )
+
+
+def setup_complete(conn: sqlite3.Connection) -> bool:
+    """初回セットアップが済んでいるか（送信者情報と有効な送信アドレスがある）。"""
+    s = load_send_settings(conn)
+    has_account = conn.execute("SELECT 1 FROM accounts WHERE enabled = 1 LIMIT 1").fetchone()
+    return s.sender.is_complete() and has_account is not None

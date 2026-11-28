@@ -1,0 +1,23 @@
+---
+name: update
+description: 営業AIを最新版に更新する。DBの控えを取ってから、最新版の取得、依存の更新、DBの移行、スキルの再配置、診断を行う。データは消えない。「アップデートして」「最新版にして」と言われたときに使う。
+---
+
+# 更新
+
+## 手順
+
+1. 管理画面（`salesai ui`）が動いていたら止める。
+2. 更新スクリプトを実行する。
+   - macOS: `sh scripts/update.sh`
+   - Windows（PowerShell）: `powershell -ExecutionPolicy Bypass -File scripts/update.ps1`
+   - スクリプトは次を順に行う:
+     1. `data/salesai.db` の控えを `data/backups/` に取る
+     2. `git pull --ff-only` で最新版を取得する（`profile/strategy/` の変更は残る）
+     3. `uv sync` で依存を更新する
+     4. `uv run salesai init` で DB を移行し、スキルを配置し直す
+     5. `uv run salesai doctor` で診断する
+3. 失敗したら:
+   - `git pull` が止まったときは、表示されたメッセージをそのまま伝える。`profile/strategy/` 以外の変更があると更新できないので、変更を残すか捨てるかテスターに確認する。
+   - DB の移行に失敗したときは、`data/backups/` の控えから戻せることを伝える。
+4. 診断結果と、更新後のバージョン（`uv run salesai --version`）を伝える。管理画面を起動し直す（`uv run salesai ui`）。

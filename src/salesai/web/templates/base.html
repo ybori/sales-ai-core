@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}営業AI{% endblock %} — 営業AI</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/htmx.min.js"></script>
+</head>
+<body hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
+<div class="layout">
+  <nav class="side">
+    <h1>営業AI</h1>
+    <p class="ver">ロジック v{{ strategy_version }}</p>
+    {% set here = request.url.path %}
+    {% if not setup_done %}<a href="/setup" class="{{ 'on' if here.startswith('/setup') }}">初回セットアップ</a>{% endif %}
+    <a href="/queue" class="{{ 'on' if here.startswith('/queue') }}">承認待ち {% if counts.queue %}<span class="badge">{{ counts.queue }}</span>{% endif %}</a>
+    <a href="/leads" class="{{ 'on' if here.startswith('/leads') }}">リスト</a>
+    <a href="/report" class="{{ 'on' if here.startswith('/report') }}">レポート {% if counts.pending %}<span class="badge warn">要確認 {{ counts.pending }}</span>{% endif %}</a>
+    <a href="/history" class="{{ 'on' if here.startswith('/history') }}">ロジック履歴</a>
+    <a href="/settings" class="{{ 'on' if here.startswith('/settings') }}">設定</a>
+  </nav>
+  <main>
+    {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
+    {% if error %}<div class="flash ng">{{ error }}</div>{% endif %}
+    {% block main %}{% endblock %}
+  </main>
+</div>
+</body>
+</html>

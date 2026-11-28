@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}設定{% endblock %}
+{% block main %}
+<h2>設定</h2>
+<form method="post" action="/setup/sender" class="panel">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="back" value="/settings">
+  <h3>送信者情報</h3>
+  {% include "_sender_fields.html" %}
+  <h3 style="margin-top:20px">上限と送信時間帯</h3>
+  <p class="hint">上限はコード上の最大値を超えられません。1アドレス {{ hard_max }} 通／日、全体は「有効なアドレス数 × {{ hard_max }} 通」（最大 {{ hard_total }} 通）です。</p>
+  {% include "_limit_fields.html" %}
+  <div class="actions"><button class="primary" type="submit">保存する</button></div>
+</form>
+<div class="panel">
+  <h3>送信アドレス</h3>
+  <table><tr><th>アドレス</th><th>SMTP</th><th>状態</th><th>1日上限</th><th>パスワード</th><th></th></tr>
+  {% for a in accounts %}
+  <tr><td>{{ a.address }}</td><td>{{ a.host }}:{{ a.port }}</td><td><span class="tag {{ 'ok' if a.enabled else 'ng' }}">{{ '有効' if a.enabled else '無効' }}</span></td>
+    <td colspan="2"><form method="post" action="/settings/account/{{ a.id }}" style="display:flex;gap:6px">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="number" name="daily_cap" min="0" max="{{ hard_max }}" value="{{ a.daily_cap }}" style="width:90px">
+      <input type="password" name="password" placeholder="変更する場合のみ" autocomplete="new-password">
+      <button type="submit">更新</button></form></td>
+    <td><form method="post" action="/settings/account/{{ a.id }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="{{ 'disable' if a.enabled else 'enable' }}"><button type="submit">{{ '無効にする' if a.enabled else '有効にする' }}</button></form></td></tr>
+  {% endfor %}
+  </table>
+  <details><summary>送信アドレスを追加</summary>{% set back = "/settings" %}{% include "_account_form.html" %}</details>
+</div>
+<div class="panel">
+  <h3>停止リスト・除外ドメイン</h3>
+  <form method="post" action="/settings/suppression" class="row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div><label>種類</label><select name="kind"><option value="domain">ドメイン（除外ドメイン）</option><option value="email">メールアドレス</option></select></div>
+    <div><label>値</label><input type="text" name="value" placeholder="example.co.jp" required></div>
+    <div><label>理由</label><input type="text" name="reason" placeholder="取引先のため"></div>
+    <div style="align-self:end"><button type="submit">追加</button></div>
+  </form>
+  <table style="margin-top:12px"><tr><th>値</th><th>種類</th><th>理由</th><th>登録日時</th><th></th></tr>
+  {% for x in suppressions %}<tr><td>{{ x.value }}</td><td>{{ x.kind }}</td><td>{{ x.reason }}</td><td class="hint">{{ x.created_at }}</td>
+    <td><form method="post" action="/settings/suppression" onsubmit="return confirm('停止リストから外すと、再び送信対象になります。よろしいですか？')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ x.id }}"><button class="danger" type="submit">外す</button></form></td></tr>{% endfor %}
+  </table>
+</div>
+<div class="panel">
+  <h3>ログ書き出し</h3>
+  <p class="hint">不具合を報告するときの診断ファイルを書き出します。宛先・本文・パスワードは含まれません。</p>
+  <form method="post" action="/settings/export"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">診断ファイルを書き出す</button></form>
+</div>
+{% endblock %}

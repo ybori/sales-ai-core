@@ -1,0 +1,749 @@
+"""salesai コマンド：全操作の入口（開発ドキュメント 3.4）。
+
+規約（docs/cli.md）:
+  - すべてのサブコマンドは --json で次の形の JSON を1つだけ標準出力に書く。
+      成功: {"ok": true, "command": "...", "data": {...}}
+      失敗: {"ok": false, "command": "...", "error": {"code", "message", "hint"?, "details"?}}
+  - 終了コード: 0 成功 / 1 一般の失敗 / 2 入力が不正 / 3 対象がない / 4 状態やルールで不可
+  - AI はDBを直接触らず、必ずこのコマンドを通す。
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import sqlite3
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from salesai import __version__, db, drafts, leads, sender, settings, strategy
+from salesai import accounts as accounts_mod
+from salesai.errors import SalesAIError, ValidationError
+from salesai.paths import Paths, get_paths
+
+Handler = Callable[[argparse.Namespace, Paths], tuple[Any, str]]
+
+
+# ---- 入出力の共通処理 ------------------------------------------------------------------
+
+
+def _read_json(args: argparse.Namespace) -> Any:
+    raw: str
+    if getattr(args, "data", None):
+        raw = args.data
+    elif getattr(args, "input", None):
+        if args.input == "-":
+            raw = sys.stdin.buffer.read().decode("utf-8-sig")
+        else:
+            raw = Path(args.input).read_text(encoding="utf-8-sig")
+    else:
+        raise ValidationError(
+            "input_required",
+            "入力がありません",
+            hint="--data '<JSON>' か --input <ファイル|-> で渡してください",
+        )
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ValidationError(
+            "invalid_json", f"JSON として読めません（{e.lineno}行 {e.colno}列）: {e.msg}"
+        ) from e
+
+
+def _open(paths: Paths) -> sqlite3.Connection:
+    if not paths.db.exists():
+        raise SalesAIError(
+            "not_initialized", "まだ初期化されていません", hint="salesai init を実行してください"
+        )
+    return db.open_db(paths.db)
+
+
+def _table(rows: list[dict[str, Any]], cols: list[str]) -> str:
+    if not rows:
+        return "（該当なし）"
+    lines = ["\t".join(cols)]
+    for r in rows:
+        lines.append("\t".join(str(r.get(c, "") if r.get(c) is not None else "") for c in cols))
+    return "\n".join(lines)
+
+
+# ---- init / doctor -------------------------------------------------------------------
+
+
+SKILL_TARGETS = {
+    "claude_code": Path(".claude") / "skills",
+    "codex": Path(".agents") / "skills",
+}
+
+
+def deploy_skills(paths: Paths) -> dict[str, list[str]]:
+    """skills/ を Claude Code 用と Codex 用の置き場にコピーする（本体は skills/ だけ）。"""
+    import shutil
+
+    placed: dict[str, list[str]] = {}
+    sources = (
+        sorted(p for p in paths.skills.iterdir() if (p / "SKILL.md").is_file())
+        if (paths.skills.is_dir())
+        else []
+    )
+    for tool, rel in SKILL_TARGETS.items():
+        target_root = paths.home / rel
+        target_root.mkdir(parents=True, exist_ok=True)
+        names: list[str] = []
+        for src in sources:
+            dest = target_root / src.name
+            if dest.exists():
+                shutil.rmtree(dest)
+            shutil.copytree(src, dest)
+            names.append(src.name)
+        placed[tool] = names
+    return placed
+
+
+def cmd_init(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    paths.data.mkdir(parents=True, exist_ok=True)
+    existed = paths.db.exists()
+    conn = db.connect(paths.db)
+    applied = db.migrate(conn)
+    profile_created = strategy.ensure_profile(paths.profile, paths.profile_source)
+    version = strategy.ensure_baseline(conn, paths.profile)
+    placed = deploy_skills(paths)
+    data = {
+        "db": str(paths.db),
+        "created": not existed,
+        "migrations_applied": applied,
+        "schema_version": db.current_version(conn),
+        "strategy_version": version,
+        "skills": placed,
+        "profile": str(paths.profile),
+        "profile_created": profile_created,
+    }
+    text = (
+        f"DB: {paths.db}（{'新規作成' if not existed else '既存'}、"
+        f"スキーマ v{data['schema_version']}）\n"
+        f"適用した移行: {applied or 'なし'}\n"
+        f"スキルを配置: {', '.join(f'{k}={len(v)}件' for k, v in placed.items())}\n"
+        "次は salesai doctor で環境を確認してください。"
+    )
+    return data, text
+
+
+def _doctor_checks(paths: Paths, network: bool) -> list[dict[str, Any]]:
+    import importlib
+    import shutil
+
+    checks: list[dict[str, Any]] = []
+
+    def add(name: str, ok: bool, detail: str, hint: str = "", level: str = "error") -> None:
+        checks.append(
+            {
+                "name": name,
+                "ok": ok,
+                "level": "ok" if ok else level,
+                "detail": detail,
+                "hint": "" if ok else hint,
+            }
+        )
+
+    v = sys.version_info
+    add(
+        "python",
+        v >= (3, 11),
+        f"{v.major}.{v.minor}.{v.micro}",
+        "Python 3.11 以上を導入してください",
+    )
+    missing = []
+    for mod in ("keyring", "fastapi", "jinja2", "uvicorn", "tzdata"):
+        try:
+            importlib.import_module(mod)
+        except ImportError:
+            missing.append(mod)
+    add(
+        "dependencies",
+        not missing,
+        "OK" if not missing else f"不足: {missing}",
+        "uv sync を実行してください",
+    )
+    add(
+        "git",
+        shutil.which("git") is not None,
+        shutil.which("git") or "見つかりません",
+        "git を導入してください",
+    )
+
+    if not paths.db.exists():
+        add("database", False, "未作成", "salesai init を実行してください")
+        return checks
+    conn = db.connect(paths.db)
+    cur, latest = db.current_version(conn), db.latest_version()
+    add(
+        "database",
+        cur == latest,
+        f"スキーマ v{cur}（最新 v{latest}）",
+        "salesai init で移行してください",
+    )
+
+    from salesai import credentials
+
+    ok, detail = credentials.selftest()
+    add(
+        "keychain",
+        ok,
+        detail,
+        "OSのキーチェーンが使えません。docs/troubleshooting.md を参照してください",
+    )
+
+    missing_skills = []
+    if paths.skills.is_dir():
+        names = [p.name for p in paths.skills.iterdir() if (p / "SKILL.md").is_file()]
+        for rel in SKILL_TARGETS.values():
+            for n in names:
+                src = paths.skills / n / "SKILL.md"
+                dst = paths.home / rel / n / "SKILL.md"
+                if not dst.is_file() or dst.read_bytes() != src.read_bytes():
+                    missing_skills.append(f"{rel.as_posix()}/{n}")
+    add(
+        "skills",
+        not missing_skills,
+        "OK" if not missing_skills else f"未配置または古い: {missing_skills}",
+        "salesai init を実行してください",
+    )
+
+    errors = strategy.validate_dir(paths.strategy)
+    add(
+        "strategy",
+        not errors,
+        "OK" if not errors else " / ".join(errors),
+        "strategy/ を直すか、salesai strategy rollback で戻してください",
+    )
+
+    s = settings.load_send_settings(conn)
+    add(
+        "sender_info",
+        s.sender.is_complete(),
+        "OK" if s.sender.is_complete() else "未設定",
+        "管理画面（salesai ui）の初回セットアップで送信者情報を登録してください",
+        level="warn",
+    )
+    accs = accounts_mod.list_accounts(conn, enabled_only=True)
+    add(
+        "accounts",
+        bool(accs),
+        f"{len(accs)} 件",
+        "管理画面で送信アドレスを登録してください",
+        level="warn",
+    )
+    add("test_mode", True, "試験モード（実際には送らない）" if s.test_mode else "本番モード")
+    browser_ok, browser_detail = _browser_check()
+    add(
+        "browser",
+        browser_ok,
+        browser_detail,
+        "フォーム営業を使うときは uv run playwright install chromium を実行してください",
+        level="warn",
+    )
+
+    if network:
+        from salesai import connectivity
+
+        for a in accs:
+            ok, detail = connectivity.check_smtp(a)
+            add(
+                f"smtp:{a.address}",
+                ok,
+                detail,
+                "ホスト・ポート・アプリパスワードを確認してください",
+            )
+            if a.imap_host:
+                ok, detail = connectivity.check_imap(a)
+                add(f"imap:{a.address}", ok, detail, "IMAP のホスト・ポートを確認してください")
+    return checks
+
+
+def _browser_check() -> tuple[bool, str]:
+    """フォーム送信に使う Chromium が起動できるか（フォーム営業を使わないなら注意だけ）。"""
+    import os
+    import shutil
+
+    custom = os.environ.get("SALESAI_CHROMIUM_PATH")
+    if custom:
+        return Path(custom).exists(), custom
+    import importlib.util
+
+    if importlib.util.find_spec("playwright") is None:
+        return False, "playwright が入っていません"
+    cache = [
+        Path.home() / ".cache" / "ms-playwright",
+        Path.home() / "Library" / "Caches" / "ms-playwright",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright",
+        Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "") or "/nonexistent"),
+    ]
+    found = any(p.is_dir() and any(p.glob("chromium*")) for p in cache)
+    return found or shutil.which("chromium") is not None, "Chromium あり" if found else "未導入"
+
+
+def cmd_doctor(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    checks = _doctor_checks(paths, network=args.network)
+    failed = [c for c in checks if c["level"] == "error"]
+    data = {"ok": not failed, "checks": checks}
+    lines = []
+    for c in checks:
+        mark = {"ok": "合格", "warn": "注意", "error": "不合格"}[c["level"]]
+        line = f"[{mark}] {c['name']}: {c['detail']}"
+        if c["hint"]:
+            line += f"\n        → {c['hint']}"
+        lines.append(line)
+    if failed:
+        raise SalesAIError(
+            "doctor_failed",
+            f"{len(failed)} 件の不合格があります",
+            hint="\n".join(lines),
+            details=data,
+        )
+    return data, "\n".join(lines)
+
+
+# ---- lead ------------------------------------------------------------------------------
+
+
+def cmd_lead_add(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    payload = _read_json(args)
+    items = payload if isinstance(payload, list) else [payload]
+    # 先に全件を検証し、1件でも不正なら何も保存しない
+    errors = []
+    parsed = []
+    for i, obj in enumerate(items):
+        try:
+            parsed.append(leads.parse_input(obj, strategy.categories(paths.strategy)))
+        except ValidationError as e:
+            errors.append({"index": i, "error": e.to_dict()})
+    if errors:
+        raise ValidationError(
+            "invalid_lead",
+            f"{len(errors)} 件の入力が不正なため、保存していません",
+            hint="details の各 hint に従って直してから、もう一度実行してください",
+            details=errors,
+        )
+    # メールの掲載ページも、保存の前に全件確かめる（1件でも確かめられなければ何も保存しない）
+    checked = []
+    for i, lead in enumerate(parsed):
+        try:
+            checked.append(leads.verify_email(lead))
+        except ValidationError as e:
+            errors.append({"index": i, "error": e.to_dict()})
+    if errors:
+        raise ValidationError(
+            "email_not_verified",
+            f"{len(errors)} 件のメールアドレスを確認できなかったため、保存していません",
+            hint="details の各 hint に従って、掲載ページを直すか"
+            " email を外してから再実行してください",
+            details=errors,
+        )
+    conn = _open(paths)
+    saved = [leads.add_lead(conn, lead, verify=False) for lead in checked]
+    cols = ["id", "company", "domain", "eligibility", "duplicate"]
+    return {"leads": saved}, _table(saved, cols)
+
+
+def cmd_lead_list(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    conn = _open(paths)
+    rows = leads.list_leads(
+        conn,
+        categories=strategy.categories(paths.strategy),
+        eligibility=args.eligibility,
+        industry=args.industry,
+        region=args.region,
+        without_draft=args.without_draft,
+        query=args.query,
+        category=args.category,
+        source=args.source,
+        client_eval=args.client_eval,
+        min_score=args.min_score,
+        unscored=args.unscored,
+        sort=args.sort,
+        limit=args.limit,
+        offset=args.offset,
+    )
+    cols = ["id", "company", "category", "fit_score", "eligibility", "client_eval"]
+    return {"leads": rows}, _table(rows, cols)
+
+
+def cmd_lead_update(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    payload = _read_json(args)
+    items = payload if isinstance(payload, list) else [payload]
+    conn = _open(paths)
+    out = []
+    for obj in items:
+        lead_id = obj.get("id") if isinstance(obj, dict) else None
+        if lead_id is None:
+            raise ValidationError("id_required", "更新するリードの id を入れてください")
+        out.append(
+            leads.update_lead(
+                conn, int(lead_id), obj, categories=strategy.categories(paths.strategy)
+            )
+        )
+    return {"leads": out}, _table(out, ["id", "company", "category", "fit_score", "eligibility"])
+
+
+def cmd_lead_feedback(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    """シートに書かれたクライアント評価を取り込む。"""
+    payload = _read_json(args)
+    items = payload if isinstance(payload, list) else [payload]
+    conn = _open(paths)
+    out = []
+    for obj in items:
+        if not isinstance(obj, dict) or obj.get("id") in (None, ""):
+            raise ValidationError(
+                "id_required", "評価には、シートの ID 列の番号を id として入れてください"
+            )
+        out.append(
+            leads.set_client_eval(
+                conn,
+                int(obj["id"]),
+                obj.get("evaluation"),
+                str(obj.get("note") or ""),
+                actor="client",
+            )
+        )
+    return {"leads": out}, _table(out, ["id", "company", "client_eval", "client_eval_note"])
+
+
+# ---- draft -----------------------------------------------------------------------------
+
+
+def cmd_draft_put(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    payload = _read_json(args)
+    items = payload if isinstance(payload, list) else [payload]
+    conn = _open(paths)
+    limits = strategy.load_limits(paths.strategy)
+    saved = []
+    for obj in items:
+        saved.append(drafts.put_draft(conn, obj, limits))
+    return {"drafts": saved}, _table(
+        saved, ["id", "lead_id", "status", "subject", "strategy_version"]
+    )
+
+
+def cmd_draft_list(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    conn = _open(paths)
+    rows = drafts.list_drafts(
+        conn, status=args.status, channel=args.channel, limit=args.limit, offset=args.offset
+    )
+    if not args.full:
+        for r in rows:
+            r.pop("body_ai", None)
+    return {"drafts": rows}, _table(
+        rows, ["id", "lead_id", "company", "status", "subject", "redo_comment"]
+    )
+
+
+# ---- send ------------------------------------------------------------------------------
+
+
+def cmd_send(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    conn = _open(paths)
+    report = sender.run(
+        conn,
+        dry_run=args.dry_run,
+        preview=args.preview,
+        limit=args.limit,
+        channel=None if args.channel == "all" else args.channel,
+        screenshots_dir=paths.data / "screenshots",
+    )
+    data = report.to_dict()
+    s = data["summary"]
+    mode = "事前判定" if report.preview else ("試験モード" if report.dry_run else "本番送信")
+    lines = [f"[{mode}] 対象 {s['candidates']} 件: {s['results']}"]
+    if s["skip_reasons"]:
+        lines.append(
+            "送らなかった理由: " + ", ".join(f"{k}={v}件" for k, v in s["skip_reasons"].items())
+        )
+    pending = sender.pending_sends(conn)
+    if pending:
+        lines.append(
+            f"要確認（pending のまま）: {len(pending)} 件。管理画面のレポートで確認してください"
+        )
+    data["pending"] = pending
+    return data, "\n".join(lines)
+
+
+# ---- strategy --------------------------------------------------------------------------
+
+
+def cmd_strategy_validate(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    if args.dir:
+        target = Path(args.dir)
+    else:
+        strategy.ensure_profile(paths.profile, paths.profile_source)
+        target = paths.strategy
+    errors = strategy.validate_dir(target)
+    if errors:
+        raise ValidationError(
+            "strategy_invalid",
+            "営業ロジックの形式が不正です",
+            hint=" / ".join(errors),
+            details=errors,
+        )
+    limits = strategy.load_limits(target)
+    data = {
+        "valid": True,
+        "limits": {"subject_max": limits.subject_max, "body_max": limits.body_max},
+    }
+    return data, f"合格（件名 {limits.subject_max} 文字以内、本文 {limits.body_max} 文字以内）"
+
+
+def cmd_strategy_commit(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    conn = _open(paths)
+    v = strategy.commit(conn, paths.profile, paths.strategy, args.note, code_home=paths.home)
+    return {"version": v}, f"営業ロジックをバージョン {v} として確定しました"
+
+
+def cmd_strategy_rollback(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    conn = _open(paths)
+    v = strategy.rollback(conn, paths.profile, paths.strategy, args.version, code_home=paths.home)
+    return {"version": v}, f"営業ロジックをバージョン {v} に戻しました"
+
+
+def cmd_strategy_list(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    conn = _open(paths)
+    rows = strategy.list_versions(conn)
+    cur = strategy.current_version(conn)
+    return {"current": cur, "versions": rows}, (
+        f"現在: v{cur}\n" + _table(rows, ["version", "note", "created_at"])
+    )
+
+
+# ---- account ---------------------------------------------------------------------------
+
+
+def cmd_account_add(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    conn = _open(paths)
+    if args.password_stdin:
+        password = sys.stdin.readline().rstrip("\r\n")
+    else:
+        password = getpass.getpass("パスワード（アプリパスワード）: ")
+    acc = accounts_mod.add_account(
+        conn,
+        address=args.address,
+        password=password,
+        kind=args.kind,
+        host=args.host or "",
+        port=args.port or 0,
+        security=args.security or "",
+        imap_host=args.imap_host or "",
+        imap_port=args.imap_port or 0,
+        daily_cap=args.daily_cap,
+    )
+    return (
+        acc.public_dict(),
+        f"送信アドレス {acc.address} を登録しました（パスワードはキーチェーンに保存）",
+    )
+
+
+def cmd_account_list(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    conn = _open(paths)
+    rows = [a.public_dict() for a in accounts_mod.list_accounts(conn)]
+    return {"accounts": rows}, _table(
+        rows, ["id", "address", "kind", "host", "daily_cap", "enabled"]
+    )
+
+
+def cmd_account_enable(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    conn = _open(paths)
+    acc = accounts_mod.set_enabled(conn, args.id, args.command_name == "enable")
+    return acc.public_dict(), f"{acc.address}: {'有効' if acc.enabled else '無効'}"
+
+
+# ---- 組み立て --------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    # --json と --home はサブコマンドの前後どちらにも書ける。サブコマンド側では既定値を置かず
+    # （SUPPRESS）、前に書いた値を上書きしないようにする。
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--json",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="機械が読める JSON で出力する",
+    )
+    common.add_argument(
+        "--home",
+        default=argparse.SUPPRESS,
+        help="作業ディレクトリ（既定: カレント、環境変数 SALESAI_HOME）",
+    )
+    common.add_argument("--db", default=argparse.SUPPRESS, help="DB の場所（デモは data/demo.db）")
+
+    def json_input(p: argparse.ArgumentParser) -> None:
+        g = p.add_mutually_exclusive_group()
+        g.add_argument("--data", help="JSON 文字列")
+        g.add_argument("--input", help="JSON ファイルのパス。- で標準入力")
+
+    def paging(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--limit", type=int, default=100)
+        p.add_argument("--offset", type=int, default=0)
+
+    parser = argparse.ArgumentParser(
+        prog="salesai",
+        description="営業AI のコマンド。AI と人の操作はすべてここを通る。",
+    )
+    # 上位のパーサーには別の定義を置く（親パーサーの定義は子と共有されるため）
+    parser.add_argument("--json", action="store_true", help="機械が読める JSON で出力する")
+    parser.add_argument("--home", help="作業ディレクトリ（既定: カレント、環境変数 SALESAI_HOME）")
+    parser.add_argument(
+        "--db", help="DB の場所（既定: data/salesai.db、環境変数 SALESAI_DB）。デモは data/demo.db"
+    )
+    parser.add_argument("--version", action="version", version=f"salesai {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def add(name: str, handler: Handler, help_: str, parent: Any = sub) -> argparse.ArgumentParser:
+        p: argparse.ArgumentParser = parent.add_parser(name, help=help_, parents=[common])
+        p.set_defaults(handler=handler, command_name=name)
+        return p
+
+    add("init", cmd_init, "DB作成、設定の初期化、スキルの配置")
+    p = add("doctor", cmd_doctor, "環境の自己診断")
+    p.add_argument("--network", action="store_true", help="SMTP と IMAP への接続も確かめる")
+
+    lead = sub.add_parser("lead", help="リード").add_subparsers(dest="sub", required=True)
+    p = add("add", cmd_lead_add, "リードを検証して保存（重複排除、適格判定つき）", lead)
+    json_input(p)
+    p = add("list", cmd_lead_list, "条件でリードを取り出す", lead)
+    p.add_argument("--eligibility", choices=leads.ELIGIBILITY)
+    p.add_argument("--industry")
+    p.add_argument("--region")
+    p.add_argument("--query")
+    p.add_argument("--without-draft", action="store_true", help="下書きのないリードだけ")
+    p.add_argument(
+        "--category", help="ターゲット区分（school / content / multi_store / other、A/B/C も可）"
+    )
+    p.add_argument("--source", choices=("web", "instagram"))
+    p.add_argument(
+        "--client-eval",
+        choices=("want", "conditional", "no", "none"),
+        help="クライアント評価で絞る（none は未評価）",
+    )
+    p.add_argument("--min-score", type=int, help="営業適合スコアがこの値以上")
+    p.add_argument("--unscored", action="store_true", help="まだ採点していないリードだけ")
+    p.add_argument("--sort", choices=("id", "score", "similarity"), default="id")
+    paging(p)
+    p = add("update", cmd_lead_update, "調査結果（スコア・SNS・年商など）を書き足す", lead)
+    json_input(p)
+    p = add("feedback", cmd_lead_feedback, "シートのクライアント評価を取り込む", lead)
+    json_input(p)
+
+    draft = sub.add_parser("draft", help="下書き").add_subparsers(dest="sub", required=True)
+    p = add("put", cmd_draft_put, "下書きを保存（再作成依頼には draft_id を付ける）", draft)
+    json_input(p)
+    p = add("list", cmd_draft_list, "状態で下書きを取り出す", draft)
+    p.add_argument("--status", choices=drafts.STATUSES)
+    p.add_argument("--channel", choices=("email", "form"))
+    p.add_argument("--full", action="store_true", help="AI案の本文も含める")
+    paging(p)
+
+    p = add("send", cmd_send, "承認済みを固定ルールに通して送信")
+    p.add_argument("--dry-run", action="store_true", help="試験モード：実際には送らない")
+    p.add_argument("--preview", action="store_true", help="事前判定だけを表示し、何も変更しない")
+    p.add_argument("--limit", type=int, help="今回送る最大件数")
+    p.add_argument(
+        "--channel",
+        choices=("all", "email", "form"),
+        default="all",
+        help="メールだけ（email）、フォームだけ（form）を送る",
+    )
+
+    st = sub.add_parser("strategy", help="営業ロジック").add_subparsers(dest="sub", required=True)
+    p = add("validate", cmd_strategy_validate, "営業ロジックの形式を検査", st)
+    p.add_argument("--dir", help="検査するフォルダ（既定: プロファイルの strategy/）")
+    p = add("commit", cmd_strategy_commit, "新バージョンとして確定", st)
+    p.add_argument("--note", required=True, help="変更内容の説明")
+    p = add("rollback", cmd_strategy_rollback, "指定バージョンに戻す", st)
+    p.add_argument("version", type=int)
+    add("list", cmd_strategy_list, "バージョンの一覧", st)
+
+    acc = sub.add_parser("account", help="送信アドレス").add_subparsers(dest="sub", required=True)
+    p = add("add", cmd_account_add, "送信アドレスを登録（パスワードはキーチェーンへ）", acc)
+    p.add_argument("--address", required=True)
+    p.add_argument("--kind", choices=("gmail", "smtp"), default="gmail")
+    p.add_argument("--host")
+    p.add_argument("--port", type=int)
+    p.add_argument("--security", choices=("ssl", "starttls", "plain"))
+    p.add_argument("--imap-host")
+    p.add_argument("--imap-port", type=int)
+    p.add_argument("--daily-cap", type=int, default=50)
+    p.add_argument(
+        "--password-stdin", action="store_true", help="パスワードを標準入力の1行目から読む"
+    )
+    add("list", cmd_account_list, "送信アドレスの一覧", acc)
+    for name in ("enable", "disable"):
+        p = add(
+            name,
+            cmd_account_enable,
+            f"送信アドレスを{'有効' if name == 'enable' else '無効'}にする",
+            acc,
+        )
+        p.add_argument("id", type=int)
+
+    _register_extra(sub, add, json_input)
+    return parser
+
+
+def _register_extra(sub: Any, add: Callable[..., argparse.ArgumentParser], json_input: Any) -> None:
+    """後から足したコマンド（返信・レポート・画面・ログ書き出し）を登録する。"""
+    from salesai import cli_extra
+
+    cli_extra.register(sub, add, json_input)
+
+
+def _command_label(args: argparse.Namespace) -> str:
+    parts = [getattr(args, "command", None), getattr(args, "sub", None)]
+    if getattr(args, "sub", None):  # 2段のコマンド（lead add など）
+        parts[1] = getattr(args, "command_name", parts[1])
+    return " ".join(p for p in parts if p)
+
+
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    paths = get_paths(args.home, args.db)
+    label = _command_label(args)
+    try:
+        data, text = args.handler(args, paths)
+    except SalesAIError as e:
+        if args.json:
+            print(
+                json.dumps(
+                    {"ok": False, "command": label, "error": e.to_dict()},
+                    ensure_ascii=False,
+                    default=str,
+                )
+            )
+        else:
+            print(f"エラー: {e.message}", file=sys.stderr)
+            if e.hint:
+                print(f"対処: {e.hint}", file=sys.stderr)
+        return e.exit_code
+    if args.json:
+        print(
+            json.dumps(
+                {"ok": True, "command": label, "data": data}, ensure_ascii=False, default=str
+            )
+        )
+    else:
+        print(text)
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

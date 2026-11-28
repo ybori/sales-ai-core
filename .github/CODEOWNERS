@@ -1,0 +1,13 @@
+# 人が必ず差分を読むファイル（開発ドキュメント 6章）。main の保護設定で CODEOWNERS の承認を必須にする。
+# 所有者はリポジトリの管理者。テスターを招待しても、ここは管理者の承認がないとマージできない。
+*                                  @ybori
+/src/salesai/rules.py              @ybori
+/src/salesai/mailer.py             @ybori
+/src/salesai/formfill.py           @ybori
+/src/salesai/inbox.py              @ybori
+/src/salesai/migrations/           @ybori
+/AGENTS.md                         @ybori
+/skills/                           @ybori
+/.github/                          @ybori
+/scripts/check_policy.py           @ybori
+/scripts/check_skills.py           @ybori

@@ -1,0 +1,114 @@
+"""メール送信（SMTP）。smtplib を読み込めるのはこのモジュールだけ（7章 検査#7）。
+
+deliver() は rules.Clearance を引数に取る。固定ルールを通っていない下書きは送れない。
+本文の末尾には必ず固定フッターを付ける（R-06）。試験モードでは外部へ接続しない（NFR-08）。
+パスワード・宛先・本文はログに出さない（NFR-03）。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import smtplib
+import ssl
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
+
+from salesai.rules import Clearance, email_domain
+
+
+@dataclass(frozen=True)
+class SmtpConfig:
+    host: str
+    port: int
+    security: str  # ssl / starttls / plain
+    username: str
+    password: str = field(repr=False)
+    timeout: float = 30.0
+
+
+@dataclass(frozen=True)
+class Composed:
+    message: EmailMessage
+    message_id: str
+    body_hash: str
+
+
+def compose(
+    clearance: Clearance,
+    *,
+    from_addr: str,
+    from_name: str,
+    subject: str,
+    body: str,
+) -> Composed:
+    """件名と本文から送信するメールを組み立てる。固定フッターは必ず末尾に付く。"""
+    text = body.rstrip() + clearance.footer
+    msg = EmailMessage()
+    message_id = make_msgid(domain=email_domain(from_addr))
+    msg["Message-ID"] = message_id
+    msg["Date"] = formatdate(localtime=False)
+    msg["From"] = formataddr((from_name, from_addr))
+    msg["To"] = clearance.recipient
+    msg["Subject"] = subject
+    msg.set_content(text, charset="utf-8")
+    body_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return Composed(message=msg, message_id=message_id, body_hash=body_hash)
+
+
+SmtpFactory = Callable[[SmtpConfig], smtplib.SMTP]
+
+
+def _connect(config: SmtpConfig) -> smtplib.SMTP:
+    if config.security == "ssl":
+        return smtplib.SMTP_SSL(
+            config.host, config.port, timeout=config.timeout, context=ssl.create_default_context()
+        )
+    client = smtplib.SMTP(config.host, config.port, timeout=config.timeout)
+    if config.security == "starttls":
+        client.starttls(context=ssl.create_default_context())
+    return client
+
+
+def deliver(
+    clearance: Clearance,
+    composed: Composed,
+    config: SmtpConfig,
+    *,
+    dry_run: bool,
+    smtp_factory: SmtpFactory | None = None,
+) -> str:
+    """メールを送り、Message-ID を返す。dry_run なら接続せずに返す。"""
+    if not isinstance(clearance, Clearance) or clearance.channel != "email":
+        raise PermissionError("メール送信の固定ルールの判定結果（Clearance）がありません")
+    if composed.message["To"] != clearance.recipient:
+        raise PermissionError("判定済みの宛先と、組み立てたメールの宛先が一致しません")
+    if not str(composed.message.get_content()).endswith(clearance.footer):
+        raise PermissionError("固定フッターが付いていません")
+    if dry_run:
+        return composed.message_id
+    client = (smtp_factory or _connect)(config)
+    try:
+        if config.security != "plain" or config.password:
+            client.login(config.username, config.password)
+        client.send_message(composed.message)
+    finally:
+        try:
+            client.quit()
+        except smtplib.SMTPException:
+            client.close()
+    return composed.message_id
+
+
+def check_connection(config: SmtpConfig, smtp_factory: SmtpFactory | None = None) -> None:
+    """接続とログインだけを試す（初回セットアップの接続テスト）。失敗時は例外。"""
+    client = (smtp_factory or _connect)(config)
+    try:
+        if config.security != "plain" or config.password:
+            client.login(config.username, config.password)
+    finally:
+        try:
+            client.quit()
+        except smtplib.SMTPException:
+            client.close()

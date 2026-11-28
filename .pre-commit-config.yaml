@@ -1,0 +1,35 @@
+# 手元で早く気づくための検査（開発ドキュメント 7章「リポジトリの設定」: 検査 1、2、6、8、11）
+# 導入: uvx pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-format
+        name: "#1 ruff format"
+        entry: uv run ruff format --check
+        language: system
+        types: [python]
+      - id: ruff
+        name: "#1 ruff"
+        entry: uv run ruff check
+        language: system
+        types: [python]
+      - id: mypy
+        name: "#2 mypy"
+        entry: uv run mypy
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: check-policy
+        name: "#6 check_policy"
+        entry: uv run python scripts/check_policy.py
+        language: system
+        pass_filenames: false
+      - id: check-skills
+        name: "#8 check_skills"
+        entry: uv run python scripts/check_skills.py
+        language: system
+        pass_filenames: false
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.2
+    hooks:
+      - id: gitleaks
