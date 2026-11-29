@@ -23,7 +23,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -31,6 +31,7 @@ from markupsafe import Markup
 
 from salesai import accounts as accounts_mod
 from salesai import (
+    airun,
     aitools,
     db,
     drafts,
@@ -46,7 +47,7 @@ from salesai import (
 )
 from salesai import routine as routine_mod
 from salesai import settings as settings_mod
-from salesai.clock import Clock, system_clock
+from salesai.clock import Clock, iso, system_clock
 from salesai.errors import SalesAIError
 from salesai.paths import Paths
 
@@ -255,6 +256,13 @@ class _SendJob:
         self.started_at = ""
 
 
+#: ホームの「AI に頼む」に出す作業と、その説明
+HOME_TASKS = {
+    "collect": "送れる枠に届くまで探す",
+    "draft": "文面の型に沿って1社ずつ",
+    "sheet": "7つのタブを1つのファイルに",
+}
+
 _URL_RE = re.compile(r"https://[^\s<>\"']+")
 
 
@@ -295,6 +303,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     templates.env.globals["in_app"] = os.environ.get("SALESAI_APP") == "1"
     ai_job = procjob.ProcJob()
     app.state.ai_job = ai_job
+    runner = airun.Runner(paths.db, paths.home, clock)
+    app.state.ai_runner = runner
     code = _CodeVersion(paths.home)
     job = _SendJob()
     app.state.send_job = job
@@ -501,7 +511,119 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
 
     @app.get("/", response_class=HTMLResponse)
     def index(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
-        return needs_setup(conn) or RedirectResponse("/queue", status_code=303)
+        return needs_setup(conn) or RedirectResponse("/home", status_code=303)
+
+    # ---- ホームと AI への依頼（FR-16）-------------------------------------------------
+
+    def home_numbers(conn: sqlite3.Connection) -> dict[str, Any]:
+        now = clock()
+        capacity = sender.daily_capacity(conn, now)
+        stock = leads.sendable_stock(conn)
+        week = iso(now - timedelta(days=7))
+        return {
+            "capacity": capacity["email"] + capacity["form"],
+            "stock": min(stock["email"], capacity["email"]) + min(stock["form"], capacity["form"]),
+            "queue": conn.execute("SELECT COUNT(*) FROM drafts WHERE status = 'draft'").fetchone()[
+                0
+            ],
+            "sent_week": conn.execute(
+                "SELECT COUNT(*) FROM sends WHERE result = 'sent' AND dry_run = 0 AND sent_at >= ?",
+                (week,),
+            ).fetchone()[0],
+            "replies_week": conn.execute(
+                "SELECT COUNT(*) FROM replies WHERE kind = 'reply' AND received_at >= ?", (week,)
+            ).fetchone()[0],
+        }
+
+    @app.get("/home", response_class=HTMLResponse)
+    def home_page(
+        request: Request,
+        msg: str = "",
+        error: str = "",
+        conn: sqlite3.Connection = Depends(get_conn),
+    ) -> Response:
+        if redirect := needs_setup(conn):
+            return redirect
+        tool = settings_mod.get(conn, "ai_tool")
+        return render(
+            request,
+            "home.html",
+            conn,
+            numbers=home_numbers(conn),
+            tasks=[(k, v[0]) for k, v in airun.TASKS.items() if k in HOME_TASKS],
+            task_notes=HOME_TASKS,
+            ai_tool=tool,
+            ai_label=aitools.LABELS.get(tool, ""),
+            runs=airun.recent_runs(conn, 5),
+            running=runner.running,
+            msg=msg,
+            error=error,
+        )
+
+    @app.post("/replies/sync")
+    async def replies_sync(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        """返信を確認する（パスワードが要るので、AI に頼まず営業AI が自分で行う）。"""
+        from salesai import replies
+
+        result = replies.sync(conn)
+        c = result.counts
+        text = (
+            f"返信を確認しました（取り込み {result.fetched} 通：返信 {c.get('reply', 0)}"
+            f"・配信停止 {c.get('unsubscribe', 0)}・不達 {c.get('bounce', 0)}）"
+        )
+        if result.errors:
+            return flash_redirect("/home", text, error=" / ".join(result.errors)[:300])
+        return flash_redirect("/home", text)
+
+    @app.post("/ai/run")
+    async def ai_run(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        form = await request.form()
+        task = str(form.get("task", ""))
+        screen = str(form.get("screen", ""))[:100]
+        question = str(form.get("question", ""))[:4000]
+        back = str(form.get("back", "/home"))
+        if not back.startswith("/") or back.startswith("//"):
+            back = "/home"
+        try:
+            run_id = runner.start(settings_mod.get(conn, "ai_tool"), task, screen, question)
+        except SalesAIError as e:
+            return flash_redirect(back, error=_error_text(e))
+        return RedirectResponse(f"/ai/runs/{run_id}", status_code=303)
+
+    def run_or_404(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
+        run = airun.get_run(conn, run_id)
+        if run is None:
+            raise HTTPException(404)
+        found: dict[str, Any] = run
+        return found
+
+    @app.get("/ai/runs/{run_id}", response_class=HTMLResponse)
+    def ai_run_page(
+        request: Request, run_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        return render(request, "ai_run.html", conn, run=run_or_404(conn, run_id))
+
+    @app.get("/ai/runs/{run_id}/part", response_class=HTMLResponse)
+    def ai_run_part(
+        request: Request, run_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        return templates.TemplateResponse(
+            request, "_ai_run.html", {"request": request, "run": run_or_404(conn, run_id)}
+        )
+
+    @app.post("/ai/runs/{run_id}/stop", response_class=HTMLResponse)
+    def ai_run_stop(
+        request: Request, run_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        run = run_or_404(conn, run_id)
+        if run["status"] == "running":
+            runner.stop()
+            runner.wait(10)
+        return templates.TemplateResponse(
+            request, "_ai_run.html", {"request": request, "run": run_or_404(conn, run_id)}
+        )
 
     @app.get("/setup", response_class=HTMLResponse)
     def setup_page(
@@ -1410,6 +1532,12 @@ def serve(paths: Paths, port: int = 8765, open_browser: bool = True) -> None:
             "not_initialized", "まだ初期化されていません", hint="salesai init を実行してください"
         )
     app = create_app(paths)
+    conn = db.open_db(paths.db)
+    try:
+        # 前回、動いている途中で管理画面が止まった依頼を「止まった」にする
+        airun.mark_interrupted(conn)
+    finally:
+        conn.close()
     url = f"http://{BIND_HOST}:{port}/"
     print(f"管理画面: {url}  （終了するには Ctrl+C）", flush=True)
     if open_browser:

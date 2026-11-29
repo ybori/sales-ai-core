@@ -1,0 +1,430 @@
+"""AI ツールに作業を頼む（FR-16、開発ドキュメント 3.13、T-25）。
+
+AI ツールのコマンド版を、作業フォルダを作業場所にして裏で動かす。許す操作は、作業フォルダの
+salesai コマンドと、営業先サイトの閲覧と、営業ロジック（profile/strategy/）の編集だけ。
+画面に出す記録には、会社名・宛先・本文を入れない（何をしたかの種類だけ）。
+
+パスワードが要る作業（返信の確認・送信）は AI に頼まず、営業AI が自分で行う。
+Codex の砂場の中からは OS のキーチェーンを読めないため。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import subprocess
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from salesai import aitools, db, procjob
+from salesai.clock import Clock, iso, system_clock
+from salesai.errors import StateError
+
+#: 頼める作業。（画面の名前, 頼む内容）
+TASKS: dict[str, tuple[str, str]] = {
+    "collect": (
+        "リストを集める",
+        "list-collect スキルの手順で、今日の送れる枠に届くまでリストを集めてください。",
+    ),
+    "draft": ("文面を作る", "draft スキルの手順で、今日作る数まで下書きを作ってください。"),
+    "sheet": (
+        "スプレッドシートに書き出す",
+        "sheet-sync スキルの手順で、シートの7つのタブを1つの .xlsx に書き出してください。",
+    ),
+    "report": ("レポートを見る", "report スキルの手順で、今週の結果を短くまとめてください。"),
+    "night": (
+        "夜の作業",
+        "routine スキルの手順で、夜の作業（リスト集め・採点・下書き）をしてください。"
+        "返信の確認と送信は営業AI が自分で行うので、しないでください。",
+    ),
+    "ask": ("AI に質問", ""),
+}
+
+RULES = (
+    "あなたは営業AI の作業フォルダで動いています。AGENTS.md の決まりを必ず守ってください"
+    "（DB を直接読み書きしない・下書きを承認しない・パスワードを扱わない・自動送信モードを"
+    "切り替えない・利用条件に同意しない・アンインストールしない）。"
+    "営業AI のコマンドは ./salesai（Windows は .\\salesai.cmd）か uv run salesai で呼んでください。"
+)
+REPORT = "終わったら、何をしたかを日本語で短く報告してください（会社名・宛先・本文は書かない）。"
+
+#: Claude Code に許す操作（これ以外は聞かずに断る：--permission-mode dontAsk）
+CLAUDE_ALLOWED = (
+    "Bash(./salesai:*)",
+    "Bash(uv run salesai:*)",
+    "Bash(./salesai.cmd:*)",
+    "Bash(.\\salesai.cmd:*)",
+    "Read",
+    "Glob",
+    "Grep",
+    "Skill",
+    "TodoWrite",
+    "WebSearch",
+    "WebFetch",
+    "Edit(profile/strategy/**)",
+    "Write(profile/strategy/**)",
+)
+
+LIMIT_WORDS = ("usage limit", "rate limit", "limit reached", "quota", "利用上限", "上限に達")
+MAX_EVENTS = 500
+
+
+def prompt_for(task: str, screen: str = "", question: str = "") -> str:
+    body = TASKS[task][1]
+    parts = [RULES]
+    if screen:
+        parts.append(f"利用者は営業AI の「{screen}」の画面から頼んでいます。")
+    if task == "ask":
+        parts.append(f"利用者からの質問・依頼です：\n{question.strip()}")
+    else:
+        parts.append(body)
+    parts.append(REPORT)
+    return "\n\n".join(parts)
+
+
+def build_command(tool: str, cmd: list[str], workspace: Path) -> list[str]:
+    """AI ツールを動かす引数。依頼文は標準入力で渡す。"""
+    if tool == "claude":
+        return [
+            *cmd,
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--permission-mode",
+            "dontAsk",
+            "--allowedTools",
+            ",".join(CLAUDE_ALLOWED),
+        ]
+    return [
+        *cmd,
+        "exec",
+        "--json",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "workspace-write",
+        "-c",
+        "sandbox_workspace_write.network_access=true",
+        "-c",
+        'approval_policy="never"',
+        "-c",
+        'web_search="live"',
+        "-C",
+        str(workspace),
+        "-",
+    ]
+
+
+# ---- 出力の読み取り（画面に出すのは種類だけ） -----------------------------------------------
+
+_SALESAI_RE = re.compile(r"(?:\./salesai(?:\.cmd)?|\.\\salesai\.cmd|uv run salesai)\s+(.*)")
+COMMAND_LABELS = {
+    "lead add": "リードを登録",
+    "lead list": "リードを確かめる",
+    "lead today": "今日の目標を確かめる",
+    "lead update": "リードを更新",
+    "lead recheck": "「営業お断り」を確かめ直す",
+    "draft put": "下書きを保存",
+    "draft list": "下書きを確かめる",
+    "replies sync": "返信を取り込む",
+    "report": "集計を確かめる",
+    "send": "送信",
+    "doctor": "診断",
+    "routine start": "定期実行を始める",
+    "routine finish": "定期実行の記録を残す",
+    "routine status": "定期実行の状態を確かめる",
+    "strategy validate": "営業ロジックを検査",
+    "strategy commit": "営業ロジックを確定",
+    "sheet export": "スプレッドシートに書き出す",
+    "form map-put": "フォームの対応表を保存",
+}
+
+
+def describe_command(command: str) -> str:
+    """シェルのコマンドを、画面に出してよい短い説明にする（引数の中身は出さない）。"""
+    m = _SALESAI_RE.search(command)
+    if not m:
+        return "コマンドを実行"
+    words = [w.strip("'\";") for w in m.group(1).split()]
+    words = [w for w in words if w and not w.startswith("-")][:2]
+    for n in (2, 1):
+        key = " ".join(words[:n])
+        if key in COMMAND_LABELS:
+            return f"{COMMAND_LABELS[key]}（salesai {key}）"
+    return f"営業AI のコマンド（salesai {' '.join(words[:2])}）".replace("（salesai ）", "")
+
+
+TOOL_LABELS = {
+    "Read": "ファイルを読む",
+    "Glob": "ファイルを探す",
+    "Grep": "ファイルの中を探す",
+    "WebSearch": "Web で検索",
+    "WebFetch": "Web ページを確かめる",
+    "Edit": "営業ロジックを編集",
+    "Write": "営業ロジックを編集",
+    "Skill": "スキルを読む",
+    "TodoWrite": "手順を整理",
+}
+
+
+@dataclass
+class Parsed:
+    events: list[str]
+    result: str | None = None
+    error: str | None = None
+
+
+def parse_line(tool: str, line: str) -> Parsed:
+    """AI ツールの出力の1行（JSON）から、画面に出す記録と最後の報告を取り出す。"""
+    try:
+        obj = json.loads(line)
+    except json.JSONDecodeError:
+        return Parsed([])
+    if not isinstance(obj, dict):
+        return Parsed([])
+    if tool == "claude":
+        return _parse_claude(obj)
+    return _parse_codex(obj)
+
+
+def _parse_claude(obj: dict[str, Any]) -> Parsed:
+    kind = obj.get("type")
+    if kind == "assistant":
+        events = []
+        for part in (obj.get("message") or {}).get("content") or []:
+            if isinstance(part, dict) and part.get("type") == "tool_use":
+                name = str(part.get("name", ""))
+                if name == "Bash":
+                    events.append(
+                        describe_command(str((part.get("input") or {}).get("command", "")))
+                    )
+                else:
+                    events.append(TOOL_LABELS.get(name, "作業"))
+        return Parsed(events)
+    if kind == "result":
+        text = str(obj.get("result") or "")
+        if obj.get("is_error") or obj.get("subtype") not in (None, "success"):
+            return Parsed([], error=text or str(obj.get("subtype") or "エラー"))
+        return Parsed([], result=text)
+    return Parsed([])
+
+
+def _parse_codex(obj: dict[str, Any]) -> Parsed:
+    kind = str(obj.get("type", ""))
+    item = obj.get("item") if isinstance(obj.get("item"), dict) else {}
+    assert isinstance(item, dict)  # noqa: S101
+    itype = str(item.get("type", ""))
+    if kind == "item.completed":
+        if itype == "command_execution":
+            return Parsed([describe_command(str(item.get("command", "")))])
+        if itype == "web_search":
+            return Parsed(["Web で検索"])
+        if itype == "file_change":
+            return Parsed(["営業ロジックを編集"])
+        if itype == "agent_message":
+            return Parsed([], result=str(item.get("text", "")))
+    if kind in ("error", "turn.failed"):
+        err = obj.get("message") or (obj.get("error") or {}).get("message") or "エラー"
+        return Parsed([], error=str(err))
+    return Parsed([])
+
+
+def friendly_error(text: str) -> str:
+    low = text.lower()
+    if any(w in low for w in LIMIT_WORDS):
+        return "AI ツールの利用枠の上限に達しました。時間をおいてから、もう一度頼んでください"
+    return (
+        "AI ツールの作業が途中で止まりました。"
+        "もう一度頼むか、「AI ツールと接続」の画面で確かめてください"
+    )
+
+
+# ---- 実行 ----------------------------------------------------------------------------------
+
+
+class Runner:
+    """AI ツールへの依頼を1つずつ裏で動かし、記録を DB に残す。"""
+
+    def __init__(self, db_path: Path, workspace: Path, clock: Clock = system_clock) -> None:
+        self.db_path = db_path
+        self.workspace = workspace
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[str] | None = None
+        self._run_id: int | None = None
+        self._stopped = False
+        self._thread: threading.Thread | None = None
+        #: テストで差し替える
+        self.find: Callable[[str], list[str] | None] = aitools.find
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self, tool: str, task: str, screen: str = "", question: str = "") -> int:
+        if tool not in aitools.TOOLS:
+            raise StateError(
+                "ai_not_connected",
+                "AI ツールにまだ接続していません",
+                hint="「AI ツールと接続」の画面で、Claude Code か Codex を選んでください",
+            )
+        if task not in TASKS:
+            raise StateError("unknown_task", "頼めない作業です")
+        if task == "ask" and not question.strip():
+            raise StateError("empty_question", "質問・依頼を書いてください")
+        cmd = self.find(tool)
+        if cmd is None:
+            raise StateError(
+                "ai_not_installed",
+                f"{aitools.LABELS[tool]} が見つかりません",
+                hint="「AI ツールと接続」の画面で、導入とログインを確かめてください",
+            )
+        with self._lock:
+            if self.running:
+                raise StateError(
+                    "ai_busy",
+                    "AI がほかの作業をしています",
+                    hint="終わるか、止めてから頼んでください",
+                )
+            label = TASKS[task][0]
+            conn = db.open_db(self.db_path)
+            try:
+                with conn:
+                    cur = conn.execute(
+                        "INSERT INTO ai_runs(tool, task, label, status, started_at, screen)"
+                        " VALUES (?, ?, ?, 'running', ?, ?)",
+                        (tool, task, label, iso(self.clock()), screen[:100]),
+                    )
+                run_id = int(cur.lastrowid or 0)
+            finally:
+                conn.close()
+            self._run_id = run_id
+            self._stopped = False
+            argv = build_command(tool, cmd, self.workspace)
+            prompt = prompt_for(task, screen, question)
+            self._thread = threading.Thread(
+                target=self._work, args=(run_id, tool, cmd, argv, prompt), daemon=True
+            )
+            self._thread.start()
+            return run_id
+
+    def _event(self, conn: sqlite3.Connection, run_id: int, text: str) -> None:
+        n = conn.execute(
+            "SELECT COUNT(*) FROM ai_run_events WHERE run_id = ?", (run_id,)
+        ).fetchone()[0]
+        if n >= MAX_EVENTS:
+            return
+        with conn:
+            conn.execute(
+                "INSERT INTO ai_run_events(run_id, at, text) VALUES (?, ?, ?)",
+                (run_id, iso(self.clock()), text[:200]),
+            )
+
+    def _work(self, run_id: int, tool: str, cmd: list[str], argv: list[str], prompt: str) -> None:
+        conn = db.open_db(self.db_path)
+        result = ""
+        error = ""
+        try:
+            env = aitools.tool_env(cmd)
+            env["SALESAI_HOME"] = str(self.workspace)
+            try:
+                proc = subprocess.Popen(
+                    argv,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    cwd=self.workspace,
+                    env=env,
+                    **procjob.popen_options(),
+                )
+            except OSError as e:
+                error = f"AI ツールを動かせませんでした（{type(e).__name__}）"
+                return
+            self._proc = proc
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.write(prompt)
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            self._event(conn, run_id, "AI ツールに頼みました")
+            raw_tail: list[str] = []
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    parsed = parse_line(tool, line.strip())
+                    if not parsed.events and parsed.result is None and parsed.error is None:
+                        raw_tail = [*raw_tail[-5:], line.strip()]
+                    for text in parsed.events:
+                        self._event(conn, run_id, text)
+                    if parsed.result is not None:
+                        result = parsed.result
+                    if parsed.error is not None:
+                        error = parsed.error
+            code = proc.wait()
+            if code != 0 and not error and not self._stopped:
+                error = "\n".join(raw_tail) or f"終了コード {code}"
+        finally:
+            status = "stopped" if self._stopped else ("failed" if error else "done")
+            shown = friendly_error(error) if error and not self._stopped else ""
+            with conn:
+                conn.execute(
+                    "UPDATE ai_runs SET status = ?, finished_at = ?, result = ?, error = ?"
+                    " WHERE id = ?",
+                    (status, iso(self.clock()), result[:4000], shown, run_id),
+                )
+            conn.close()
+            self._proc = None
+
+    def stop(self) -> bool:
+        proc = self._proc
+        if proc is None or proc.poll() is not None:
+            return False
+        self._stopped = True
+        procjob.kill_tree(proc)
+        return True
+
+    def wait(self, timeout: float | None = None) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+
+def get_run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM ai_runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        return None
+    out = dict(row)
+    out["events"] = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT at, text FROM ai_run_events WHERE run_id = ? ORDER BY id", (run_id,)
+        ).fetchall()
+    ]
+    return out
+
+
+def recent_runs(conn: sqlite3.Connection, limit: int = 10) -> list[dict[str, Any]]:
+    return [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, tool, task, label, status, started_at, finished_at, error FROM ai_runs"
+            " ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    ]
+
+
+def mark_interrupted(conn: sqlite3.Connection, clock: Clock = system_clock) -> None:
+    """管理画面が止まったときに動いていた依頼は、止まったものとして記録する（起動時に呼ぶ）。"""
+    with conn:
+        conn.execute(
+            "UPDATE ai_runs SET status = 'stopped', finished_at = ?,"
+            " error = '管理画面が止まったため、途中で止まりました' WHERE status = 'running'",
+            (iso(clock()),),
+        )

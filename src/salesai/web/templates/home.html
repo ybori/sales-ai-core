@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}ホーム{% endblock %}
+{% block main %}
+<div class="page-head"><h2>今日の状況</h2></div>
+
+<div class="stats">
+  <div class="stat"><span>今日の送信対象</span><strong>{{ numbers.stock }}</strong><small>送れる枠 {{ numbers.capacity }} 件</small></div>
+  <div class="stat"><span>承認待ち</span><strong>{{ numbers.queue }}</strong><small><a href="/queue">文面を確認する</a></small></div>
+  <div class="stat"><span>今週の送信</span><strong>{{ numbers.sent_week }}</strong><small>{{ '試験モードのため送っていません' if test_mode else '本番の送信' }}</small></div>
+  <div class="stat"><span>今週の返信</span><strong>{{ numbers.replies_week }}</strong></div>
+</div>
+
+<div class="panel">
+  <h3>AI に頼む</h3>
+  {% if ai_tool %}
+  <p class="hint">ボタンを押すと、{{ ai_label }} が裏で作業します。承認と本番の送信は、人が行います。</p>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">
+    {% for key, label in tasks %}
+    <form method="post" action="/ai/run">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="task" value="{{ key }}"><input type="hidden" name="screen" value="ホーム">
+      <button type="submit" style="width:100%;flex-direction:column;align-items:flex-start;padding:12px 14px" {{ 'disabled' if running }}>
+        <strong>{{ label }}</strong><span class="hint">{{ task_notes[key] }}</span>
+      </button>
+    </form>
+    {% endfor %}
+    <form method="post" action="/replies/sync">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" style="width:100%;flex-direction:column;align-items:flex-start;padding:12px 14px">
+        <strong>返信を確認する</strong><span class="hint">配信停止も自動で反映（AI を使いません）</span>
+      </button>
+    </form>
+  </div>
+  {% if running %}<p class="hint" style="margin-top:8px"><span class="spinner"></span>AI が作業しています。終わるまで、ほかの依頼はできません。</p>{% endif %}
+  {% else %}
+  <p>まだ AI ツールに接続していません。<a href="/ai">AI ツールと接続</a>の画面で、Claude Code か Codex を選んでください。</p>
+  {% endif %}
+</div>
+
+{% if runs %}
+<div class="panel">
+  <h3>最近の依頼</h3>
+  <table class="list"><tbody>
+  {% for r in runs %}
+    <tr><td><a href="/ai/runs/{{ r.id }}">{{ r.label }}</a></td><td class="hint">{{ r.started_at|localtime }}</td>
+      <td>{% if r.status == 'running' %}<span class="tag warn">作業中</span>{% elif r.status == 'done' %}<span class="tag ok">完了</span>{% elif r.status == 'stopped' %}<span class="tag muted">止めました</span>{% else %}<span class="tag ng">止まりました</span>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody></table>
+</div>
+{% endif %}
+{% endblock %}
