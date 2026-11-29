@@ -175,9 +175,10 @@ docs/                   開発ドキュメント、コマンド規約、受け�
 
 ## リリースの作り方
 
-1. `pyproject.toml` と `src/salesai/__init__.py` の版（例 `0.2.0`）を上げて、プルリクエストで main にマージする。
+1. `pyproject.toml`・`src/salesai/__init__.py`・`app/src-tauri/tauri.conf.json`・`app/src-tauri/Cargo.toml` の版（例 `0.2.0`）を上げて、プルリクエストで main にマージする。
 2. main のその版に、タグを付けて送る：`git tag v0.2.0 && git push origin v0.2.0`
-3. GitHub Actions（`release.yml`）が検査を通してから、営業AI 本体の配布物を公開リリースに置く。配布物に利用者ごとの内容や秘密情報らしいファイルが入っていたら、作らずに止まる。
+3. GitHub Actions（`release.yml`）が検査を通してから、営業AI 本体の配布物と、アプリ（macOS・Windows）と、アプリの更新用の配布物（`latest.json`）を公開リリースに置く。配布物に利用者ごとの内容や秘密情報らしいファイルが入っていたら、作らずに止まる。
+4. アプリの更新用の配布物には、更新の鍵（リポジトリのシークレット `TAURI_SIGNING_PRIVATE_KEY`）が要る。鍵の扱いは開発ドキュメント 3.11。
 
 ## プロファイル（利用者ごとの内容）と公開
 

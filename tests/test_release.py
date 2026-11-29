@@ -104,3 +104,16 @@ def test_versions_agree() -> None:
 def test_main_prints_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert br.main(["--out", str(tmp_path)]) == 0
     assert json.loads(capsys.readouterr().out)["version"] == br.project_version()
+
+
+def test_app_version_matches_body_version() -> None:
+    """アプリの版は本体（pyproject.toml）と同じにする（リリースのタグで両方を作るため）。"""
+    import json
+    import tomllib
+
+    root = Path(__file__).resolve().parents[1]
+    body = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))["project"]["version"]
+    conf = json.loads((root / "app" / "src-tauri" / "tauri.conf.json").read_text("utf-8"))
+    cargo = tomllib.loads((root / "app" / "src-tauri" / "Cargo.toml").read_text("utf-8"))
+    assert conf["version"] == body
+    assert cargo["package"]["version"] == body

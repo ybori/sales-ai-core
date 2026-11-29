@@ -8,6 +8,8 @@ import keyring
 import keyring.errors
 
 SERVICE = "salesai"
+#: salesai doctor がキーチェーンの読み書きを確かめるときに使う名前
+DOCTOR_PROBE = "__salesai_doctor__"
 
 
 def set_password(address: str, password: str) -> None:
@@ -26,7 +28,7 @@ def delete_password(address: str) -> None:
 
 def selftest() -> tuple[bool, str]:
     """キーチェーンに読み書きできるか確かめる（salesai doctor）。"""
-    probe = "__salesai_doctor__"
+    probe = DOCTOR_PROBE
     try:
         keyring.set_password(SERVICE, probe, "probe")
         ok = keyring.get_password(SERVICE, probe) == "probe"

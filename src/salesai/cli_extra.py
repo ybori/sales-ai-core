@@ -259,6 +259,13 @@ def register(
     p = add("import", cmd_profile_import, "書き出したファイルを読み込んで新しい版にする", prof)
     p.add_argument("file", help="読み込むファイル（.json）")
 
+    p = add(
+        "uninstall",
+        cmd_uninstall,
+        "キーチェーンのパスワードを消す（アプリのアンインストールで使う）",
+    )
+    p.add_argument("--yes", action="store_true", help="確認済みとして実行する")
+
     rep = sub.add_parser("replies", help="返信").add_subparsers(dest="sub", required=True)
     add("sync", cmd_replies_sync, "返信を取り込み、分類して停止リストを更新", rep)
 
@@ -332,3 +339,37 @@ def cmd_profile_import(args: argparse.Namespace, paths: Paths) -> tuple[Any, str
     if version is None:
         return {"version": None}, "今の営業の設定と同じ内容でした（版は増やしていません）"
     return {"version": version}, f"営業の設定を読み込み、v{version} として確定しました"
+
+
+def cmd_uninstall(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    """キーチェーンに保存した送信アドレスのパスワードを消す（アプリのアンインストールで使う）。
+
+    作業フォルダそのものは、アプリが管理画面を止めてから消す（動いている間は消せないため）。
+    """
+    from salesai import accounts, credentials, db
+    from salesai.errors import StateError
+
+    if not args.yes:
+        raise StateError(
+            "confirm_required",
+            "アンインストールには確認が要ります",
+            hint="アプリのメニューの「アンインストール」から行ってください",
+        )
+    addresses: list[str] = []
+    if paths.db.exists():
+        conn = db.open_db(paths.db)
+        try:
+            addresses = [a.address for a in accounts.list_accounts(conn)]
+        finally:
+            conn.close()
+    for address in [*addresses, credentials.DOCTOR_PROBE]:
+        credentials.delete_password(address)
+    left = sum(1 for a in addresses if credentials.get_password(a) is not None)
+    out = {"removed": len(addresses) - left, "left": left, "workspace": str(paths.home)}
+    if left:
+        return (
+            out,
+            f"キーチェーンのパスワードを {left} 件消せませんでした。"
+            "OS のキーチェーンで「salesai」を探して消してください",
+        )
+    return out, f"キーチェーンのパスワードを {len(addresses)} 件消しました"
