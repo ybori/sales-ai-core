@@ -348,6 +348,64 @@ def test_lead_today_collects_up_to_send_capacity(
     assert "今日調べる上限に達しました" in capsys.readouterr().out
 
 
+def test_draft_target_and_stock_follow_the_same_rule(
+    home: Paths, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """下書きを作る数は「送れる枠 − まだ送っていない下書き」。
+
+    在庫は、下書きを作る候補と同じ条件で数える。
+    """
+    from salesai import accounts, drafts, leads, strategy
+    from tests.conftest import add_lead
+
+    run(capsys, "init")
+    conn = db.open_db(home.db)
+    accounts.add_account(
+        conn, address="me@sender.example", password="p", kind="smtp", host="h", port=587
+    )
+    add_lead(conn, 1, fit_score=80, fit_reason="x")
+    add_lead(conn, 2, fit_score=55, fit_reason="x")
+    add_lead(conn, 3, fit_score=20, fit_reason="x")  # 低優先は数えない
+    add_lead(conn, 4)  # 未採点は数える
+    add_lead(conn, 5, fit_score=90, fit_reason="x")
+    leads.set_client_eval(conn, 5, "no")  # 営業対象外は数えない
+    drafts.put_draft(conn, {"lead_id": 1, "subject": "s", "body": "b"}, strategy.Limits(40, 500))
+    _code, out = run(capsys, "lead", "today")
+    d = out["data"]
+    assert d["stock"]["email"] == 3 and d["min_score"] == leads.MIN_SEND_SCORE
+    assert d["pending_drafts"] == {"email": 1, "form": 0}
+    assert d["to_draft"] == {"email": 9, "form": 20} and d["regions"] == []
+
+
+def test_lead_add_requires_region_when_profile_limits_it(
+    home: Paths, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """対象の都道府県を決めたプロファイルでは、所在地を確かめられないリードは登録しない。"""
+    run(capsys, "init")
+    path = home.strategy / "targeting.md"
+    path.write_text(
+        path.read_text("utf-8").replace(
+            "## 地域\n", "## 地域\n- 対象の都道府県: 東京都、神奈川県\n", 1
+        ),
+        "utf-8",
+    )
+    base = {"company": "A", "url": "https://a.example.jp", "source_url": "https://a.example.jp/"}
+    code, out = run(capsys, "lead", "add", "--data", json.dumps(base))
+    assert code == 2 and "region" in out["error"]["details"][0]["error"]["hint"]
+    code, out = run(capsys, "lead", "add", "--data", json.dumps({**base, "region": "大阪府"}))
+    assert code == 2 and "対象の地域ではありません" in out["error"]["details"][0]["error"]["hint"]
+    code, out = run(
+        capsys, "lead", "add", "--data", json.dumps({**base, "region": "神奈川県横浜市"})
+    )
+    assert code == 0
+    lead_id = out["data"]["leads"][0]["id"]
+    code, out = run(
+        capsys, "lead", "update", "--data", json.dumps({"id": lead_id, "region": "未確認"})
+    )
+    assert code == 2 and out["error"]["code"] == "out_of_region"
+    assert run(capsys, "lead", "today")[1]["data"]["regions"] == ["東京都", "神奈川県"]
+
+
 def test_routine_commands_and_doctor(home: Paths, capsys: pytest.CaptureFixture[str]) -> None:
     run(capsys, "init")
     checks = {c["name"]: c for c in run(capsys, "doctor")[1]["data"]["checks"]}

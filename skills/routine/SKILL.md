@@ -30,12 +30,18 @@ description: 定期実行用の手順。毎日（収集・類似アカウント�
       - list-collect の手順で、区分を順に替えながら探す。2回に1回は insta-similar の手順で、参考アカウントに似た事業者を探す。
    3. `done` が true になったら止める（`reason` が「送れる枠の分だけ送信対象がそろっています」か「今日調べる上限に達しました」）。
       上限で止まったときは、今日送信対象にならなかった理由（`by_eligibility_today` の連絡先なし・営業お断り・CAPTCHA の数）を要約に書く。
-   4. テスターが件数を決めているときは、それに従う。同じ情報源を何度も探して新しい候補が出なくなったら、目標に届かなくても止める。
+   4. テスターが件数を決めているときは、それに従う。
+   5. 新しい候補が出なくなっても、すぐに止めない。探し方を替えて続ける:
+      対象の地域（`lead today` の `regions`）の都道府県・市区ごと、区分ごと、業種の言い換え（例「パーソナルジム」「トレーナー養成」「ピラティス 指導者養成」）、
+      情報源（検索・協会や団体の会員一覧・講師一覧・地域のポータル）を替える。
+      3通りの探し方を続けて試しても新しい送信対象が見つからなかったときだけ、目標に届かなくても止め、試した探し方を要約に書く。
 5. 採点の漏れ: `uv run salesai lead list --unscored --json` で出たリードに、`profile/strategy/scoring.md` に従ってスコアを付ける（`salesai lead update`）。
-6. 文面案: draft の手順で、`--client-eval want` のリードと、スコア70点以上のリードの下書きを作る。再作成依頼があれば先に書き直す。
-   - `auto_send` が true なら、「営業対象外」と評価された相手を除き、下書きのない送信対象のリードすべてに、
-     `salesai lead today` の `capacity`（1日に送れる枠）の件数まで下書きを作る。
-     自動チェックを通った下書きは、スクリプトが自動で承認する（`draft put` の結果の `auto_approved`）。
+6. 文面案: 再作成依頼があれば先に書き直す。そのあと draft の手順で、`salesai lead today` の `to_draft`
+   （送れる枠 − まだ送っていない下書き。メール・フォーム別）の件数まで、新しい下書きを作る。
+   - 対象は `uv run salesai lead list --eligibility ok --without-draft --min-score <min_score> --sort score --json`。
+     「営業したい」と評価された相手（`client_eval` が want）を先に、次にスコアの高い順。「営業対象外」（no）には作らない。
+   - 自動送信のオン・オフで、作る件数は変わらない（オフなら、人が承認待ちで確かめて承認する）。
+   - `auto_send` が true なら、自動チェックを通った下書きはスクリプトが自動で承認する（`draft put` の結果の `auto_approved`）。
      止まったもの（`auto_check`）は承認待ちに残るので、件数と理由を要約に書く。
 6-2. 送信（`auto_send` が true のときだけ）: send の手順で、テスターに確認せずに送る。
    - `uv run salesai send --preview --json` で件数と送らない理由を見てから、`uv run salesai send --json` を実行する。

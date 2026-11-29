@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -276,3 +277,30 @@ def test_daily_target_parse_and_validate(home: Paths) -> None:
     assert any("毎日の収集" in e for e in strategy.validate_dir(home.strategy))
     # 読めないときは既定値で動く
     assert strategy.load_daily_target(home.strategy) == strategy.DEFAULT_DAILY_TARGET
+
+
+def test_parse_regions() -> None:
+    text = "## 地域\n- 首都圏のみ\n- 対象の都道府県: 東京都、神奈川県・埼玉県 千葉県\n"
+    assert strategy.parse_regions(text) == ("東京都", "神奈川県", "埼玉県", "千葉県")
+    assert strategy.parse_regions("## 地域\n- 全国\n") == ()
+    commented = "## 地域\n- 全国\n<!--\n- 対象の都道府県: 東京都\n-->\n"
+    assert strategy.parse_regions(commented) == ()  # 書き方の例は読まない
+
+
+def test_validate_rejects_bad_prefecture(tmp_path: Path) -> None:
+    import shutil
+
+    src = Path(__file__).resolve().parents[1] / "profile.example" / "strategy"
+    dst = tmp_path / "strategy"
+    shutil.copytree(src, dst)
+    path = dst / "targeting.md"
+    path.write_text(
+        path.read_text("utf-8").replace(
+            "## 地域\n", "## 地域\n- 対象の都道府県: 東京都、大阪\n", 1
+        ),
+        "utf-8",
+    )
+    errors = strategy.validate_dir(dst)
+    assert any("「大阪」は都道府県の名前ではありません" in e for e in errors)
+    assert strategy.regions(dst) == ("東京都", "大阪")
+    assert strategy.regions(tmp_path / "none") == ()

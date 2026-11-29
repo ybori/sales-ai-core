@@ -359,9 +359,14 @@ def cmd_lead_add(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     # 先に全件を検証し、1件でも不正なら何も保存しない
     errors = []
     parsed = []
+    allowed = strategy.regions(paths.strategy)
     for i, obj in enumerate(items):
         try:
-            parsed.append(leads.parse_input(obj, strategy.categories(paths.strategy)))
+            lead = leads.parse_input(obj, strategy.categories(paths.strategy))
+            problem = leads.check_region(lead.region, allowed)
+            if problem:
+                raise ValidationError("out_of_region", "対象の地域を確かめられません", hint=problem)
+            parsed.append(lead)
         except ValidationError as e:
             errors.append({"index": i, "error": e.to_dict()})
     if errors:
@@ -432,6 +437,9 @@ def cmd_lead_today(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     capacity = sender.daily_capacity(conn, now)
     stock = leads.sendable_stock(conn)
     need = {k: max(capacity[k] - stock[k], 0) for k in ("email", "form")}
+    pending = leads.pending_drafts(conn)
+    # 今日作る下書きの数 = 送れる枠 − まだ送っていない下書き
+    to_draft = {k: max(capacity[k] - pending[k], 0) for k in ("email", "form")}
     counts = leads.added_since(conn, start)
     added = sum(counts.values())
     cap = strategy.load_daily_target(paths.strategy).max_candidates
@@ -449,6 +457,10 @@ def cmd_lead_today(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
         "stock": stock,
         "need": need,
         "need_total": need_total,
+        "pending_drafts": pending,
+        "to_draft": to_draft,
+        "min_score": leads.MIN_SEND_SCORE,
+        "regions": list(strategy.regions(paths.strategy)),
         "added_today": added,
         "sendable_today": counts.get("ok", 0),
         "by_eligibility_today": counts,
@@ -476,11 +488,14 @@ def cmd_lead_update(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     payload = _read_json(args)
     items = payload if isinstance(payload, list) else [payload]
     conn = _open(paths)
+    allowed = strategy.regions(paths.strategy)
     out = []
     for obj in items:
         lead_id = obj.get("id") if isinstance(obj, dict) else None
         if lead_id is None:
             raise ValidationError("id_required", "更新するリードの id を入れてください")
+        if "region" in obj and (problem := leads.check_region(obj.get("region"), allowed)):
+            raise ValidationError("out_of_region", "対象の地域を確かめられません", hint=problem)
         out.append(
             leads.update_lead(
                 conn, int(lead_id), obj, categories=strategy.categories(paths.strategy)
