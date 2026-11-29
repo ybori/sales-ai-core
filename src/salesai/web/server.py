@@ -339,6 +339,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             "strategy_version": strategy.current_version(conn),
             "version": code.started,
             "code_updated": code.updated(),
+            "ai_tool_selected": bool(settings_mod.get(conn, "ai_tool")),
         }
         base.update(ctx)
         return templates.TemplateResponse(request, name, base)

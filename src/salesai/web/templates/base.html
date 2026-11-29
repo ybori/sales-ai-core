@@ -32,6 +32,37 @@
     {% block main %}{% endblock %}
   </main>
 </div>
+{% if not request.url.path.startswith('/terms') %}
+<div class="ai-fab">
+  <button type="button" id="ai-fab-open" class="primary" aria-expanded="false" aria-controls="ai-fab-panel" title="AI に質問・依頼する">AI</button>
+  <div id="ai-fab-panel" class="panel" hidden>
+    <h3>AI に質問・依頼する</h3>
+    {% if ai_tool_selected %}
+    <form method="post" action="/ai/run">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="task" value="ask">
+      <input type="hidden" name="screen" value="{{ self.title() }}（{{ request.url.path }}{{ '?' ~ request.url.query if request.url.query }}）">
+      <input type="hidden" name="back" value="{{ request.url.path }}">
+      <p class="hint">今見ている画面（{{ self.title() }}）を AI に伝えます。承認・本番の送信・パスワードの扱いは頼めません。</p>
+      <textarea name="question" rows="4" required placeholder="例：この画面の見方を教えて / 件名をもっと短くして"></textarea>
+      <div class="actions"><button type="submit" class="primary">頼む</button><button type="button" id="ai-fab-close">閉じる</button></div>
+    </form>
+    {% else %}
+    <p>まだ AI ツールに接続していません。<a href="/ai">AI ツールと接続</a>の画面で選んでください。</p>
+    <div class="actions"><button type="button" id="ai-fab-close">閉じる</button></div>
+    {% endif %}
+  </div>
+</div>
+<script>
+(function () {
+  var open = document.getElementById('ai-fab-open'), panel = document.getElementById('ai-fab-panel');
+  function set(v) { panel.hidden = !v; open.setAttribute('aria-expanded', v ? 'true' : 'false'); if (v) { var t = panel.querySelector('textarea'); if (t) t.focus(); } }
+  open.addEventListener('click', function () { set(panel.hidden); });
+  panel.addEventListener('click', function (e) { if (e.target.id === 'ai-fab-close') set(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') set(false); });
+})();
+</script>
+{% endif %}
 {% if in_app %}<script>
 // アプリの窓の中では、新しいタブで開くリンクも、そのまま開く（アプリがいつものブラウザで開く）
 document.addEventListener('click', function (e) {

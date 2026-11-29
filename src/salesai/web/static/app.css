@@ -223,3 +223,9 @@ textarea.signature { min-height: 0; field-sizing: content; max-height: 10em; }
 .feedback-out { grid-column: 1 / -1; }
 .feedback-out ul { margin: 6px 0 0; padding-left: 1.2em; }
 @media (max-width: 900px) { .sheet-actions { grid-template-columns: 1fr; } }
+
+/* AI アイコン（すべての画面の右下。FR-16） */
+.ai-fab { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.ai-fab > button { width: 56px; height: 56px; border-radius: 50%; font-weight: 700; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+.ai-fab .panel { width: min(380px, calc(100vw - 40px)); margin: 0; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.ai-fab textarea { width: 100%; box-sizing: border-box; }

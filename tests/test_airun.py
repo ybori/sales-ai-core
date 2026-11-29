@@ -167,3 +167,53 @@ def test_home_and_run_pages(home: Paths, conn: sqlite3.Connection, fake: Path) -
         follow_redirects=False,
     )
     assert bad.headers["location"].startswith("/home?error=")
+
+
+def test_ai_icon_on_every_page_sends_screen_context(
+    home: Paths, conn: sqlite3.Connection, fake: Path
+) -> None:
+    """#41：どの画面でも右下のアイコンから、今の画面を添えて AI に頼める。"""
+    from salesai import accounts
+
+    from .conftest import set_sender
+
+    set_sender(conn)
+    accounts.add_account(
+        conn,
+        address="me@sender.example",
+        password="pw",
+        host="smtp.example.jp",
+        port=587,
+        security="starttls",
+    )
+    client = TestClient(create_app(home, token="t"))
+    page = client.get("/leads")
+    assert 'id="ai-fab-open"' in page.text and "AI ツールと接続" in page.text  # まだ接続していない
+    settings.set_value(conn, "ai_tool", "claude")
+    for path in ("/home", "/queue", "/leads", "/report", "/settings", "/templates", "/history"):
+        body = client.get(path).text
+        assert 'name="task" value="ask"' in body, path
+        assert f"（{path}" in body, path
+    r = client.post(
+        "/ai/run",
+        data={
+            "task": "ask",
+            "screen": "リスト（/leads）",
+            "question": "この画面の見方を教えて",
+            "back": "/leads",
+            "csrf_token": "t",
+        },
+        follow_redirects=False,
+    )
+    client.app.state.ai_runner.wait(20)  # type: ignore[attr-defined]
+    body = client.get(r.headers["location"]).text
+    assert "AI の答え" in body and '<details class="panel" open' in body
+    prompt = [json.loads(x) for x in fake.read_text("utf-8").splitlines() if '"prompt"' in x][-1]
+    assert "「リスト（/leads）」の画面" in prompt["prompt"]
+    assert "この画面の見方を教えて" in prompt["prompt"]
+    empty = client.post(
+        "/ai/run",
+        data={"task": "ask", "question": " ", "back": "/leads", "csrf_token": "t"},
+        follow_redirects=False,
+    )
+    assert empty.headers["location"].startswith("/leads?error=")

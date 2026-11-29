@@ -20,6 +20,6 @@
     </ol>
   </div>
   {% if run.result %}
-  <details class="panel"><summary>AI の報告を見る</summary><pre class="diff-text" style="white-space:pre-wrap">{{ run.result }}</pre></details>
+  <details class="panel" {{ 'open' if run.task == 'ask' }}><summary>{{ 'AI の答え' if run.task == 'ask' else 'AI の報告を見る' }}</summary><pre class="diff-text" style="white-space:pre-wrap">{{ run.result }}</pre></details>
   {% endif %}
 </div>
