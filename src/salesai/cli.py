@@ -167,12 +167,8 @@ def _doctor_checks(paths: Paths, network: bool) -> list[dict[str, Any]]:
         "OK" if not missing else f"不足: {missing}",
         "uv sync を実行してください",
     )
-    add(
-        "git",
-        shutil.which("git") is not None,
-        shutil.which("git") or "見つかりません",
-        "git を導入してください",
-    )
+    # Git は不要（営業ロジックの版は写しで持つ）。あれば場所を出すだけ
+    add("git", True, shutil.which("git") or "なし（なくても動きます）", "")
 
     if not paths.db.exists():
         add("database", False, "未作成", "salesai init を実行してください")

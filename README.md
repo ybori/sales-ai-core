@@ -49,7 +49,7 @@ salesai コマンド（入力の検証・固定ルール・記録）
   │
   ├─ SQLite（data/salesai.db、git 管理外。正本）
   ├─ Google スプレッドシート（書き出しとクライアント評価の取り込み。AI のコネクタ経由）
-  ├─ profile/strategy/（営業ロジック。AI が編集し、git で版管理）
+  ├─ profile/strategy/（営業ロジック。AI が編集し、版ごとの写しを profile/versions/ に残す）
   ├─ OSのキーチェーン（パスワード）
   └─ 外部：SMTP / IMAP / 営業先サイト だけ
 ```
@@ -135,7 +135,7 @@ src/salesai/
   sender.py             salesai send の本体（固定ルールを通して mailer を呼ぶ唯一の経路）
   mailer.py, inbox.py   SMTP 送信 / IMAP 取り込みと分類
   leads.py, drafts.py   リード・下書き（状態遷移）
-  strategy.py           営業ロジックの検査と版管理（git）
+  strategy.py           営業ロジックの検査と版管理（写しで持つ。Git 不要）
   report.py, export.py  集計 / 伏せ字済みの診断ファイル
   web/                  管理画面（FastAPI + Jinja2 + htmx。htmx は同梱）
 profile/strategy/               targeting.md / messaging.md / templates/
@@ -172,7 +172,7 @@ docs/                   開発ドキュメント、コマンド規約、受け�
 | 場所 | 中身 | リポジトリ |
 | --- | --- | --- |
 | `profile.example/` | 汎用の見本（区分・採点・参考アカウント・文面の方針） | 含める（公開してよい） |
-| `profile/` | 実際に使うプロファイル。初回に見本から作られ、営業ロジックの版管理もここ（git）で行う | 含めない |
+| `profile/` | 実際に使うプロファイル。初回に見本から作られ、営業ロジックの版ごとの写し（`profile/versions/`）もここに置く | 含めない |
 | `profiles/<名前>/` | 利用者ごとのプロファイル（非公開のリポジトリでだけ使う）。1つだけあれば、初回にそれが `profile/` になる | 公開用には含めない |
 
 - **2026-11-29 以降、非公開の配布用リポジトリは使いません。** 利用者ごとの内容は、アプリの「営業の設定」で入れます（M11）。`profiles/` と `scripts/export_public.py` は、移行が済むまで残します。
