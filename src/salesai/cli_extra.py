@@ -239,7 +239,9 @@ def register(
 ) -> None:
     rt = sub.add_parser("routine", help="定期実行").add_subparsers(dest="sub", required=True)
     p = add("start", cmd_routine_start, "定期実行の始まり（オン・オフを確かめて記録を作る）", rt)
-    p.add_argument("--kind", choices=("daily", "weekly", "monthly"), default="daily")
+    p.add_argument(
+        "--kind", choices=("daily", "night", "morning", "weekly", "monthly"), default="daily"
+    )
     p = add("finish", cmd_routine_finish, "定期実行の終わり（状態と要約を記録する）", rt)
     p.add_argument("--run-id", type=int, required=True)
     p.add_argument("--status", choices=("done", "stopped"), default="done")
