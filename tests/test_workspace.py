@@ -125,3 +125,26 @@ def test_t23_init_does_not_write_outside_the_folder(
     capsys.readouterr()
     assert list(fake_home.rglob("*")) == []
     assert (home.home / "data" / "salesai.db").is_file()
+
+
+def test_pid_alive_and_watch_app() -> None:
+    import os
+    import subprocess
+    import sys
+    import threading
+
+    from salesai import workspace
+
+    assert workspace.pid_alive(os.getpid())
+    assert not workspace.pid_alive(0)
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    assert not workspace.pid_alive(child.pid)
+    # アプリから起動されていなければ見張らない
+    assert workspace.watch_app(lambda: None, environ={}) is None
+    gone = threading.Event()
+    t = workspace.watch_app(
+        gone.set, environ={workspace.APP_PID_ENV: str(child.pid)}, interval=0.01
+    )
+    assert t is not None
+    assert gone.wait(5)

@@ -143,6 +143,8 @@ jobs:
         working-directory: app/src-tauri
         run: cargo test
       - run: npm ci
+      - name: アプリに同梱する営業AI 本体の配布物を作る
+        run: python ../scripts/build_release.py --out src-tauri/resources
       - name: "#14 アプリのビルド（macOS：Apple シリコンと Intel）"
         if: runner.os == 'macOS'
         run: |
