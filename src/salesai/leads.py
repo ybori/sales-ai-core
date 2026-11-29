@@ -625,22 +625,60 @@ def added_since(conn: sqlite3.Connection, since: datetime) -> dict[str, int]:
     return {str(r[0]): int(r[1]) for r in rows}
 
 
+#: これより低いスコアのリードは、送る候補にしない（scoring.md の「39 点以下を低優先」）
+MIN_SEND_SCORE = 40
+
+
 def sendable_stock(conn: sqlite3.Connection) -> dict[str, int]:
     """まだ送っていない送信対象のリードの数（メールで送れるもの・フォームだけのもの）。
 
     送信済み・送信中・却下・送信失敗の下書きがあるリードは数えない。
+    下書きを作る候補と同じ条件にそろえるため、クライアント評価が「営業対象外」のものと、
+    スコアが MIN_SEND_SCORE より低いもの（低優先）も数えない。まだ採点していないものは数える。
     """
     rows = conn.execute(
         "SELECT COALESCE(l.email, '') != '' AS has_email, COUNT(*) FROM leads l"
-        " WHERE l.eligibility = 'ok' AND NOT EXISTS ("
+        " WHERE l.eligibility = 'ok'"
+        " AND COALESCE(l.client_eval, '') != 'no'"
+        " AND (l.fit_score IS NULL OR l.fit_score >= ?)"
+        " AND NOT EXISTS ("
         "   SELECT 1 FROM drafts d WHERE d.lead_id = l.id"
         "   AND d.status IN ('sent', 'sending', 'rejected', 'failed'))"
-        " GROUP BY has_email"
+        " GROUP BY has_email",
+        (MIN_SEND_SCORE,),
     ).fetchall()
     out = {"email": 0, "form": 0}
     for has_email, n in rows:
         out["email" if has_email else "form"] = int(n)
     return out
+
+
+def pending_drafts(conn: sqlite3.Connection) -> dict[str, int]:
+    """まだ送っていない下書き（承認待ち・承認済み・再作成依頼中）の数を、メールとフォームで返す。"""
+    rows = conn.execute(
+        "SELECT channel, COUNT(*) FROM drafts"
+        " WHERE status IN ('draft', 'approved', 'redo_requested') GROUP BY channel"
+    ).fetchall()
+    out = {"email": 0, "form": 0}
+    for channel, n in rows:
+        if channel in out:
+            out[channel] = int(n)
+    return out
+
+
+def check_region(region: str | None, allowed: tuple[str, ...]) -> str | None:
+    """対象の都道府県が決まっているとき、所在地がその中かを確かめる。問題があれば理由を返す。"""
+    if not allowed:
+        return None
+    value = (region or "").strip()
+    if not value or value in UNKNOWN_WORDS:
+        return (
+            "region（所在地の都道府県）を入れてください。会社概要などで確かめたものだけです。"
+            f"確かめられなければ登録しません（対象: {'・'.join(allowed)}）"
+        )
+    if not any(value.startswith(pref) for pref in allowed):
+        return f"所在地（{value}）が対象の地域ではありません（対象: {'・'.join(allowed)}）"
+    return None
 
 
 def list_leads(

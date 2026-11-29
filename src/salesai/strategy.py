@@ -103,6 +103,29 @@ def parse_limits(messaging_text: str) -> Limits | None:
     return Limits(int(subj.group(1)), int(body.group(1)))
 
 
+_REGION_LINE_RE = re.compile(r"^\s*[-*]\s*対象の都道府県\s*[:：]\s*(.+)$", re.MULTILINE)
+_PREF_RE = re.compile(r"^.{1,3}[都道府県]$")
+
+
+def parse_regions(targeting_text: str) -> tuple[str, ...]:
+    """targeting.md の「## 地域」の「- 対象の都道府県: 東京都、神奈川県」を読む。
+
+    書かれていなければ空（地域の制限なし）。
+    """
+    text = re.sub(r"<!--.*?-->", "", targeting_text, flags=re.DOTALL)  # 書き方の例は読まない
+    m = _REGION_LINE_RE.search(_sections(text).get("地域", ""))
+    if not m:
+        return ()
+    names = re.split(r"[、,，・/／\s]+", m.group(1).strip())
+    return tuple(dict.fromkeys(n for n in names if n))
+
+
+def regions(strategy_dir: Path) -> tuple[str, ...]:
+    """プロファイルで決めた対象の都道府県。決めていなければ空（制限なし）。"""
+    path = strategy_dir / "targeting.md"
+    return parse_regions(path.read_text(encoding="utf-8")) if path.is_file() else ()
+
+
 def parse_categories(targeting_text: str) -> dict[str, str]:
     """targeting.md の「## 区分」から {名前: 表示名} を取り出す（書いた順）。"""
     sec = _sections(targeting_text).get("区分", "")
@@ -178,6 +201,12 @@ def validate_dir(strategy_dir: Path) -> list[str]:
             errors.append(
                 "targeting.md の「## 区分」に「- 名前: 表示名」の形で区分を1つ以上書いてください"
             )
+        for pref in parse_regions(targeting.read_text(encoding="utf-8")):
+            if not _PREF_RE.match(pref):
+                errors.append(
+                    f"targeting.md の「対象の都道府県」の「{pref}」は都道府県の名前ではありません"
+                    "（例: 「- 対象の都道府県: 東京都、神奈川県」）"
+                )
         for name in cats:
             if not _SLUG_RE.match(name) or name == "unset":
                 errors.append(

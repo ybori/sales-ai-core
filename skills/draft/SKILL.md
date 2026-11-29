@@ -21,10 +21,13 @@ description: 営業ロジックと調査メモをもとに、リード1社ずつ
 3. 新しく作る相手を取り出す:
 
    ```
-   uv run salesai lead list --eligibility ok --without-draft --sort score --json
+   uv run salesai lead today --json
+   uv run salesai lead list --eligibility ok --without-draft --min-score 40 --sort score --json
    ```
 
+   - 件数の指定がなければ、`lead today` の `to_draft`（送れる枠 − まだ送っていない下書き。メール・フォーム別）の件数まで作る。
    - クライアントが「営業したい」と評価した相手（`--client-eval want`）を優先し、次にスコアの高い順に作る。「営業対象外」と評価された相手には作らない。
+   - スコアが `min_score`（40点）より低い相手（低優先）には作らない。
 
 4. 1社ずつ、`memo` と会社のサイトの内容をもとに件名と本文を作り、保存する:
 
