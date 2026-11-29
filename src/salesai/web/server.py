@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import difflib
 import html
+import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -25,9 +27,23 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 
 from salesai import accounts as accounts_mod
-from salesai import db, drafts, formmap, leads, report, rules, sender, sheets, strategy, terms
+from salesai import (
+    aitools,
+    db,
+    drafts,
+    formmap,
+    leads,
+    procjob,
+    report,
+    rules,
+    sender,
+    sheets,
+    strategy,
+    terms,
+)
 from salesai import routine as routine_mod
 from salesai import settings as settings_mod
 from salesai.clock import Clock, system_clock
@@ -239,6 +255,23 @@ class _SendJob:
         self.started_at = ""
 
 
+_URL_RE = re.compile(r"https://[^\s<>\"']+")
+
+
+def _linkify(text: str) -> Markup:
+    """出力の中の https の URL をリンクにする（ほかは文字のまま）。"""
+    out: list[str] = []
+    last = 0
+    for m in _URL_RE.finditer(text):
+        out.append(html.escape(text[last : m.start()]))
+        url = html.escape(m.group(0))
+        out.append(f'<a href="{url}" target="_blank" rel="noopener">{url}</a>')
+        last = m.end()
+    out.append(html.escape(text[last:]))
+    # どの部分も html.escape 済み
+    return Markup("".join(out))  # noqa: S704
+
+
 def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clock) -> FastAPI:
     """管理画面を作る。clock はテストで時刻を固定するために渡す。"""
     token = token or secrets.token_urlsafe(32)
@@ -257,6 +290,11 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         send_result_labels=SEND_RESULT_LABELS,
     )
     templates.env.filters["localtime"] = _localtime
+    templates.env.filters["linkify"] = _linkify
+    # アプリの窓の中で開いているか（外部のページは、アプリがいつものブラウザで開く）
+    templates.env.globals["in_app"] = os.environ.get("SALESAI_APP") == "1"
+    ai_job = procjob.ProcJob()
+    app.state.ai_job = ai_job
     code = _CodeVersion(paths.home)
     job = _SendJob()
     app.state.send_job = job
@@ -344,6 +382,120 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     def terms_agree(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
         terms.agree(conn, clock)
         return RedirectResponse("/", status_code=303)
+
+    # ---- AI ツールと接続（FR-15）---------------------------------------------------------
+
+    CHECK_PROMPT = "営業AI からの接続の確認です。「OK」とだけ答えてください。"
+
+    def ai_job_view(request: Request) -> HTMLResponse:
+        return templates.TemplateResponse(
+            request, "_ai_job.html", {"request": request, "job": ai_job.snapshot()}
+        )
+
+    @app.get("/ai", response_class=HTMLResponse)
+    def ai_page(
+        request: Request,
+        msg: str = "",
+        error: str = "",
+        conn: sqlite3.Connection = Depends(get_conn),
+    ) -> Response:
+        statuses = [aitools.status(t) for t in aitools.TOOLS]
+        return render(
+            request,
+            "ai.html",
+            conn,
+            statuses=statuses,
+            selected=settings_mod.get(conn, "ai_tool"),
+            can_install={t: aitools.install_command(t) is not None for t in aitools.TOOLS},
+            docs=aitools.DOCS,
+            job=ai_job.snapshot(),
+            msg=msg,
+            error=error,
+        )
+
+    async def _tool(request: Request) -> str | None:
+        """画面のボタンから来た AI ツールの名前。知らない値なら None。"""
+        form = await request.form()
+        value = str(form.get("tool", ""))
+        return value if value in aitools.TOOLS else None
+
+    bad_tool = "AI ツールは Claude Code か Codex を選んでください"
+
+    @app.post("/ai/select")
+    async def ai_select(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        tool = await _tool(request)
+        if tool is None:
+            return flash_redirect("/ai", error=bad_tool)
+        settings_mod.set_value(conn, "ai_tool", tool)
+        return flash_redirect("/ai", f"{aitools.LABELS[tool]} を使います")
+
+    @app.post("/ai/install")
+    async def ai_install(request: Request) -> Response:
+        tool = await _tool(request)
+        if tool is None:
+            return flash_redirect("/ai", error=bad_tool)
+        cmd = aitools.install_command(tool)
+        if cmd is None:
+            return flash_redirect(
+                "/ai", error="この PC では自動で入れられません。公式の案内を開いて入れてください"
+            )
+        if not ai_job.start(f"{aitools.LABELS[tool]} を入れています", cmd, env=dict(os.environ)):
+            return flash_redirect(
+                "/ai", error="ほかの作業が動いています。終わってから試してください"
+            )
+        return RedirectResponse("/ai", status_code=303)
+
+    @app.post("/ai/login")
+    async def ai_login(request: Request) -> Response:
+        tool = await _tool(request)
+        if tool is None:
+            return flash_redirect("/ai", error=bad_tool)
+        cmd = aitools.find(tool)
+        if cmd is None:
+            return flash_redirect("/ai", error=f"{aitools.LABELS[tool]} が入っていません")
+        label = f"{aitools.LABELS[tool]} にログインしています（ブラウザが開きます）"
+        if not ai_job.start(
+            label, [*cmd, *aitools.login_args(tool)], env=aitools.tool_env(cmd), cwd=paths.home
+        ):
+            return flash_redirect(
+                "/ai", error="ほかの作業が動いています。終わってから試してください"
+            )
+        return RedirectResponse("/ai", status_code=303)
+
+    @app.post("/ai/check")
+    async def ai_check(request: Request) -> Response:
+        tool = await _tool(request)
+        if tool is None:
+            return flash_redirect("/ai", error=bad_tool)
+        cmd = aitools.find(tool)
+        if cmd is None:
+            return flash_redirect("/ai", error=f"{aitools.LABELS[tool]} が入っていません")
+        args = (
+            ["-p", CHECK_PROMPT, "--output-format", "text", "--permission-mode", "dontAsk"]
+            if tool == "claude"
+            else ["exec", "--skip-git-repo-check", "--sandbox", "read-only", CHECK_PROMPT]
+        )
+        label = f"{aitools.LABELS[tool]} の接続を確かめています"
+        if not ai_job.start(label, [*cmd, *args], env=aitools.tool_env(cmd), cwd=paths.home):
+            return flash_redirect(
+                "/ai", error="ほかの作業が動いています。終わってから試してください"
+            )
+        return RedirectResponse("/ai", status_code=303)
+
+    @app.get("/ai/job", response_class=HTMLResponse)
+    def ai_job_status(request: Request) -> HTMLResponse:
+        return ai_job_view(request)
+
+    @app.post("/ai/job/input", response_class=HTMLResponse)
+    async def ai_job_input(request: Request) -> HTMLResponse:
+        form = await request.form()
+        ai_job.send(str(form.get("text", ""))[:2000])
+        return ai_job_view(request)
+
+    @app.post("/ai/job/stop", response_class=HTMLResponse)
+    def ai_job_stop(request: Request) -> HTMLResponse:
+        ai_job.stop()
+        return ai_job_view(request)
 
     # ---- 初回セットアップ -------------------------------------------------------------
 
