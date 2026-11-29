@@ -304,3 +304,111 @@ def test_validate_rejects_bad_prefecture(tmp_path: Path) -> None:
     assert any("「大阪」は都道府県の名前ではありません" in e for e in errors)
     assert strategy.regions(dst) == ("東京都", "大阪")
     assert strategy.regions(tmp_path / "none") == ()
+
+
+def test_templates_parse_and_render() -> None:
+    t = strategy.parse_template("a.md", "# 型: 基本\n使う相手: スクール\n\n{{company}}\n本文")
+    assert (t.name, t.target, t.body) == ("基本", "スクール", "{{company}}\n本文")
+    plain = strategy.parse_template("plain.md", "見出しなし")
+    assert (plain.name, plain.target, plain.body) == ("plain", "", "見出しなし")
+    text = strategy.render_template("名前", "", "本文")
+    assert text == "# 型: 名前\n\n本文\n"
+    assert strategy.parse_template("x.md", text).body == "本文"
+
+
+def test_save_and_delete_templates_are_versioned(home: Paths) -> None:
+    from salesai import db
+
+    conn = db.open_db(home.db)
+    strategy.ensure_baseline(conn, home.profile)
+    # 追加すると新しい版になる
+    file, v = strategy.save_template(
+        conn,
+        home.profile,
+        home.strategy,
+        file=None,
+        name="ジム向け",
+        target="区分 C",
+        body="{{company}} 様\n（相手の事業に触れる1文）",
+    )
+    assert file == "type2.md" and v == 2
+    names = [t.name for t in strategy.list_templates(home.strategy)]
+    assert "ジム向け" in names
+    # 同じ内容なら版は増えない
+    assert strategy.save_template(
+        conn,
+        home.profile,
+        home.strategy,
+        file=file,
+        name="ジム向け",
+        target="区分 C",
+        body="{{company}} 様\n（相手の事業に触れる1文）",
+    ) == (file, None)
+    # 編集
+    assert (
+        strategy.save_template(
+            conn, home.profile, home.strategy, file=file, name="ジム向け", target="", body="変更"
+        )[1]
+        == 3
+    )
+    # 使えない差し込み項目・空の名前は保存しない（ファイルも変えない）
+    with pytest.raises(ValidationError) as e:
+        strategy.save_template(
+            conn, home.profile, home.strategy, file=file, name="", target="", body="{{price}}"
+        )
+    assert "{{price}}" in e.value.hint and "名前" in e.value.hint
+    assert (
+        strategy.parse_template(file, (home.strategy / "templates" / file).read_text()).body
+        == "変更"
+    )
+    with pytest.raises(NotFoundError):
+        strategy.save_template(
+            conn, home.profile, home.strategy, file="../x.md", name="a", target="", body="b"
+        )
+    # AI の確定していない変更があれば、人の保存に混ぜない
+    (home.strategy / "messaging.md").write_text("途中", encoding="utf-8")
+    with pytest.raises(StateError) as e2:
+        strategy.save_template(
+            conn, home.profile, home.strategy, file=None, name="新", target="", body="b"
+        )
+    assert e2.value.code == "strategy_uncommitted"
+    assert not (home.strategy / "templates" / "type3.md").exists()
+    strategy._git(home.profile, "checkout", "--", "strategy/messaging.md")
+    # 削除も版になる。最後の1つは消せない
+    assert strategy.delete_template(conn, home.profile, home.strategy, file) == 4
+    with pytest.raises(StateError):
+        strategy.delete_template(conn, home.profile, home.strategy, "default.md")
+    with pytest.raises(NotFoundError):
+        strategy.delete_template(conn, home.profile, home.strategy, "none.md")
+    assert strategy.list_templates(home.strategy / "missing") == []
+
+
+def test_save_template_rolls_back_when_commit_fails(
+    home: Paths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from salesai import db
+
+    conn = db.open_db(home.db)
+    strategy.ensure_baseline(conn, home.profile)
+
+    def boom(*a: object, **k: object) -> int:
+        raise StateError("git_failed", "失敗")
+
+    monkeypatch.setattr(strategy, "commit", boom)
+    before = (home.strategy / "templates" / "default.md").read_text()
+    with pytest.raises(StateError):
+        strategy.save_template(
+            conn, home.profile, home.strategy, file="default.md", name="基本", target="", body="x"
+        )
+    assert (home.strategy / "templates" / "default.md").read_text() == before
+    with pytest.raises(StateError):
+        strategy.save_template(
+            conn, home.profile, home.strategy, file=None, name="新", target="", body="x"
+        )
+    assert not (home.strategy / "templates" / "type2.md").exists()
+    (home.strategy / "templates" / "type2.md").write_text("# 型: 2\n\nb", encoding="utf-8")
+    strategy._git(home.profile, "add", "-A")
+    strategy._git(home.profile, "commit", "-q", "-m", "x")
+    with pytest.raises(StateError):
+        strategy.delete_template(conn, home.profile, home.strategy, "type2.md")
+    assert (home.strategy / "templates" / "type2.md").exists()

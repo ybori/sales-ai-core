@@ -20,6 +20,7 @@ DEFAULTS: dict[str, str] = {
     "sender_company": "",
     "sender_address": "",
     "sender_contact": "",
+    "sender_signature": "",
     "sender_phone": "",
     "daily_cap_forms": str(rules.HARD_MAX_FORMS_PER_DAY),
     "daily_cap_total": "100",
@@ -126,6 +127,11 @@ def validate(key: str, value: str) -> str:
         return value
     if key == "sender_address" and value and (problem := rules.address_problem(value)):
         raise ValidationError("invalid_sender", problem, hint="メールの末尾に必ず表示されます")
+    if key == "sender_signature":
+        value = "\n".join(ln.rstrip() for ln in value.replace("\r\n", "\n").split("\n")).strip()
+        if sig_problem := rules.signature_problem(value):
+            raise ValidationError("invalid_signature", sig_problem)
+        return value
     if key == "sender_contact" and value and (problem := rules.contact_problem(value)):
         raise ValidationError("invalid_sender", problem, hint="メールの末尾に必ず表示されます")
     if len(value) > 500:
@@ -184,6 +190,7 @@ def load_send_settings(conn: sqlite3.Connection) -> SendSettings:
             company=s["sender_company"],
             address=s["sender_address"],
             contact=s["sender_contact"],
+            signature=s["sender_signature"],
         ),
         window=rules.SendWindow(
             start=_parse_time(s["window_start"], DEFAULTS["window_start"]),

@@ -700,3 +700,40 @@ def test_connection_test_shows_next_tries_for_the_service(
     # どちらも成功なら出さない
     monkeypatch.setattr(connectivity, "check_imap", lambda acc, pw=None: (True, "ok"))
     assert "次に試すこと" not in post(client, "/setup/test", form).text
+
+
+def test_templates_screen(client: TestClient, conn: sqlite3.Connection) -> None:
+    setup_done(conn)
+    page = client.get("/templates")
+    assert page.status_code == 200 and "文面の型" in page.text and "基本" in page.text
+    assert "新しい型" in client.get("/templates?new=1").text
+    r = post(
+        client,
+        "/templates/save",
+        {"name": "ジム向け", "target": "区分 C", "body": "{{company}} 様\n（1文）"},
+    )
+    assert r.status_code == 303 and "type2.md" in r.headers["location"]
+    assert "msg=" in r.headers["location"]
+    page = client.get("/templates?file=type2.md")
+    assert "ジム向け" in page.text and "区分 C" in page.text and "この型を削除する" in page.text
+    r = post(client, "/templates/save", {"file": "type2.md", "name": "", "body": "{{price}}"})
+    assert "error=" in r.headers["location"]
+    r = post(client, "/templates/delete", {"file": "type2.md"})
+    assert r.status_code == 303 and "msg=" in r.headers["location"]
+    r = post(client, "/templates/delete", {"file": "default.md"})  # 最後の1つ
+    assert "error=" in r.headers["location"]
+
+
+def test_signature_is_saved_and_previewed(client: TestClient, conn: sqlite3.Connection) -> None:
+    setup_done(conn)
+    r = post(
+        client,
+        "/setup/sender",
+        {"back": "/settings", "sender_signature": "営業部 部長\r\nhttps://x.example.jp/"},
+    )
+    assert "msg=" in r.headers["location"]
+    assert settings.get(conn, "sender_signature") == "営業部 部長\nhttps://x.example.jp/"
+    page = client.get("/settings").text
+    assert "メールの末尾（見本）" in page and "営業部 部長" in page
+    r = post(client, "/setup/sender", {"back": "/settings", "sender_signature": "a\n" * 6})
+    assert "error=" in r.headers["location"]

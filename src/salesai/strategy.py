@@ -416,6 +416,173 @@ def commit(
     return version
 
 
+# ---- 文面の型（管理画面から登録・編集する） ----------------------------------------------
+
+#: 型の名前・使う相手・本文の上限
+TEMPLATE_NAME_MAX = 30
+TEMPLATE_TARGET_MAX = 100
+TEMPLATE_BODY_MAX = 5000
+_TEMPLATE_HEAD_RE = re.compile(r"^#\s*型\s*[:：]\s*(.+?)\s*$")
+_TEMPLATE_TARGET_RE = re.compile(r"^使う相手\s*[:：]\s*(.*?)\s*$")
+_TEMPLATE_FILE_RE = re.compile(r"^[a-z0-9_-]{1,40}\.md$")
+
+
+@dataclass(frozen=True)
+class Template:
+    """文面の型（templates/*.md）。AI はこれに沿って、1社ずつ書き分ける。"""
+
+    file: str
+    name: str
+    #: どんな相手に使うか（空ならすべての相手）
+    target: str
+    body: str
+
+
+def parse_template(file: str, text: str) -> Template:
+    """「# 型: 名前」「使う相手: …」の行を読み、残りを本文とする。"""
+    lines = text.replace("\r\n", "\n").split("\n")
+    name, target = file.removesuffix(".md"), ""
+    i = 0
+    if lines and (m := _TEMPLATE_HEAD_RE.match(lines[0])):
+        name, i = m.group(1), 1
+    while i < len(lines) and not lines[i].strip():
+        i += 1
+    if i < len(lines) and (m := _TEMPLATE_TARGET_RE.match(lines[i])):
+        target, i = m.group(1), i + 1
+    return Template(file=file, name=name, target=target, body="\n".join(lines[i:]).strip())
+
+
+def render_template(name: str, target: str, body: str) -> str:
+    head = f"# 型: {name}\n"
+    if target:
+        head += f"使う相手: {target}\n"
+    return f"{head}\n{body.strip()}\n"
+
+
+def list_templates(strategy_dir: Path) -> list[Template]:
+    folder = strategy_dir / "templates"
+    if not folder.is_dir():
+        return []
+    return [
+        parse_template(p.name, p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.md"))
+    ]
+
+
+def _template_problems(name: str, target: str, body: str) -> list[str]:
+    problems = []
+    if not name.strip() or "\n" in name or len(name) > TEMPLATE_NAME_MAX:
+        problems.append(f"型の名前を、1行・{TEMPLATE_NAME_MAX}文字以内で入れてください")
+    if "\n" in target or len(target) > TEMPLATE_TARGET_MAX:
+        problems.append(f"使う相手は、1行・{TEMPLATE_TARGET_MAX}文字以内にしてください")
+    if not body.strip():
+        problems.append("本文の型を入れてください")
+    elif len(body) > TEMPLATE_BODY_MAX:
+        problems.append(f"本文の型は {TEMPLATE_BODY_MAX} 文字以内にしてください")
+    bad = sorted({n for n in _PLACEHOLDER_RE.findall(body) if n not in TEMPLATE_FIELDS})
+    if bad:
+        problems.append(
+            f"差し込み項目 {', '.join('{{' + b + '}}' for b in bad)} は使えません"
+            f"（使える項目: {', '.join(sorted(TEMPLATE_FIELDS))}）"
+        )
+    return problems
+
+
+def _ensure_clean(home: Path) -> None:
+    """確定していない営業ロジックの変更があれば断る（人の保存に、AI の途中の変更を混ぜない）。"""
+    if changed_paths(home):
+        raise StateError(
+            "strategy_uncommitted",
+            "まだ確定していない営業ロジックの変更があります",
+            hint="AI に「営業ロジックの変更を確定して」か「変更を取り消して」と頼んでから、"
+            "もう一度保存してください",
+        )
+
+
+def save_template(
+    conn: sqlite3.Connection,
+    home: Path,
+    strategy_dir: Path,
+    *,
+    file: str | None,
+    name: str,
+    target: str,
+    body: str,
+    now: datetime | None = None,
+    actor: str = "user",
+) -> tuple[str, int | None]:
+    """文面の型を追加・更新し、営業ロジックの新しい版として確定する。
+
+    (ファイル名, 版の番号) を返す。中身が変わらなければ版は増えず、番号は None。
+    """
+    name, target = name.strip(), target.strip()
+    problems = _template_problems(name, target, body)
+    if problems:
+        raise ValidationError(
+            "invalid_template", "文面の型を保存できません", hint=" / ".join(problems)
+        )
+    folder = strategy_dir / "templates"
+    if file:
+        if not _TEMPLATE_FILE_RE.match(file) or not (folder / file).is_file():
+            raise NotFoundError("template_not_found", f"文面の型 {file} はありません")
+    else:
+        n = 2
+        while (folder / f"type{n}.md").exists():
+            n += 1
+        file = f"type{n}.md"
+    _ensure_clean(home)
+    path = folder / file
+    old = path.read_text(encoding="utf-8") if path.is_file() else None
+    folder.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_template(name, target, body), encoding="utf-8")
+    if not changed_paths(home):
+        return file, None
+    verb = "編集" if old is not None else "追加"
+    try:
+        version = commit(
+            conn,
+            home,
+            strategy_dir,
+            f"文面の型「{name}」を{verb}（管理画面）",
+            now=now,
+            actor=actor,
+        )
+    except Exception:
+        if old is None:
+            path.unlink()
+        else:
+            path.write_text(old, encoding="utf-8")
+        raise
+    return file, version
+
+
+def delete_template(
+    conn: sqlite3.Connection,
+    home: Path,
+    strategy_dir: Path,
+    file: str,
+    now: datetime | None = None,
+    actor: str = "user",
+) -> int:
+    """文面の型を削除し、営業ロジックの新しい版として確定する。最後の1つは消せない。"""
+    folder = strategy_dir / "templates"
+    path = folder / file
+    if not _TEMPLATE_FILE_RE.match(file) or not path.is_file():
+        raise NotFoundError("template_not_found", f"文面の型 {file} はありません")
+    if len(list(folder.glob("*.md"))) <= 1:
+        raise StateError("last_template", "文面の型は1つ以上必要なので、最後の1つは消せません")
+    _ensure_clean(home)
+    old = path.read_text(encoding="utf-8")
+    name = parse_template(file, old).name
+    path.unlink()
+    try:
+        return commit(
+            conn, home, strategy_dir, f"文面の型「{name}」を削除（管理画面）", now=now, actor=actor
+        )
+    except Exception:
+        path.write_text(old, encoding="utf-8")
+        raise
+
+
 def rollback(
     conn: sqlite3.Connection,
     home: Path,

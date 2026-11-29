@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}文面の型{% endblock %}
+{% block main %}
+<div class="page-head"><h2>文面の型</h2><a class="btn small" href="/templates?new=1">新しい型を追加</a></div>
+<p class="lead">AI が下書きを作るときに沿う、メール本文の型です。AI は型に沿いながら、相手ごとに内容を書き分けます。保存すると営業ロジックの新しいバージョンとして記録され、「ロジック履歴」で変更を見たり、前のバージョンに戻したりできます。</p>
+<div class="templates-layout">
+  <nav class="template-list" aria-label="文面の型の一覧">
+    {% for t in items %}
+    <a href="/templates?file={{ t.file }}" class="{{ 'on' if current and current.file == t.file }}">
+      <strong>{{ t.name }}</strong>
+      <span class="hint">{{ t.target or 'すべての相手' }}</span>
+    </a>
+    {% endfor %}
+    {% if not current %}<a class="on"><strong>新しい型</strong><span class="hint">未保存</span></a>{% endif %}
+  </nav>
+  <form method="post" action="/templates/save" class="panel template-editor">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="file" value="{{ current.file if current else '' }}">
+    <div class="row">
+      <div><label for="tpl_name">型の名前</label>
+        <input type="text" id="tpl_name" name="name" required maxlength="{{ name_max }}" value="{{ current.name if current else '' }}" placeholder="例: スクール経営者向け"></div>
+      <div><label for="tpl_target">使う相手（任意）</label>
+        <input type="text" id="tpl_target" name="target" maxlength="100" value="{{ current.target if current else '' }}" placeholder="例: 専門家向けスクール（区分 school）">
+        <p class="help">空なら、すべての相手に使います。型が複数あるとき、AI はここを見て選びます</p></div>
+    </div>
+    <label for="tpl_body">本文の型</label>
+    <textarea id="tpl_body" name="body" rows="18" maxlength="{{ body_max }}" required>{{ current.body if current else '' }}</textarea>
+    <details class="tpl-help"><summary>書き方</summary>
+      <ul>
+        <li><code>{{ '{{company}}' }}</code> のような差し込み項目は、AI が相手の情報で埋めます。使える項目:
+          {% for key, label in fields.items() %}<code>{{ '{{' ~ key ~ '}}' }}</code> {{ label }}{{ '、' if not loop.last }}{% endfor %}</li>
+        <li>（ ）で書いた部分は、AI が相手に合わせて文章にします（例「（相手の事業に触れる1〜2文）」）。</li>
+        <li>署名・住所・配信停止の案内は書かないでください。送るときに、設定の送信者情報から自動で付きます。</li>
+        <li>件名や文字数の上限などの方針は、「ロジック履歴」の営業ロジック（文面の方針）で決まります。変えたいときは AI に頼んでください。</li>
+      </ul>
+    </details>
+    <div class="actions">
+      <button class="primary" type="submit">保存する</button>
+      <a class="btn" href="/templates{{ '?file=' ~ current.file if current else '' }}">元に戻す</a>
+    </div>
+  </form>
+</div>
+{% if current and items|length > 1 %}
+<form method="post" action="/templates/delete" class="delete-template" onsubmit="return confirm('文面の型「{{ current.name }}」を削除します。よろしいですか？（ロジック履歴から元に戻せます）')">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="file" value="{{ current.file }}">
+  <button type="submit" class="small danger">この型を削除する</button>
+</form>
+{% endif %}
+{% endblock %}

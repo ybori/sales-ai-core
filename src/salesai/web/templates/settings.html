@@ -54,6 +54,12 @@
   <input type="hidden" name="back" value="/settings">
   <h3>送信者情報</h3>
   {% include "_sender_fields.html" %}
+  {% if footer_preview %}
+  <details class="footer-sample"><summary>メールの末尾（見本）</summary>
+    <pre>{{ footer_preview }}</pre>
+    <p class="help">保存した内容で、すべてのメールの末尾にこのとおり付きます。フォームで送るときは、会社名・名前・署名・住所・お問い合わせ先と、停止の案内が付きます。</p>
+  </details>
+  {% endif %}
   <h3 class="section-title">上限と送信時間帯</h3>
   <p class="help" style="margin:-4px 0 12px">上限はコード上の最大値を超えられません。1アドレス {{ hard_max }} 通／日、全体は「有効なアドレス数 × {{ hard_max }} 通」（最大 {{ hard_total }} 通）です。</p>
   {% include "_limit_fields.html" %}
