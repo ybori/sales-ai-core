@@ -227,7 +227,6 @@ pub fn run(bundle: &Path, ws: &Path, emit: &(dyn Fn(Event) + Sync)) -> Result<()
 mod tests {
     use super::*;
     use std::io::Write;
-    use std::sync::Mutex;
 
     fn make_zip(path: &Path, files: &[(&str, &str, u32)]) {
         let file = fs::File::create(path).unwrap();
@@ -332,6 +331,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn run_reports_steps_and_failure() {
+        use std::sync::Mutex;
         let dir = tempfile::tempdir().unwrap();
         let zip_path = dir.path().join("salesai-0.3.0.zip");
         let script = "echo '[[step:uv]]'\necho hello\necho oops 1>&2\nexit 3\n";
