@@ -167,3 +167,16 @@ def test_home_and_run_pages(home: Paths, conn: sqlite3.Connection, fake: Path) -
         follow_redirects=False,
     )
     assert bad.headers["location"].startswith("/home?error=")
+
+
+def test_codex_file_changes_are_labelled_by_place() -> None:
+    strat = {
+        "type": "item.completed",
+        "item": {"type": "file_change", "changes": [{"path": "/w/profile/strategy/messaging.md"}]},
+    }
+    other = {
+        "type": "item.completed",
+        "item": {"type": "file_change", "changes": [{"path": "/w/tmp/lead.json"}]},
+    }
+    assert airun.parse_line("codex", json.dumps(strat)).events == ["営業ロジックを編集"]
+    assert airun.parse_line("codex", json.dumps(other)).events == ["作業用のファイルを書く"]
