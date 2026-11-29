@@ -67,6 +67,7 @@ def test_describe_hides_contents() -> None:
     assert airun.describe_command(secret) == "リードを登録（salesai lead add）"
     assert airun.describe_command("uv run salesai --json send --dry-run") == "送信（salesai send）"
     assert airun.describe_command("rm -rf /") == "コマンドを実行"
+    assert airun.describe_command("./salesai 2>&1 | head") == "営業AI のコマンド"
     assert "example" not in airun.describe_command("./salesai report --account a@example.jp")
 
 

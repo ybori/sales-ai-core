@@ -157,8 +157,9 @@ def describe_command(command: str) -> str:
     m = _SALESAI_RE.search(command)
     if not m:
         return "コマンドを実行"
-    words = [w.strip("'\";") for w in m.group(1).split()]
-    words = [w for w in words if w and not w.startswith("-")][:2]
+    words = [w.strip("'\";") for w in re.split(r"[|;&]", m.group(1))[0].split()]
+    # 引数の印（--json）や、シェルのつなぎ（2>&1 |）は読み飛ばす
+    words = [w for w in words if w and not w.startswith("-") and not set(w) & set("&|<>")][:2]
     for n in (2, 1):
         key = " ".join(words[:n])
         if key in COMMAND_LABELS:
