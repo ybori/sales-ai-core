@@ -155,8 +155,42 @@ def reference_accounts(strategy_dir: Path) -> list[str]:
     from salesai.leads import normalize_instagram
 
     sec = _sections(path.read_text(encoding="utf-8")).get("参考アカウント", "")
-    found = [normalize_instagram(u) for u in re.findall(r"https?://\S+", sec)]
+    found = [normalize_instagram(u) for u in re.findall(r"https?://[^\s）)」]+", sec)]
     return [u for u in found if u]
+
+
+#: targeting.md の「## Instagram」の書き方 → 決まり
+INSTAGRAM_RULES = {"必須": "require", "優先": "prefer", "問わない": "any"}
+INSTAGRAM_LABELS = {
+    "any": "問わない",
+    "prefer": "優先（Instagram がある相手を先に）",
+    "require": "必須（Instagram がある相手だけ）",
+}
+
+
+def parse_instagram(targeting_text: str) -> str | None:
+    """「## Instagram」の決まり（any / prefer / require）。
+
+    見出しがなければ any、読めなければ None。
+    """
+    sec = _sections(targeting_text).get("Instagram")
+    if sec is None:
+        return "any"
+    body = re.sub(r"<!--.*?-->", "", sec, flags=re.DOTALL)
+    for line in body.splitlines():
+        if not re.match(r"^\s*[-*]", line):
+            continue
+        for word, rule in INSTAGRAM_RULES.items():
+            if word in line:
+                return rule
+    return None
+
+
+def instagram_rule(strategy_dir: Path) -> str:
+    path = strategy_dir / "targeting.md"
+    if not path.is_file():
+        return "any"
+    return parse_instagram(path.read_text(encoding="utf-8")) or "any"
 
 
 def validate_dir(strategy_dir: Path) -> list[str]:
@@ -201,6 +235,11 @@ def validate_dir(strategy_dir: Path) -> list[str]:
             errors.append(
                 "targeting.md の「## 区分」に「- 名前: 表示名」の形で区分を1つ以上書いてください"
             )
+        if parse_instagram(targeting.read_text(encoding="utf-8")) is None:
+            errors.append(
+                "targeting.md の「## Instagram」に、必須・優先・問わない のどれかを書いてください"
+                "（例: 「- Instagram: 優先」）"
+            )
         for pref in parse_regions(targeting.read_text(encoding="utf-8")):
             if not _PREF_RE.match(pref):
                 errors.append(
@@ -225,11 +264,9 @@ def validate_dir(strategy_dir: Path) -> list[str]:
         from salesai.leads import normalize_instagram
 
         sec = _sections(references.read_text(encoding="utf-8")).get("参考アカウント", "")
-        urls = re.findall(r"https?://\S+", sec)
-        if not urls:
-            errors.append(
-                "references.md の「## 参考アカウント」に Instagram の URL を1つ以上書いてください"
-            )
+        # 参考アカウントはまだ決めていなくてもよい（AI との会話で決める）。
+        # 書いた URL は Instagram のプロフィールだけ
+        urls = re.findall(r"https?://[^\s）)」]+", sec)
         for u in urls:
             if normalize_instagram(u) is None:
                 errors.append(

@@ -15,8 +15,13 @@ AI が変えてよいのは `profile/strategy/` の中だけ。送信上限・�
    - 現在のバージョン: `uv run salesai strategy list --json`
    - クライアント評価: `uv run salesai lead list --client-eval want --json` と `--client-eval no`。「営業したい」と「営業対象外」の違い（区分、事業内容、規模、SNS、情報源）を比べる
    - 集計の `funnel.by_category`（区分ごとの営業したい率）
+   - 探し方ごとの成果: `uv run salesai report --by source --json`（一覧ページ・検索語ごとの送信対象と営業したい率）と
+     `uv run salesai lead searches list --json`（試した探し方と、新しい候補の数）
 2. `profile/strategy/targeting.md`、`profile/strategy/messaging.md`、`profile/strategy/scoring.md`、`profile/strategy/references.md`、`profile/strategy/templates/*.md` を編集する。
    - 「営業対象外」が多い特徴は除外条件に足す。「営業したい」に多い特徴は採点の配点を上げる。
+   - 営業したい率が高い探し方は `targeting.md` の「## 探す場所」の上へ動かし、成果のない探し方は外す。
+     送信対象にならない相手が多い特徴は「## 足切り」に足す（サイトを開く前に外せるようにする）。
+     営業したい相手に多い合図（開業・求人など）は「## シグナル」に足す。
    - `scoring.md` の配点は合計100点にする。
    - 見出し（`## 業種` など）は消さない。文字数は数値で書く。
    - 差し込み項目は `{{company}}`、`{{industry}}`、`{{region}}`、`{{memo}}`、`{{sender_name}}`、`{{sender_company}}` だけ。

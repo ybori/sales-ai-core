@@ -5,9 +5,9 @@
 {% if setup_done %}
 <div class="panel" style="border-color: var(--ok)">
   <h3>セットアップが完了しました</h3>
-  <p>次は「営業の設定」で狙う相手と伝える内容を入れてから、ホームの「リストを集める」を押してください。作られた文面は「承認待ち」に並びます。</p>
+  <p>次は、営業の設定（自社のこと・狙う相手・文面と署名）を決めます。AI と会話しながら決めることも、自分で入れることもできます。決めたら、ホームの「リストを集める」を押してください。</p>
   {% if not routine_registered and not in_app %}<p class="hint">毎日の作業を自動にするには、AI に「セットアップして」と伝えて、定期実行を登録してください。</p>{% endif %}
-  <div class="actions"><a class="btn primary" href="/strategy">営業の設定へ</a><a class="btn" href="/home">ホームへ</a></div>
+  <div class="actions"><a class="btn primary" href="/strategy/ai">AI と会話して営業の設定を決める</a><a class="btn" href="/strategy">自分で入れる</a><a class="btn" href="/home">ホームへ</a></div>
 </div>
 {% else %}
 <p class="lead">上から順に登録してください。送信者情報と送信アドレスがそろうまで、他の画面には進めません。</p>

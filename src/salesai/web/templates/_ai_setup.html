@@ -1,0 +1,72 @@
+<div id="aiset" {% if pending %}hx-get="/strategy/ai/{{ chat.id }}/part" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
+  {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
+  {% if error %}<div class="flash ng" role="alert">{{ error }}</div>{% endif %}
+  <ol class="aiset-steps">
+    {% for name, keys in stages %}
+    {% set state = 'done' if loop.index0 < chat.stage else ('now' if loop.index0 == chat.stage else '') %}
+    <li class="{{ state }}">
+      <form hx-post="/strategy/ai/{{ chat.id }}/stage" hx-target="#aiset" hx-swap="outerHTML">
+        <input type="hidden" name="stage" value="{{ loop.index0 }}">
+        <button type="submit" class="step-btn" {{ 'disabled' if pending }} {{ 'aria-current="step"'|safe if state == 'now' }}><span class="n">{{ loop.index }}</span>{{ name }}</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ol>
+  <div class="aiset-grid">
+    <section class="panel aiset-chat" aria-label="AI との会話">
+      <div class="aiset-log" id="aiset-log">
+        {% for m in msgs %}
+          {% if m.role == 'note' %}<p class="aiset-note">{{ m.text }}</p>
+          {% elif m.role == 'user' %}<div class="bubble me"><span class="who">あなた</span>{{ m.text }}</div>
+          {% elif m.text %}<div class="bubble ai"><span class="who">AI</span>{{ m.text }}
+            {% if m.choices and loop.last and not pending %}<div class="aiset-choices">
+              {% for c in m.choices %}<form hx-post="/strategy/ai/{{ chat.id }}/say" hx-target="#aiset" hx-swap="outerHTML"><input type="hidden" name="text" value="{{ c }}"><button type="submit" class="chip">{{ c }}</button></form>{% endfor %}
+            </div>{% endif %}</div>
+          {% elif m.run_status == 'running' %}<div class="bubble ai"><span class="who">AI</span><span class="send-status"><span class="spinner"></span>考えています…（サイトを読むときは1〜2分かかります）</span></div>
+          {% endif %}
+        {% endfor %}
+      </div>
+      <form class="aiset-compose" hx-post="/strategy/ai/{{ chat.id }}/say" hx-target="#aiset" hx-swap="outerHTML">
+        <textarea name="text" id="aiset-text" rows="2" placeholder="{{ 'AI の答えを待っています…' if pending else '答えや、直してほしいことを書く（サイトの URL や、会社案内の文章を貼ってもかまいません）' }}" {{ 'disabled' if pending }} required></textarea>
+        <button type="submit" class="primary" {{ 'disabled' if pending }}>送る</button>
+      </form>
+    </section>
+
+    <aside class="panel aiset-side" aria-label="決まった内容">
+      <h3>決まった内容 <span class="hint">{{ stages[chat.stage][0] }}</span></h3>
+      {% for key in stages[chat.stage][1] %}
+      {% set st = chat.status.get(key, 'saved') %}
+      <form class="aiset-field {{ st }}" hx-post="/strategy/ai/{{ chat.id }}/field" hx-trigger="change" hx-target="#aiset" hx-swap="outerHTML">
+        <input type="hidden" name="key" value="{{ key }}">
+        <label for="f-{{ key }}">{{ fields[key][0] }}
+          {% if st == 'ai' %}<span class="tag ai">AI の案</span>{% elif st == 'edited' %}<span class="tag human">あなたが直した</span>{% elif chat.draft.get(key) %}<span class="tag ok">反映済み</span>{% else %}<span class="tag muted">未入力</span>{% endif %}</label>
+        <textarea id="f-{{ key }}" name="value" rows="{{ [chat.draft.get(key, '').count('\n') + 2, 2]|max }}" class="signature">{{ chat.draft.get(key, '') }}</textarea>
+        <p class="help">{{ fields[key][1] }}</p>
+      </form>
+      {% endfor %}
+      {% if preview %}
+      <div class="aiset-preview"><p class="hint">送られるメールの見本（相手は架空の会社）</p><pre class="footer-preview">{{ preview }}</pre></div>
+      {% endif %}
+      {% set unsaved = unsaved_keys %}
+      <div class="actions">
+        <form hx-post="/strategy/ai/{{ chat.id }}/apply" hx-target="#aiset" hx-swap="outerHTML">
+          <button type="submit" class="primary" {{ 'disabled' if pending or not unsaved }}>この内容で反映する</button>
+        </form>
+        {% if chat.stage < stages|length - 1 %}
+        <form hx-post="/strategy/ai/{{ chat.id }}/stage" hx-target="#aiset" hx-swap="outerHTML">
+          <input type="hidden" name="stage" value="{{ chat.stage + 1 }}">
+          <button type="submit" {{ 'disabled' if pending }}>次の段階へ</button>
+        </form>
+        {% else %}<a class="btn" href="/strategy">営業の設定を見る</a>{% endif %}
+      </div>
+      {% if unsaved %}<p class="hint">まだ反映していない欄があります。「この内容で反映する」で保存すると、変更の履歴に残ります。</p>{% endif %}
+    </aside>
+  </div>
+  <script>
+  (function () {
+    var log = document.getElementById('aiset-log'); if (log) log.scrollTop = log.scrollHeight;
+    var t = document.getElementById('aiset-text');
+    if (t) t.addEventListener('keydown', function (e) { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); t.form.requestSubmit(); } });
+  })();
+  </script>
+</div>

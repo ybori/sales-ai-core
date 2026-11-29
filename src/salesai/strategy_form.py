@@ -33,7 +33,7 @@ class Field:
     label: str
     file: str
     heading: str
-    #: text（文章）/ items（箇条書き）/ regions / limits / cap
+    #: text（文章）/ items（箇条書き）/ regions / limits / cap / instagram
     kind: str
     help: str
 
@@ -53,8 +53,19 @@ FIELDS: tuple[Field, ...] = (
           "当てはまるほど優先する条件を1行に1つ"),
     Field("exclude", "除外する条件", "targeting.md", "除外条件", "items",
           "集めない相手の条件を1行に1つ"),
+    Field("instagram", "Instagram", "targeting.md", "Instagram", "instagram",
+          "相手のサイトからリンクされた Instagram で確かめます（Instagram にはログインせず、"
+          "自動で読み込みもしません）"),
     Field("references", "参考アカウント", "references.md", "参考アカウント", "items",
-          "似た事業者を探す手本にする Instagram のプロフィール URL を1行に1つ"),
+          "似た事業者を探す手本にする Instagram のプロフィール URL を1行に1つ。"
+          "決まっていなければ空のままでかまいません"),
+    Field("sources", "探す場所", "targeting.md", "探す場所", "items",
+          "業界の名簿・ポータルサイト・検索の言葉など、相手が載っている場所を1行に1つ。"
+          "AI はここから先に探します"),
+    Field("signals", "今声をかけたい合図", "targeting.md", "シグナル", "items",
+          "開業・移転・求人・新しいサービスなど、今まさに必要としていそうな合図を1行に1つ"),
+    Field("cutoffs", "足切り", "targeting.md", "足切り", "items",
+          "検索結果の見出しだけで外す相手（大手チェーン・求人サイト・まとめサイトなど）を1行に1つ"),
     Field("appeal", "訴求の軸と次の一歩", "messaging.md", "訴求の軸", "items",
           "文面で伝えることと、提案する次の一歩（面談・資料送付など）を1行に1つ"),
     Field("subject", "件名の方針", "messaging.md", "件名の方針", "items", "件名の決まりを1行に1つ"),
@@ -154,6 +165,8 @@ def read(strategy_dir: Path) -> dict[str, object]:
                 "subject": lim.subject_max if lim else 40,
                 "body": lim.body_max if lim else 500,
             }
+        elif f.kind == "instagram":
+            out[f.key] = strategy.parse_instagram(texts[f.file]) or "any"
         elif f.kind == "cap":
             out[f.key] = (
                 strategy.parse_daily_target(texts[f.file]) or strategy.DEFAULT_DAILY_TARGET
@@ -161,9 +174,16 @@ def read(strategy_dir: Path) -> dict[str, object]:
     return out
 
 
+NO_REFERENCES = "（まだ決めていない）"
+#: 空のままでもよい欄（AI との会話や改善で、あとから決める）
+OPTIONAL = frozenset({"references", "sources", "signals", "cutoffs"})
+
+
 def blanks(values: dict[str, object]) -> list[str]:
-    """まだ書かれていない欄の名前。"""
-    return [f.label for f in FIELDS if is_blank(f.kind, values.get(f.key, ""))]
+    """まだ書かれていない欄の名前（空でもよい欄は除く）。"""
+    return [
+        f.label for f in FIELDS if f.key not in OPTIONAL and is_blank(f.kind, values.get(f.key, ""))
+    ]
 
 
 def _int(raw: str, label: str, low: int, high: int) -> int:
@@ -188,8 +208,23 @@ def apply(strategy_dir: Path, form: dict[str, str | list[str]]) -> dict[str, str
         elif f.kind == "items":
             lines = [ln.strip().lstrip("-・*").strip() for ln in str(raw or "").splitlines()]
             items = [ln for ln in lines if ln]
-            body = get_section(texts[f.file], f.heading) or ""
-            texts[f.file] = set_section(texts[f.file], f.heading, with_items(body, items))
+            current = get_section(texts[f.file], f.heading)
+            if current is None and not items:
+                continue  # 前からある設定に、空の見出しを足さない
+            if f.key == "references" and not items:
+                items = [NO_REFERENCES]  # 見出しは空にできないので、未定と書いておく
+            texts[f.file] = set_section(texts[f.file], f.heading, with_items(current or "", items))
+        elif f.kind == "instagram":
+            rule = str(raw or "")
+            if not rule and get_section(texts[f.file], f.heading) is None:
+                continue
+            if rule not in strategy.INSTAGRAM_LABELS:
+                rule = "any"
+            body = with_items(
+                get_section(texts[f.file], f.heading) or "",
+                [f"Instagram: {strategy.INSTAGRAM_LABELS[rule]}"],
+            )
+            texts[f.file] = set_section(texts[f.file], f.heading, body)
         elif f.kind == "regions":
             chosen = raw if isinstance(raw, list) else ([raw] if raw else [])
             prefs = [p for p in PREFECTURES if p in chosen]

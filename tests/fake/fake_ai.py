@@ -33,6 +33,51 @@ elif "stream-json" in args or (args[:1] == ["exec"] and "--json" in args):
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps({"prompt": prompt}, ensure_ascii=False) + "\n")
     mode = os.environ.get("FAKE_AI_MODE", "ok")
+    if "一緒に決める係" in prompt:
+        # 営業の設定を会話で決める：段階に合わせた案を返す。人が直した欄を受け取ったら、そう答える
+        if "今の段階：自社のこと" in prompt:
+            proposal = {
+                "business": "中小企業向けの研修をしています。",
+                "services": ["新人研修（1日 3万円〜）"],
+                "choices": ["実績はない", "年間120社"],
+            }
+        elif "今の段階：狙う相手" in prompt:
+            proposal = {
+                "categories": "school: 新卒を採る会社",
+                "regions": "東京都、神奈川県",
+                "want": "新卒の採用ページがある",
+                "exclude": "同業の研修会社",
+            }
+        elif "今の段階：探し方" in prompt:
+            proposal = {
+                "instagram": "優先",
+                "references": "https://www.instagram.com/sample_training/",
+                "sources": "人事向けポータルの掲載一覧",
+                "signals": "新卒の求人を出している",
+                "cutoffs": "上場企業",
+            }
+        else:
+            proposal = {
+                "template": "{{company}} ご担当者様\n\n研修のご案内です。",
+                "signature": "研修事業部",
+            }
+        reply = "案を右に入れました。"
+        if "画面から次の欄を直しました" in prompt:
+            reply = "直した内容を受け取りました。" + reply
+        text = reply + "\n<<<提案\n" + json.dumps(proposal, ensure_ascii=False) + "\n提案>>>"
+        if "stream-json" in args:
+            out = [
+                {"type": "system", "subtype": "init", "session_id": "fake-session-1"},
+                {"type": "result", "subtype": "success", "is_error": False, "result": text},
+            ]
+        else:
+            out = [
+                {"type": "thread.started", "thread_id": "fake-thread-1"},
+                {"type": "item.completed", "item": {"type": "agent_message", "text": text}},
+            ]
+        for e in out:
+            print(json.dumps(e, ensure_ascii=False), flush=True)
+        sys.exit(0)
     secret = (
         './salesai lead add --data \'{"company": "株式会社サンプル", "email": "info@example.jp"}\''
     )

@@ -51,6 +51,17 @@ def cmd_report(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     from salesai.cli import _open
 
     conn = _open(paths)
+    if args.by == "source":
+        # 探し方（一覧ページ・検索語）ごとの成果。リスト収集の改善に使う
+        from salesai import collect
+
+        rows = collect.by_source(conn)
+        lines = [
+            f"{r['source_list']}\t{r['source_kind']}\t登録 {r['leads']}"
+            f"\t送信対象 {r['sendable'] or 0}\t営業したい {r['want'] or 0}/{r['evaluated'] or 0}"
+            for r in rows
+        ]
+        return {"by": "source", "sources": rows}, "\n".join(lines) or "（該当なし）"
     tz = settings.get(conn, "timezone")
     by = tuple(args.by.split(",")) if args.by else report.DIMENSIONS
     bad = [b for b in by if b not in report.DIMENSIONS]
@@ -270,7 +281,11 @@ def register(
     add("sync", cmd_replies_sync, "返信を取り込み、分類して停止リストを更新", rep)
 
     p = add("report", cmd_report, "集計を返す")
-    p.add_argument("--by", help="切り口をカンマ区切りで（industry,version,account,day,week,month）")
+    p.add_argument(
+        "--by",
+        help="切り口をカンマ区切りで（industry,version,account,day,week,month）。"
+        " source だけを指定すると、探し方ごとの成果",
+    )
     p.add_argument("--since", help="開始日 YYYY-MM-DD（この日を含む）")
     p.add_argument("--until", help="終了日 YYYY-MM-DD（この日を含まない）")
     p.add_argument("--account", help="送信アドレスで絞る")

@@ -191,8 +191,13 @@ class LeadInput:
     evidence_urls: tuple[str, ...] = ()
     verified: bool = False
     source: str = "web"
+    #: 見つけた探し方（search：検索 / list：一覧ページ / instagram）と、その検索語や一覧ページ
+    source_kind: str = ""
+    source_list: str = ""
 
 
+#: 見つけた探し方
+SOURCE_KINDS = ("", "search", "list", "instagram")
 _FIELDS = {f for f in LeadInput.__dataclass_fields__}
 _UPDATE_FIELDS = _FIELDS - {"company", "url"}
 
@@ -231,6 +236,14 @@ def _parse_common(
             errors.append(f"category は {names} のどれかです（上から順に A/B/C… でも可）: {raw}")
         else:
             out["category"] = cat
+    if "source_kind" in obj:
+        kind = str(obj.get("source_kind") or "").strip()
+        if kind not in SOURCE_KINDS:
+            errors.append(f"source_kind は {', '.join(k for k in SOURCE_KINDS if k)} のどれかです")
+        else:
+            out["source_kind"] = kind
+    if "source_list" in obj:
+        out["source_list"] = str(obj.get("source_list") or "").strip()[:300]
     if "source" in obj:
         if obj["source"] not in ("web", "instagram"):
             errors.append("source は web か instagram です")
@@ -437,9 +450,9 @@ def add_lead(
         " source_url, memo, eligibility, eligibility_evidence, created_at, updated_at,"
         " category, owner_name, business, instagram_url, other_sns, sns_activity, revenue,"
         " employees, stores, fit_score, fit_reason, similarity_score, similarity_reason,"
-        " evidence_urls, verified, source, email_source_url)"
+        " evidence_urls, verified, source, email_source_url, source_kind, source_list)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-        " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             lead.company,
             domain,
@@ -472,8 +485,13 @@ def add_lead(
             int(lead.verified),
             lead.source,
             lead.email_source_url,
+            lead.source_kind,
+            lead.source_list,
         ),
     )
+    # 候補の置き場にあれば「確かめた」にする
+    conn.execute("UPDATE lead_candidates SET status = 'checked' WHERE domain = ?", (domain,))
+    conn.execute("DELETE FROM lead_rejects WHERE domain = ?", (domain,))
     audit(conn, actor, "lead.add", domain, eligibility, now=now)
     out = get_lead(conn, int(cur.lastrowid or 0))
     out["duplicate"] = False

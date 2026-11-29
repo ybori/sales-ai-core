@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}営業の設定{% endblock %}
 {% block main %}
-<div class="page-head"><h2>営業の設定</h2></div>
+<div class="page-head"><h2>営業の設定</h2>{% if ai_tool %}<a class="btn ai small" href="/strategy/ai">AI と会話して決める</a>{% endif %}</div>
 {% include "_strategy_tabs.html" %}
 <p class="lead">AI がリストを集めて文面を作るときの、狙う相手と伝える内容です。保存すると、前の内容は「変更の履歴」に残ります。AI が直した内容も、ここにそのまま出ます。</p>
 
@@ -9,12 +9,7 @@
 <div class="notice" role="status">
   まだ書かれていない欄があります：{{ blanks|join('、') }}。
   {% if ai_tool %}
-  <form method="post" action="/ai/run" style="display:inline">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="task" value="ask"><input type="hidden" name="screen" value="営業の設定"><input type="hidden" name="back" value="/strategy">
-    <input type="hidden" name="question" value="営業の設定の空欄（{{ blanks|join('、') }}）の下書きを、improve-logic スキルの手順で profile/strategy/ に書き、salesai strategy validate と salesai strategy commit で確定してください。会社の情報は、送信者情報と自社のサイトなど公開されている内容から書き、確かめられないことは書かずに「（要確認）」と書いてください。">
-    <button type="submit" class="small">AI に下書きを頼む</button>
-  </form>
+  <a class="btn ai small" href="/strategy/ai">AI と会話して決める</a>
   {% else %}<a href="/ai">AI ツールと接続</a>すると、AI に下書きを頼めます。{% endif %}
 </div>
 {% endif %}
@@ -40,6 +35,10 @@
       <div class="row">
         <label>件名 <input type="number" name="limits_subject" min="5" max="200" value="{{ values[f.key].subject }}" required> 文字以内</label>
         <label>本文 <input type="number" name="limits_body" min="50" max="5000" value="{{ values[f.key].body }}" required> 文字以内</label>
+      </div>
+    {% elif f.kind == 'instagram' %}
+      <div class="row">
+        {% for rule, label in instagram_labels.items() %}<label><input type="radio" name="{{ f.key }}" value="{{ rule }}" {{ 'checked' if values[f.key] == rule }}> {{ label }}</label>{% endfor %}
       </div>
     {% elif f.kind == 'cap' %}
       <label><input type="number" name="{{ f.key }}" min="1" max="1000" value="{{ values[f.key] }}" required> 件まで</label>

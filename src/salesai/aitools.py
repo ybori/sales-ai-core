@@ -1,7 +1,8 @@
 """AI ツール（Claude Code・Codex のコマンド版）とのつなぎ（FR-15、開発ドキュメント 3.13）。
 
 利用者の PC に入っている AI ツールを探し、ログインの状態を確かめ、入っていなければ各社の公式の方法で
-入れる。ログインは AI ツール自身がブラウザで行う。営業AI はパスワードもトークンも扱わない。
+入れる（Codex は公式のパッケージを作業フォルダに入れる。codexinstall.py）。
+ログインは AI ツール自身がブラウザで行う。営業AI はパスワードもトークンも扱わない。
 AI の API は呼ばない（NFR-01）。AI ツールのコマンドを、利用者のサブスクのまま裏で動かすだけ。
 """
 
@@ -67,7 +68,7 @@ def _candidates(tool: str, home: Path) -> list[Path]:
     return places
 
 
-def find(tool: str, home: Path | None = None) -> list[str] | None:
+def find(tool: str, home: Path | None = None, workspace: Path | None = None) -> list[str] | None:
     """AI ツールのコマンドを探す。見つからなければ None。"""
     override = os.environ.get(CMD_ENV.format(tool.upper()))
     if override:
@@ -76,6 +77,14 @@ def find(tool: str, home: Path | None = None) -> list[str] | None:
     found = shutil.which(tool)
     if found:
         return [found]
+    if tool == "codex":
+        # 管理画面の「入れる」で、作業フォルダの .tools/codex に入れたもの
+        from salesai import codexinstall
+        from salesai.paths import get_paths
+
+        local = codexinstall.installed_command(workspace or get_paths(None).home)
+        if local is not None:
+            return [str(local)]
     for place in _candidates(tool, home or Path.home()):
         if place.is_file() and os.access(place, os.X_OK):
             return [str(place)]
@@ -91,6 +100,10 @@ def tool_env(cmd: list[str]) -> dict[str, str]:
     base = Path(cmd[-1] if len(cmd) == 1 else cmd[0]).parent
     if base.is_dir():
         env["PATH"] = str(base) + os.pathsep + env.get("PATH", "")
+        # 作業フォルダに入れた Codex は、検索に使う rg を codex-path/ に持っている
+        extra = base.parent / "codex-path"
+        if base.name == "bin" and extra.is_dir():
+            env["PATH"] = str(extra) + os.pathsep + env["PATH"]
     env.setdefault("PYTHONUTF8", "1")
     return env
 
@@ -109,10 +122,10 @@ def _run(cmd: list[str], *args: str, timeout: float = 20) -> subprocess.Complete
     )
 
 
-def status(tool: str, home: Path | None = None) -> Status:
+def status(tool: str, home: Path | None = None, workspace: Path | None = None) -> Status:
     """入っているか・版・ログインしているか。"""
     label = LABELS[tool]
-    cmd = find(tool, home)
+    cmd = find(tool, home, workspace)
     if cmd is None:
         return Status(tool, label, "", "", False, "入っていません")
     try:
@@ -149,15 +162,14 @@ def install_command(tool: str, platform: str = sys.platform) -> list[str] | None
                 "irm https://claude.ai/install.ps1 | iex",
             ]
         return ["bash", "-c", "curl -fsSL https://claude.ai/install.sh | bash"]
-    npm = shutil.which("npm")
-    if npm:
-        return [npm, "install", "-g", "@openai/codex"]
-    brew = shutil.which("brew") or (
-        "/opt/homebrew/bin/brew" if Path("/opt/homebrew/bin/brew").exists() else None
-    )
-    if brew and not windows:
-        return [brew, "install", "--cask", "codex"]
-    return None
+    # Codex は、公式のパッケージを作業フォルダの .tools/codex に入れる
+    # （npm や Homebrew がなくてよい。PATH やシェルの設定を変えない）。
+    # この PC に合うパッケージがなければ None
+    from salesai import codexinstall
+
+    if codexinstall.target() is None:
+        return None
+    return [sys.executable, "-m", "salesai.codexinstall"]
 
 
 def login_args(tool: str) -> list[str]:
