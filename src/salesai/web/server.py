@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import difflib
 import html
+import json
 import os
 import re
 import secrets
@@ -38,6 +39,7 @@ from salesai import (
     formmap,
     leads,
     procjob,
+    profile_io,
     report,
     rules,
     scheduler,
@@ -593,6 +595,41 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             ai_tool=settings_mod.get(conn, "ai_tool"),
             msg=msg,
             error=error,
+        )
+
+    @app.get("/strategy/export")
+    def strategy_export(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        version = strategy.current_version(conn)
+        data = json.dumps(
+            profile_io.export(paths.strategy, version, clock()), ensure_ascii=False, indent=2
+        )
+        name = profile_io.export_name(version, clock())
+        return Response(
+            data.encode("utf-8"),
+            media_type="application/json",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
+        )
+
+    @app.post("/strategy/import", response_class=HTMLResponse)
+    async def strategy_import(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        upload = form.get("file")
+        try:
+            if upload is None or isinstance(upload, str) or not upload.filename:
+                raise SalesAIError("no_file", "ファイルを選んでください")
+            data = await upload.read(profile_io.MAX_BYTES + 1)
+            version = profile_io.import_files(
+                conn, paths.profile, paths.strategy, data, now=clock()
+            )
+        except SalesAIError as e:
+            return HTMLResponse(f'<p class="flash ng">{html.escape(_error_text(e))}</p>')
+        if version is None:
+            return HTMLResponse('<p class="flash ok">今の営業の設定と同じ内容でした</p>')
+        return HTMLResponse(
+            f'<p class="flash ok">読み込んで v{version} にしました。'
+            "画面を再読み込みすると反映されます</p>"
         )
 
     @app.post("/strategy")

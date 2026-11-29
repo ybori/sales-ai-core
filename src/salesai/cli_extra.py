@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -250,6 +251,14 @@ def register(
     p.add_argument("--schedule", required=True, help="例: 毎日 9:00 に毎日の営業作業")
     add("status", cmd_routine_status, "定期実行のオン・オフ、登録した内容、最近の記録", rt)
 
+    prof = sub.add_parser("profile", help="営業の設定の書き出し・読み込み").add_subparsers(
+        dest="sub", required=True
+    )
+    p = add("export", cmd_profile_export, "営業の設定を1つのファイルに書き出す", prof)
+    p.add_argument("--out", help="書き出す先のフォルダ（既定: data/exports）")
+    p = add("import", cmd_profile_import, "書き出したファイルを読み込んで新しい版にする", prof)
+    p.add_argument("file", help="読み込むファイル（.json）")
+
     rep = sub.add_parser("replies", help="返信").add_subparsers(dest="sub", required=True)
     add("sync", cmd_replies_sync, "返信を取り込み、分類して停止リストを更新", rep)
 
@@ -294,3 +303,32 @@ def register(
         action="store_true",
         help="全タブを1つの .xlsx にも書き出す（シートへの置換インポート用）",
     )
+
+
+def cmd_profile_export(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    """営業の設定（営業ロジック）を1つのファイルに書き出す。パスワードや送信の記録は含めない。"""
+    from salesai import profile_io, strategy
+    from salesai.cli import _open
+
+    conn = _open(paths)
+    strategy.ensure_baseline(conn, paths.profile)
+    version = strategy.current_version(conn)
+    out = Path(args.out) if args.out else paths.exports
+    path = profile_io.write_export(paths.strategy, out, version)
+    return {
+        "path": str(path),
+        "version": version,
+    }, f"営業の設定（v{version}）を書き出しました: {path}"
+
+
+def cmd_profile_import(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    """書き出したファイルを読み込み、営業ロジックの新しい版として確定する。"""
+    from salesai import profile_io
+    from salesai.cli import _open
+
+    conn = _open(paths)
+    data = Path(args.file).read_bytes()
+    version = profile_io.import_files(conn, paths.profile, paths.strategy, data)
+    if version is None:
+        return {"version": None}, "今の営業の設定と同じ内容でした（版は増やしていません）"
+    return {"version": version}, f"営業の設定を読み込み、v{version} として確定しました"

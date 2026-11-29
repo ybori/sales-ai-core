@@ -47,4 +47,17 @@
   {% endfor %}
   <div class="actions"><button type="submit" class="primary">保存する（新しい版にする）</button></div>
 </form>
+
+<div class="panel">
+  <h3>書き出し・読み込み</h3>
+  <p class="hint">営業の設定（狙う相手・文面の方針・採点・参考アカウント・文面の型）を1つのファイルにして、別の PC や入れ直したときに読み込めます。パスワード・リスト・送信の記録は含めません。保存のたびの控えは、作業フォルダの profile/versions/ にも残っています。</p>
+  <div class="actions">
+    <a class="btn" href="/strategy/export">書き出す</a>
+    <form hx-post="/strategy/import" hx-encoding="multipart/form-data" hx-target="next .import-out" hx-disabled-elt="find button" class="row">
+      <input type="file" name="file" accept=".json,application/json" required>
+      <button type="submit">読み込む（新しい版にする）</button>
+    </form>
+    <div class="import-out"></div>
+  </div>
+</div>
 {% endblock %}
