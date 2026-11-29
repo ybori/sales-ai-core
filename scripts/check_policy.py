@@ -44,13 +44,14 @@ FORBIDDEN_HOSTS = (
     "api.mistral.ai",
     "api.groq.com",
 )
-#: モジュール名 → 読み込んでよいファイル（パッケージ内の相対パス）
-RESTRICTED_IMPORTS = {
+#: モジュール名 → 読み込んでよいファイル（パッケージ内の相対パス。複数あるときはタプル）
+RESTRICTED_IMPORTS: dict[str, str | tuple[str, ...]] = {
     "smtplib": "mailer.py",
     "imaplib": "inbox.py",
     "playwright": "formfill.py",
-    # 営業先サイトの掲載ページを読むのは pagecheck.py だけ
-    "urllib.request": "pagecheck.py",
+    # 営業先サイトの掲載ページを読むのは pagecheck.py、
+    # 国税庁の法人番号データを取るのは houjin.py だけ
+    "urllib.request": ("pagecheck.py", "houjin.py"),
     "http.client": "pagecheck.py",
     "requests": "pagecheck.py",
     "httpx": "pagecheck.py",
@@ -115,13 +116,15 @@ def check_file(path: Path, rel: str) -> list[Violation]:
                 parent, _, child = key.rpartition(".")
                 if isinstance(node, ast.ImportFrom) and parent and mod == parent:
                     hit = hit or any(a.name == child for a in node.names)
-                if hit and name != allowed and not name.endswith("/" + allowed):
+                files = (allowed,) if isinstance(allowed, str) else allowed
+                ok = any(name == f or name.endswith("/" + f) for f in files)
+                if hit and not ok:
                     out.append(
                         Violation(
                             path,
                             node.lineno,
                             "NFR-04",
-                            f"{key} を読み込めるのは {allowed} だけです",
+                            f"{key} を読み込めるのは {'・'.join(files)} だけです",
                         )
                     )
         if (

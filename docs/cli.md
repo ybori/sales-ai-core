@@ -58,6 +58,14 @@ AI と人の操作はすべて `salesai` コマンドを通ります（開発ド
 | （予定）`salesai profile export` / `import`・`salesai uninstall` | 営業の設定の書き出し・読み込み（M11）と、アンインストール（M8）。開発ドキュメント 3.4 を参照 |
 | `salesai browser install` | フォーム用のブラウザ（Chromium の headless shell、約200MB）を作業フォルダの `.tools/browsers` に入れる。導入・更新のスクリプトが呼ぶ |
 | `salesai lead recheck [id …]` | 「営業お断り」の判定を、いまの検出ルールでやり直す（メモの「お断りの表記はなかった」を誤って拾ったものを戻す）。拒否の表示が少しでも見つかれば対象外のまま |
+| `salesai lead seen --domains <URL…>` | 調べる前に、ドメインごとに登録済み（lead）・外した（rejected）・候補にある（candidate）・新しい（new）を返す。`new` だけを調べる |
+| `salesai lead reject --data '{"url","reason"}'` | 調べて外した会社を、ドメイン・会社名・理由だけで記録する（次から `seen` で外した扱い）。`lead add` が地域外・Instagram なし（必須のとき）で断った相手は自動で記録する。あとで登録すれば記録は消える |
+| `salesai lead precheck <URL>` | 営業先サイトのトップと、会社概要・問い合わせ・特定商取引法の表記・プライバシーポリシーを間をあけて5ページまで読み（robots.txt に従う）、メールと掲載ページ・営業お断りの表記・所在地の都道府県・フォームと CAPTCHA・サイトからリンクされた SNS を返す。Instagram などの SNS は読まない（リンクだけ） |
+| `salesai lead candidates add` / `list` | 一覧ページなどから取った候補を置いておき、古い順に確かめる。登録済み・外した・置いてあるものは飛ばす |
+| `salesai lead searches add --query --kind --found` / `list` | 試した検索語・一覧ページと新しい候補の数を記録し、そこから登録した数・送信対象・営業したいの数と合わせて返す |
+| `salesai report --by source` | 探し方（`source_list`）ごとの登録数・送信対象・営業したい率 |
+| `salesai houjin fetch --pref <都道府県…>` | 国税庁 法人番号公表サイトの全件データ（CSV・Unicode）を都道府県ごとに取得し、`data/houjin.db` に取り込む（前のデータは入れ替え）。利用者が実行したときだけ通信する |
+| `salesai houjin find --name [--pref]` / `status` | 取り込んだ法人番号データを会社名で引く（名前が同じもの → 含むもの。法人の種類の言葉と全角・半角の違いは無視）。登記上の所在地と閉鎖の有無を返す |
 | `salesai lead feedback --data '[{"id": N, "evaluation": "営業したい", "note": "…"}]'` | シートのクライアント評価を取り込む |
 | `salesai deal set --data '{"lead_id": N, "status": "meeting_set", "next_action": "…"}'` | 返信・商談の状況を記録（none / replied / meeting_set / proposal / won / lost） |
 | `salesai form map-put --data '<JSON>'` | 問い合わせフォームの項目対応表を検証して保存する |

@@ -34,6 +34,18 @@ FIELDS: dict[str, tuple[str, str]] = {
     "regions": ("地域", "都道府県を「、」で区切る。制限しないなら「全国」"),
     "want": ("優先する条件", "1行に1つ"),
     "exclude": ("除外する条件", "1行に1つ"),
+    "instagram": (
+        "Instagram",
+        "「必須」「優先」「問わない」のどれか1つ（必須にすると、Instagram がない相手は集めない）",
+    ),
+    "references": (
+        "参考アカウント",
+        "手本にする Instagram のプロフィール URL を1行に1つ。公開の検索で実在を確かめたものだけ。"
+        "決まらなければ空",
+    ),
+    "sources": ("探す場所", "名簿・ポータルサイト・検索の言葉など、相手が載っている場所を1行に1つ"),
+    "signals": ("今声をかけたい合図", "開業・移転・求人など、今まさに必要そうな合図を1行に1つ"),
+    "cutoffs": ("足切り", "検索結果の見出しだけで外す相手を1行に1つ"),
     "template": (
         "文面の型",
         "メール本文の型（本文だけ。件名は書かない）。差し込み項目は {{company}} など。"
@@ -48,8 +60,11 @@ FIELDS: dict[str, tuple[str, str]] = {
 STAGES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("自社のこと", ("business", "services", "results")),
     ("狙う相手", ("categories", "regions", "want", "exclude")),
+    ("探し方", ("instagram", "references", "sources", "signals", "cutoffs")),
     ("文面と署名", ("template", "signature")),
 )
+#: 文面と署名の段階（AI から案を出し、送られるメールの見本を出す）
+MAIL_STAGE = len(STAGES) - 1
 
 #: 段階ごとの、最初のあいさつ（AI を呼ばずに出す）
 OPENERS: dict[int, tuple[str, list[str]]] = {
@@ -61,6 +76,17 @@ OPENERS: dict[int, tuple[str, list[str]]] = {
     1: (
         "次は、営業したい相手です。いちばん買ってくれそうなのは、どんな会社ですか？",
         ["社員10人以下の小さな会社", "社員30〜300人の会社", "店舗が多い会社"],
+    ),
+    2: (
+        "次は、探し方です。相手は Instagram で発信していそうですか？"
+        "手本にしたい会社やアカウントがあれば、名前か URL を教えてください。"
+        "思い当たらなければ、AI が公開の検索で候補を探します。",
+        [
+            "Instagram がある相手だけ",
+            "Instagram がある相手を優先",
+            "Instagram は問わない",
+            "手本のアカウントを一緒に探して",
+        ],
     ),
 }
 #: 文面と署名の段階は、AI から案を出す
@@ -80,7 +106,19 @@ STAGE_GUIDES = {
         "の順に聞く。"
     ),
     2: (
-        "ここまでの内容（自社のこと・狙う相手）をもとに、"
+        "狙う相手の探し方を決める。Instagram の扱い（必須・優先・問わない）"
+        " → 手本にする参考アカウント"
+        " → 相手が載っている場所（名簿・ポータルサイト・検索の言葉）→ 今声をかけたい合図 → 足切り"
+        "の順に、1つずつ聞いて案を出す。"
+        "参考アカウントは、利用者が挙げた会社やアカウントを Web 検索で探し、公開されている"
+        "プロフィールの URL（https://www.instagram.com/名前/）を確かめてから案に入れる。"
+        "利用者が思い当たらなければ、狙う相手に合う事業者を Web 検索で2〜3件探して候補に出し、"
+        "どれを手本にするか利用者に選んでもらう。Instagram にログインしない・Instagram のページを"
+        "自動で読み込まない（検索結果で分かる範囲だけ）。実在を確かめられない URL は書かない。"
+        "探す場所は、狙う相手がまとまって載っている名簿やポータルサイトを Web 検索で確かめて書く。"
+    ),
+    3: (
+        "ここまでの内容（自社のこと・狙う相手・探し方）をもとに、"
         "メール本文の型と署名に足す内容の案を出す。"
         "本文は短く、売り込みすぎない。次の一歩は1つだけ提案する。"
         "文面の型には本文だけを書き、件名や「件名の例」は書かない。"
@@ -112,6 +150,23 @@ def _items_text(value: object) -> str:
     return "" if text.startswith("（ここに") else text
 
 
+_INSTAGRAM_WORDS = {rule: word for word, rule in strategy.INSTAGRAM_RULES.items()}
+
+
+def _instagram_rule(value: str) -> str:
+    for word, rule in strategy.INSTAGRAM_RULES.items():
+        if word in value:
+            return rule
+    if "だけ" in value:
+        return "require"
+    if value.strip():
+        raise ValidationError(
+            "invalid_instagram",
+            "Instagram は「必須」「優先」「問わない」のどれかにしてください",
+        )
+    return "any"
+
+
 def current_values(conn: sqlite3.Connection, strategy_dir: Path) -> dict[str, str]:
     """反映済みの値（営業の設定・最初の文面の型・署名）。"""
     form = strategy_form.read(strategy_dir)
@@ -125,6 +180,15 @@ def current_values(conn: sqlite3.Connection, strategy_dir: Path) -> dict[str, st
         "regions": "、".join(regions) if isinstance(regions, list) and regions else "全国",
         "want": _items_text(form.get("want")),
         "exclude": _items_text(form.get("exclude")),
+        "instagram": _INSTAGRAM_WORDS.get(str(form.get("instagram") or "any"), "問わない"),
+        "references": "\n".join(
+            v
+            for v in _items_text(form.get("references")).splitlines()
+            if v != strategy_form.NO_REFERENCES
+        ),
+        "sources": _items_text(form.get("sources")),
+        "signals": _items_text(form.get("signals")),
+        "cutoffs": _items_text(form.get("cutoffs")),
         "template": templates[0].body.strip() if templates else "",
         "signature": settings_mod.get(conn, "sender_signature"),
     }
@@ -473,7 +537,12 @@ def apply_stage(
                 form[f.key] = str(v or "")
         for k in strategy_keys:
             value = chat.draft.get(k, "")
-            form[k] = _regions(value) if k == "regions" else value
+            if k == "regions":
+                form[k] = _regions(value)
+            elif k == "instagram":
+                form[k] = _instagram_rule(value)
+            else:
+                form[k] = value
         version = strategy_form.save(conn, profile_dir, strategy_dir, form, now=clock())
     if "template" in keys and chat.draft.get("template", "").strip():
         templates = strategy.list_templates(strategy_dir)

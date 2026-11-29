@@ -608,6 +608,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             values=values,
             blanks=strategy_form.blanks(values),
             prefectures=strategy_form.PREFECTURES,
+            instagram_labels=strategy.INSTAGRAM_LABELS,
             ai_tool=settings_mod.get(conn, "ai_tool"),
             msg=msg,
             error=error,
@@ -634,7 +635,9 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 "stages": aichat.STAGES,
                 "fields": aichat.FIELDS,
                 "status_labels": aichat.STATUS_LABELS,
-                "preview": aichat.mail_preview(conn, chat) if chat.stage == 2 else "",
+                "preview": aichat.mail_preview(conn, chat)
+                if chat.stage == aichat.MAIL_STAGE
+                else "",
                 "unsaved_keys": aichat.unsaved(chat),
                 "msg": msg,
                 "error": error,
@@ -664,7 +667,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             stages=aichat.STAGES,
             fields=aichat.FIELDS,
             status_labels=aichat.STATUS_LABELS,
-            preview=aichat.mail_preview(conn, chat) if chat.stage == 2 else "",
+            preview=aichat.mail_preview(conn, chat) if chat.stage == aichat.MAIL_STAGE else "",
             unsaved_keys=aichat.unsaved(chat),
             ai_label=aitools.LABELS.get(chat.tool, ""),
         )
@@ -731,7 +734,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             stage = chat.stage
         before = chat.stage
         chat = aichat.set_stage(conn, chat, stage, clock)
-        if chat.stage == 2 and before != 2:
+        if chat.stage == aichat.MAIL_STAGE and before != aichat.MAIL_STAGE:
             # 文面と署名は、AI から案を出す
             try:
                 aichat.say(conn, runner, chat, aichat.DRAFT_REQUEST, clock, show=False)

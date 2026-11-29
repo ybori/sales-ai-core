@@ -389,16 +389,37 @@ def cmd_lead_add(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     # 先に全件を検証し、1件でも不正なら何も保存しない
     errors = []
     parsed = []
+    to_reject: list[tuple[leads.LeadInput, str]] = []
     allowed = strategy.regions(paths.strategy)
+    insta_rule = strategy.instagram_rule(paths.strategy)
     for i, obj in enumerate(items):
         try:
             lead = leads.parse_input(obj, strategy.categories(paths.strategy))
+            if insta_rule == "require" and not lead.instagram_url:
+                to_reject.append((lead, "Instagram なし"))
+                raise ValidationError(
+                    "instagram_required",
+                    "営業の設定で Instagram が必須になっていますが、instagram_url がありません",
+                    hint="相手のサイトからリンクされた Instagram を確かめて"
+                    " instagram_url に入れてください。見つからなければ、この相手は登録しません",
+                )
             problem = leads.check_region(lead.region, allowed)
             if problem:
+                if (lead.region or "").strip() and "対象の地域ではありません" in problem:
+                    to_reject.append((lead, "地域外"))
                 raise ValidationError("out_of_region", "対象の地域を確かめられません", hint=problem)
             parsed.append(lead)
         except ValidationError as e:
             errors.append({"index": i, "error": e.to_dict()})
+    if to_reject:
+        # 地域外・Instagram なしの会社は「外した」と記録し、次から調べ直さないようにする
+        from salesai import collect
+
+        conn = _open(paths)
+        for lead, reason in to_reject:
+            collect.reject(
+                conn, lead.url, reason, company=lead.company, source_list=lead.source_list
+            )
     if errors:
         raise ValidationError(
             "invalid_lead",
@@ -843,6 +864,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("ids", nargs="*", type=int, help="リードの id（省略すると営業お断りの全件）")
     p = add("feedback", cmd_lead_feedback, "シートのクライアント評価を取り込む", lead)
     json_input(p)
+    from salesai import cli_collect
+
+    cli_collect.register_lead(lead, add, json_input)
+    cli_collect.register_houjin(sub, add)
 
     draft = sub.add_parser("draft", help="下書き").add_subparsers(dest="sub", required=True)
     p = add("put", cmd_draft_put, "下書きを保存（再作成依頼には draft_id を付ける）", draft)
@@ -923,7 +948,9 @@ def _register_extra(sub: Any, add: Callable[..., argparse.ArgumentParser], json_
 
 def _command_label(args: argparse.Namespace) -> str:
     parts = [getattr(args, "command", None), getattr(args, "sub", None)]
-    if getattr(args, "sub", None):  # 2段のコマンド（lead add など）
+    if getattr(args, "action", None):  # 3段のコマンド（lead candidates add など）
+        parts.append(getattr(args, "command_name", None))
+    elif getattr(args, "sub", None):  # 2段のコマンド（lead add など）
         parts[1] = getattr(args, "command_name", parts[1])
     return " ".join(p for p in parts if p)
 

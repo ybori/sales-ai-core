@@ -162,16 +162,24 @@ def test_baseline_without_git(conn: sqlite3.Connection, tmp_path: object) -> Non
 def test_scoring_points_must_sum_to_100(home: Paths) -> None:
     p = home.strategy / "scoring.md"
     assert sum(strategy.parse_points(p.read_text("utf-8")).values()) == 100
-    p.write_text(p.read_text("utf-8").replace("事業規模: 20", "事業規模: 25"), "utf-8")
+    p.write_text(p.read_text("utf-8").replace("事業規模: 15", "事業規模: 20"), "utf-8")
     assert any("105 点" in e for e in strategy.validate_dir(home.strategy))
     p.write_text("## 配点\n書いていない\n## 判定の基準\nx\n", "utf-8")
     assert any("配点を書いてください" in e for e in strategy.validate_dir(home.strategy))
 
 
 def test_reference_accounts(home: Paths) -> None:
-    refs = strategy.reference_accounts(home.strategy)
-    assert refs == ["https://www.instagram.com/instagram/"]
+    # 見本は「まだ決めていない」。参考アカウントがなくても検査に通る（AI との会話で決める）
+    assert strategy.reference_accounts(home.strategy) == []
+    assert strategy.validate_dir(home.strategy) == []
     p = home.strategy / "references.md"
+    p.write_text(
+        p.read_text("utf-8").replace(
+            "- （まだ決めていない）", "- https://www.instagram.com/instagram/（手本）"
+        ),
+        "utf-8",
+    )
+    assert strategy.reference_accounts(home.strategy) == ["https://www.instagram.com/instagram/"]
     p.write_text(
         p.read_text("utf-8").replace(
             "https://www.instagram.com/instagram/", "https://example.com/k"
@@ -179,13 +187,21 @@ def test_reference_accounts(home: Paths) -> None:
         "utf-8",
     )
     assert any("プロフィール URL ではありません" in e for e in strategy.validate_dir(home.strategy))
-    p.write_text(
-        "## 参考アカウント\nなし\n## 共通する特徴\nx\n## 探す事業者の例\nx\n## 重視すること\nx\n",
-        "utf-8",
-    )
-    assert any("1つ以上" in e for e in strategy.validate_dir(home.strategy))
     (home.strategy / "references.md").unlink()
     assert strategy.reference_accounts(home.strategy) == []
+
+
+def test_instagram_rule(home: Paths) -> None:
+    assert strategy.instagram_rule(home.strategy) == "any"
+    p = home.strategy / "targeting.md"
+    text = p.read_text("utf-8")
+    p.write_text(text.replace("- Instagram: 問わない", "- Instagram: 必須"), "utf-8")
+    assert strategy.instagram_rule(home.strategy) == "require"
+    p.write_text(text.replace("- Instagram: 問わない", "- Instagram: どちらでも"), "utf-8")
+    assert any("必須・優先・問わない" in e for e in strategy.validate_dir(home.strategy))
+    # 見出しがない、前からある設定は「問わない」
+    p.write_text(text.replace("## Instagram", "## 別の見出し"), "utf-8")
+    assert strategy.instagram_rule(home.strategy) == "any"
 
 
 def test_categories_come_from_the_profile(home: Paths) -> None:

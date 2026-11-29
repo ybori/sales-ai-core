@@ -38,7 +38,7 @@ def _turn(
 
 
 @pytest.mark.parametrize("tool", aitools.TOOLS)
-def test_conversation_three_stages(
+def test_conversation_four_stages(
     tool: str, home: Paths, conn: sqlite3.Connection, fake: Path
 ) -> None:
     from .conftest import set_sender
@@ -91,8 +91,24 @@ def test_conversation_three_stages(
     aichat.apply_stage(conn, chat, home.profile, home.strategy)
     assert strategy.regions(home.strategy) == ("東京都", "神奈川県")
 
-    # 3. 文面と署名：段階に入ると AI から案を出す。見本は送られる形（末尾の送信者情報つき）
+    # 3. 探し方：Instagram の扱いと参考アカウントを、AI と話して決める
     chat = aichat.set_stage(conn, chat, 2)
+    assert "手本" in aichat.messages(conn, chat.id)[-1]["text"]
+    chat = _turn(conn, runner, chat, "Instagram がある相手を優先。手本は一緒に探して")
+    prompt = [json.loads(x) for x in fake.read_text("utf-8").splitlines()][-1]["prompt"]
+    assert "Instagram にログインしない" in prompt
+    assert chat.draft["instagram"] == "優先" and chat.status["references"] == "ai"
+    aichat.apply_stage(conn, chat, home.profile, home.strategy)
+    assert strategy.instagram_rule(home.strategy) == "prefer"
+    assert strategy.reference_accounts(home.strategy) == [
+        "https://www.instagram.com/sample_training/"
+    ]
+    targeting = (home.strategy / "targeting.md").read_text("utf-8")
+    assert "- 人事向けポータルの掲載一覧" in targeting and "- 上場企業" in targeting
+    assert "ログインせず" in targeting  # 見出しの説明の文は残る
+
+    # 4. 文面と署名：段階に入ると AI から案を出す。見本は送られる形（末尾の送信者情報つき）
+    chat = aichat.set_stage(conn, chat, aichat.MAIL_STAGE)
     aichat.say(conn, runner, chat, aichat.DRAFT_REQUEST, show=False)
     runner.wait(20)
     chat = aichat.refresh(conn, chat)

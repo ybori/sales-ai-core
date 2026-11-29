@@ -112,3 +112,30 @@ def test_set_section_helpers() -> None:
     assert strategy_form.set_section(text, "C", "z").endswith("## C\nz\n")
     body = "説明\n<!-- 例\n- 書き方\n-->\n- 古い"
     assert strategy_form.with_items(body, ["新しい"]) == "説明\n<!-- 例\n- 書き方\n-->\n\n- 新しい"
+
+
+def test_instagram_and_search_settings_from_the_screen(
+    home: Paths, conn: sqlite3.Connection
+) -> None:
+    """Instagram の扱い・探す場所・合図・足切りを画面で決める。前からある設定にも足せる。"""
+    client = TestClient(create_app(home, token="t"))
+    page = client.get("/strategy").text
+    assert 'name="instagram" value="require"' in page and "探す場所" in page
+    # 前の版の設定（新しい見出しがない）でも、空のままなら見出しを足さない
+    path = home.strategy / "targeting.md"
+    text = path.read_text("utf-8")
+    old = text.split("## Instagram")[0] + "## 毎日の収集" + text.split("## 毎日の収集")[1]
+    path.write_text(old, "utf-8")
+    strategy.commit(conn, home.profile, home.strategy, "前の版の形")
+    values = strategy_form.read(home.strategy)
+    assert values["instagram"] == "any" and values["sources"] == []
+    new = strategy_form.apply(home.strategy, _form(values))  # type: ignore[arg-type]
+    assert "## 探す場所" not in new["targeting.md"]
+    values["instagram"] = "require"
+    values["sources"] = ["スクール検索サイトの掲載一覧"]
+    r = client.post("/strategy", data=_form(values), follow_redirects=False)  # type: ignore[arg-type]
+    assert "msg=" in r.headers["location"], r.headers["location"]
+    assert strategy.instagram_rule(home.strategy) == "require"
+    saved = path.read_text("utf-8")
+    assert "- Instagram: 必須（Instagram がある相手だけ）" in saved
+    assert "## 探す場所\n- スクール検索サイトの掲載一覧" in saved

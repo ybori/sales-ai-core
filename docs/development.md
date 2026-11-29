@@ -112,7 +112,7 @@
 | ID | 要件 | 内容 |
 | --- | --- | --- |
 | NFR-01 | AIのAPI不使用 | コードからAIのAPIを呼ばない。機械検査で保証する |
-| NFR-02 | ローカル限定 | 管理画面は 127.0.0.1 でのみ待ち受ける。外部との通信はSMTP、IMAP、営業先サイトだけ（送信アドレスの設定の自動入力で、そのアドレスのドメインの MX を OS の DNS で引くことは含む。`mailsetup.py` だけが行う）。加えて、アプリが GitHub の公開リリースを確かめて取得する（ログインなし）。AI ツールのログインと実行は、AI ツール自身の通信として扱う |
+| NFR-02 | ローカル限定 | 管理画面は 127.0.0.1 でのみ待ち受ける。外部との通信はSMTP、IMAP、営業先サイトだけ（送信アドレスの設定の自動入力で、そのアドレスのドメインの MX を OS の DNS で引くことは含む。`mailsetup.py` だけが行う）。加えて、アプリが GitHub の公開リリースを確かめて取得する（ログインなし）。利用者が求めたときだけ、国税庁の法人番号公表サイトから都道府県ごとの全件データ（公開・ログインなし）を取得する（`houjin.py` だけが行う）。AI ツールのログインと実行は、AI ツール自身の通信として扱う |
 | NFR-03 | 認証情報の保護 | パスワードはOSのキーチェーンに保存する。DB、ファイル、ログに書かない |
 | NFR-04 | 固定ルールの強制 | 送信可否の規則はスクリプトが判定する。AIと `profile/strategy/` からは変更できない |
 | NFR-05 | 二重送信の防止 | 途中で落ちて再実行しても、同じ下書きを2回送らない |
@@ -233,6 +233,8 @@ uv は PATH を変えない入れ方（`UV_UNMANAGED_INSTALL`）で `.tools/bin`
 | `salesai form map-put` | フォームの項目対応表を保存（M6） | form-map スキル |
 | `salesai lead today` | 送れる枠に対する今日の目標、作る下書きの数、対象の都道府県 | routine・list-collect・draft スキル |
 | `salesai lead recheck` | 「営業お断り」の判定を、いまの検出ルールでやり直す | list-collect スキル |
+| `salesai lead seen` / `reject` / `precheck` / `candidates` / `searches` | 調べる前の重複確認、外した会社の記録、サイトの下調べ、候補の置き場、探し方の記録 | list-collect・insta-similar・routine スキル |
+| `salesai houjin fetch` / `find` / `status` | 国税庁の法人番号データの取り込みと検索（実在・所在地・閉鎖の確認） | list-collect スキル |
 | `salesai account detect` / `test-send` | メールサービスの判別と手順 / 自分宛てのテスト送信 | mail-setup スキル、利用者 |
 | `salesai sheet export --xlsx` | シートの7タブを1つの .xlsx に書き出す | sheet-sync スキル、利用者 |
 | `salesai routine start` / `finish` / `register` / `status` | 定期実行の開始・終了・登録・状態 | routine・setup スキル |

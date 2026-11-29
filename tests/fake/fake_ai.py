@@ -48,6 +48,14 @@ elif "stream-json" in args or (args[:1] == ["exec"] and "--json" in args):
                 "want": "新卒の採用ページがある",
                 "exclude": "同業の研修会社",
             }
+        elif "今の段階：探し方" in prompt:
+            proposal = {
+                "instagram": "優先",
+                "references": "https://www.instagram.com/sample_training/",
+                "sources": "人事向けポータルの掲載一覧",
+                "signals": "新卒の求人を出している",
+                "cutoffs": "上場企業",
+            }
         else:
             proposal = {
                 "template": "{{company}} ご担当者様\n\n研修のご案内です。",

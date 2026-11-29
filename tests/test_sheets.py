@@ -31,6 +31,13 @@ def test_sales_list_marks_unknown_and_never_guesses(conn: sqlite3.Connection, ho
 
 
 def test_instagram_tab_has_references_and_candidates(conn: sqlite3.Connection, home: Paths) -> None:
+    refs = home.strategy / "references.md"
+    refs.write_text(
+        refs.read_text("utf-8").replace(
+            "- （まだ決めていない）", "- https://www.instagram.com/instagram/"
+        ),
+        encoding="utf-8",
+    )
     leads.add_lead(
         conn,
         leads.parse_input(

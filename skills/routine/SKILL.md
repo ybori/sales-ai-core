@@ -42,13 +42,16 @@ description: 定期実行用の手順。夜（アプリから。収集・採点�
       - 調べる上限は `profile/strategy/targeting.md` の「## 毎日の収集」。
    2. `done` が false のあいだ、次を繰り返す。1回に探すのは5件までにし、探すたびに 1. で確かめ直す。
       - `need.email` が残っていれば、公開メールアドレスのある事業者を優先して探す。`need.form` だけが残っていれば、問い合わせフォームのある事業者も探す。
-      - list-collect の手順で、区分を順に替えながら探す。2回に1回は insta-similar の手順で、参考アカウントに似た事業者を探す。
+      - list-collect の手順で、区分を順に替えながら探す。まだ確かめていない候補（`salesai lead candidates list`）があれば先に確かめる。
+        参考アカウントが決まっていれば（`profile/strategy/references.md`）、2回に1回は insta-similar の手順で、似た事業者を探す。
    3. `done` が true になったら止める（`reason` が「送れる枠の分だけ送信対象がそろっています」か「今日調べる上限に達しました」）。
       上限で止まったときは、今日送信対象にならなかった理由（`by_eligibility_today` の連絡先なし・営業お断り・CAPTCHA の数）を要約に書く。
    4. テスターが件数を決めているときは、それに従う。
    5. 新しい候補が出なくなっても、すぐに止めない。探し方を替えて続ける:
-      対象の地域（`lead today` の `regions`）の都道府県・市区ごと、区分ごと、業種の言い換え（例「パーソナルジム」「トレーナー養成」「ピラティス 指導者養成」）、
+      `profile/strategy/targeting.md` の「## 探す場所」を順に、対象の地域（`lead today` の `regions`）の都道府県・市区ごと、区分ごと、
+      業種の言い換え（例「パーソナルジム」「トレーナー養成」「ピラティス 指導者養成」）、
       情報源（検索・協会や団体の会員一覧・講師一覧・地域のポータル）を替える。
+      前に試して候補が出なかった探し方（`salesai lead searches list`）は繰り返さない。
       3通りの探し方を続けて試しても新しい送信対象が見つからなかったときだけ、目標に届かなくても止め、試した探し方を要約に書く。
 5. 採点の漏れ: `uv run salesai lead list --unscored --json` で出たリードに、`profile/strategy/scoring.md` に従ってスコアを付ける（`salesai lead update`）。
 6. 文面案: 再作成依頼があれば先に書き直す。そのあと draft の手順で、`salesai lead today` の `to_draft`
@@ -71,6 +74,7 @@ description: 定期実行用の手順。夜（アプリから。収集・採点�
 
 1. `uv run salesai report --json` の `funnel` と、区分別・バージョン別の数字を読む。
 2. クライアント評価（営業したい率）が低い区分や情報源、配信停止・不達が多い区分を挙げる。
+   情報源ごとの成果は `uv run salesai report --by source --json` で見る。
 3. improve-logic の手順で、検索条件・採点基準・文面方針の改善案を作り、差分を見せる。**確定はテスターの確認を得てから行う**（定期実行中は確定しない）。
 
 ## 毎月
