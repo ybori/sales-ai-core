@@ -288,10 +288,11 @@ def test_t04_crash_after_pending_is_not_resent(
     def crash(*a: object, **kw: object) -> str:
         raise Crash  # SMTP の途中でプロセスが落ちたことの代わり
 
+    original = sender.mailer.deliver
     monkeypatch.setattr(sender.mailer, "deliver", crash)
     with pytest.raises(Crash):
         run(ready, clock)
-    monkeypatch.undo()
+    monkeypatch.setattr(sender.mailer, "deliver", original)
     # 再実行しても送らない
     report = run(ready, clock)
     assert report.items == [] and smtp.messages == []
