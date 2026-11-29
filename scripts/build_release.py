@@ -30,6 +30,9 @@ EXCLUDE_PREFIXES = (
     ".github/",
     "profiles/",
     "private/",
+    # デスクトップアプリのソース（アプリは別の配布物として作る）
+    "app/",
+    "scripts/check_app_size.py",
     "scripts/export_public.py",
     "scripts/build_release.py",
     ".pre-commit-config.yaml",

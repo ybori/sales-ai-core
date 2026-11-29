@@ -104,3 +104,51 @@ jobs:
         run: |
           uv export --frozen --no-dev --no-emit-project --no-hashes -o requirements-audit.txt
           uvx pip-audit -r requirements-audit.txt --strict
+
+  # 13 Rust の書式と静的解析・14 アプリのビルド（M8 から）。macOS は Apple シリコンと Intel の両方で動く版を作る
+  app:
+    name: app (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: "#13 Rust の書式（cargo fmt）"
+        working-directory: app/src-tauri
+        run: cargo fmt --check
+      - name: "#13 Rust の静的解析（clippy）"
+        working-directory: app/src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+      - name: アプリのテスト（cargo test）
+        working-directory: app/src-tauri
+        run: cargo test
+      - run: npm ci
+      - name: "#14 アプリのビルド（macOS：Apple シリコンと Intel）"
+        if: runner.os == 'macOS'
+        run: |
+          npx tauri build --target universal-apple-darwin --bundles app
+          python ../scripts/check_app_size.py src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app
+      - name: "#14 アプリのビルド（Windows）"
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          npx tauri build --bundles nsis
+          python ../scripts/check_app_size.py src-tauri/target/release/bundle/nsis/*.exe

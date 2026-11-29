@@ -25,3 +25,8 @@ profile/
 
 # 作業フォルダの道具（uv・Python・一時保存・フォーム用のブラウザ）。scripts/env.sh が使う
 .tools/
+
+# デスクトップアプリ（app/）の道具とビルド結果
+app/node_modules/
+app/src-tauri/target/
+app/src-tauri/gen/

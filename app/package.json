@@ -1,0 +1,12 @@
+{
+  "name": "salesai-app",
+  "private": true,
+  "version": "0.0.0",
+  "description": "営業AI のデスクトップアプリ（起動役）。画面は ui/ の静的なファイルと、営業AI の管理画面。",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}
