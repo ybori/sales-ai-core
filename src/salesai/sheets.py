@@ -1,8 +1,8 @@
 """Google スプレッドシート用の書き出し（クライアント仕様書 9章）。
 
 正本はローカルの DB。ここでは、シートの7つのタブに貼る表（列名と行）を作る。
-シートへの書き込みと、シートからのクライアント評価の読み取りは AI がコネクタで行い、
-このモジュール自身は外部と通信しない（NFR-02）。
+シートへの書き込みと、シートからのクライアント評価の読み取りは、AI がコネクタで行うか、
+管理画面のボタンで .xlsx を書き出し・取り込む。このモジュール自身は外部と通信しない（NFR-02）。
 
 各タブの先頭列は「ID」（リードや下書きの番号）。クライアントがシートに書いた評価を
 `salesai lead feedback` で取り込むときの目印にする。
@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from salesai import report, settings, strategy
+from salesai.errors import SalesAIError, ValidationError
 from salesai.leads import CATEGORIES, CLIENT_EVALS, DEAL_STATUSES
 
 UNKNOWN = "未確認"
@@ -410,6 +411,16 @@ def build(conn: sqlite3.Connection, strategy_dir: Path) -> dict[str, Table]:
     }
 
 
+#: 先頭がこれだと、表計算ソフトが数式として実行しうる（営業先のサイトから集めた文字列を守る）
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _safe_csv(value: Any) -> Any:
+    if isinstance(value, str) and value.startswith(_FORMULA_START):
+        return "'" + value
+    return value
+
+
 def write_csv(tabs: dict[str, Table], out_dir: Path) -> list[Path]:
     """タブごとに CSV を書き出す（Google スプレッドシートや Excel で開ける UTF-8 BOM 付き）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -419,6 +430,154 @@ def write_csv(tabs: dict[str, Table], out_dir: Path) -> list[Path]:
         with path.open("w", encoding="utf-8-sig", newline="") as f:
             w = csv.writer(f)
             w.writerow(table["columns"])
-            w.writerows(table["rows"])
+            w.writerows([_safe_csv(v) for v in row] for row in table["rows"])
         paths.append(path)
     return paths
+
+
+def to_xlsx(tabs: dict[str, Table]) -> bytes:
+    """7つのタブを1つの Excel 形式（.xlsx）にする。
+
+    Google スプレッドシートの「ファイル → インポート → スプレッドシートを置換」で、
+    全タブを一度に入れられる。
+    文字列はすべて文字として書く（「=」で始まる文字列も数式にしない）。
+    """
+    import io
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    wb = Workbook()
+    for default in list(wb.worksheets):  # 最初からある空のシートは使わない
+        wb.remove(default)
+    for name, table in tabs.items():
+        ws = wb.create_sheet(title=name[:31])
+        ws.append(list(table["columns"]))
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+        for row in table["rows"]:
+            ws.append([None if v is None else v for v in row])
+            for cell in ws[ws.max_row]:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
+        ws.freeze_panes = "A2"
+        for i, col in enumerate(table["columns"], start=1):
+            longest = max([len(str(col))] + [len(str(r[i - 1] or "")) for r in table["rows"][:200]])
+            ws.column_dimensions[ws.cell(1, i).column_letter].width = min(max(8, longest + 2), 50)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+# ---- クライアント評価の取り込み（シートからダウンロードしたファイル） -----------------------
+
+#: 評価を読むタブ
+FEEDBACK_TABS = ("営業リスト", "Instagramターゲット")
+#: 取り込むファイルの大きさの上限
+FEEDBACK_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _rows_from_csv(data: bytes) -> list[list[Any]]:
+    for enc in ("utf-8-sig", "cp932"):
+        try:
+            text = data.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        raise ValidationError("unreadable_file", "CSV の文字コードを読めませんでした")
+    return [list(r) for r in csv.reader(text.splitlines())]
+
+
+def _tables_from_file(filename: str, data: bytes) -> dict[str, list[list[Any]]]:
+    if len(data) > FEEDBACK_MAX_BYTES:
+        raise ValidationError("file_too_large", "ファイルが大きすぎます（5MB まで）")
+    name = filename.lower()
+    if name.endswith(".csv"):
+        return {"CSV": _rows_from_csv(data)}
+    if not name.endswith(".xlsx"):
+        raise ValidationError(
+            "unsupported_file",
+            "取り込めるのは .xlsx か .csv です",
+            hint="Google スプレッドシートの「ファイル → ダウンロード → Microsoft Excel（.xlsx）」"
+            "で保存してください",
+        )
+    import io
+    import zipfile
+
+    from openpyxl import load_workbook
+
+    try:
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except (zipfile.BadZipFile, KeyError, ValueError, OSError) as e:
+        raise ValidationError("unreadable_file", "Excel のファイルを読めませんでした") from e
+    tables = {
+        ws.title: [list(r) for r in ws.iter_rows(values_only=True)]
+        for ws in wb.worksheets
+        if ws.title in FEEDBACK_TABS
+    }
+    wb.close()
+    if not tables:
+        raise ValidationError(
+            "no_feedback_tab",
+            "「営業リスト」か「Instagramターゲット」のタブが見つかりません",
+            hint="営業AI から書き出したシートを、タブの名前を変えずにダウンロードしてください",
+        )
+    return tables
+
+
+def read_feedback(filename: str, data: bytes) -> list[dict[str, Any]]:
+    """シートのファイルから、評価が入っている行（ID・評価・コメント）を取り出す。"""
+    out: list[dict[str, Any]] = []
+    for tab, rows in _tables_from_file(filename, data).items():
+        header_at = next(
+            (i for i, r in enumerate(rows[:5]) if "ID" in [str(c or "").strip() for c in r]), None
+        )
+        if header_at is None:
+            raise ValidationError(
+                "no_header", f"「{tab}」に ID・クライアント評価の列が見つかりません"
+            )
+        header = [str(c or "").strip() for c in rows[header_at]]
+        if "クライアント評価" not in header:
+            raise ValidationError("no_header", f"「{tab}」に「クライアント評価」の列がありません")
+        i_id, i_eval = header.index("ID"), header.index("クライアント評価")
+        i_note = (
+            header.index("クライアントのコメント") if "クライアントのコメント" in header else None
+        )
+        for n, row in enumerate(rows[header_at + 1 :], start=header_at + 2):
+            cells = list(row) + [None] * len(header)
+            evaluation = str(cells[i_eval] or "").strip()
+            raw_id = str(cells[i_id] or "").strip()
+            if not evaluation or not raw_id:
+                continue
+            try:
+                lead_id = int(float(raw_id))
+            except ValueError:
+                out.append({"tab": tab, "row": n, "error": f"ID「{raw_id}」が数字ではありません"})
+                continue
+            note = str(cells[i_note] or "").strip() if i_note is not None else ""
+            out.append(
+                {"tab": tab, "row": n, "id": lead_id, "evaluation": evaluation, "note": note}
+            )
+    return out
+
+
+def apply_feedback(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> dict[str, Any]:
+    """読み取った評価を取り込む。取り込めない行は飛ばし、理由を返す。"""
+    from salesai.leads import set_client_eval
+
+    done: dict[str, int] = {}
+    skipped: list[str] = []
+    for it in items:
+        where = f"{it['tab']} の {it['row']} 行目"
+        if "error" in it:
+            skipped.append(f"{where}: {it['error']}")
+            continue
+        try:
+            lead = set_client_eval(conn, it["id"], it["evaluation"], it["note"], actor="client")
+        except SalesAIError as e:
+            skipped.append(f"{where}: {e.message}")
+            continue
+        label = CLIENT_EVALS.get(str(lead["client_eval"]), str(lead["client_eval"]))
+        done[label] = done.get(label, 0) + 1
+    return {"imported": sum(done.values()), "by_evaluation": done, "skipped": skipped}

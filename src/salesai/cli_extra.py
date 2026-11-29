@@ -124,9 +124,14 @@ def cmd_sheet_export(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
             raise ValidationError("unknown_tab", f"タブは {list(tabs)} のどれかです")
         tabs = {args.tab: tabs[args.tab]}
     files = sheets.write_csv(tabs, paths.exports / "sheets")
-    data = {"tabs": tabs, "csv": [str(p) for p in files]}
+    data: dict[str, Any] = {"tabs": tabs, "csv": [str(p) for p in files]}
     lines = [f"{name}: {len(t['rows'])} 行" for name, t in tabs.items()]
     lines.append(f"CSV: {paths.exports / 'sheets'}")
+    if args.xlsx:
+        xlsx = paths.exports / "sheets" / "営業AI_シート.xlsx"
+        xlsx.write_bytes(sheets.to_xlsx(tabs))
+        data["xlsx"] = str(xlsx)
+        lines.append(f"Excel（全タブ）: {xlsx}")
     return data, "\n".join(lines)
 
 
@@ -278,3 +283,8 @@ def register(
     )
     p = add("export", cmd_sheet_export, "シートの7つのタブに貼る表を書き出す", sheet)
     p.add_argument("--tab", help="1つのタブだけ書き出す")
+    p.add_argument(
+        "--xlsx",
+        action="store_true",
+        help="全タブを1つの .xlsx にも書き出す（シートへの置換インポート用）",
+    )

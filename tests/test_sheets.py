@@ -155,3 +155,113 @@ def test_cli_sheet_export_feedback_and_deal(
     capsys.readouterr()
     assert cli.main(["deal", "set", "--data", '{"status": "won"}', "--json"]) == 2
     _ = (drafts, strategy)
+
+
+def _xlsx_with_evals(
+    conn: sqlite3.Connection, home: Paths, evals: dict[int, tuple[str, str]]
+) -> bytes:
+    """書き出した .xlsx に、クライアントが評価を書き込んだ形を作る。"""
+    import io
+
+    from openpyxl import load_workbook
+
+    wb = load_workbook(io.BytesIO(sheets.to_xlsx(sheets.build(conn, home.strategy))))
+    ws = wb["営業リスト"]
+    header = [c.value for c in ws[1]]
+    i_id, i_eval = header.index("ID") + 1, header.index("クライアント評価") + 1
+    i_note = header.index("クライアントのコメント") + 1
+    for r in range(2, ws.max_row + 1):
+        lead_id = ws.cell(r, i_id).value
+        if lead_id in evals:
+            ws.cell(r, i_eval).value, ws.cell(r, i_note).value = evals[lead_id]
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_xlsx_has_all_tabs_and_keeps_text_as_text(conn: sqlite3.Connection, home: Paths) -> None:
+    import io
+
+    from openpyxl import load_workbook
+
+    add_lead(conn, 1, business='=HYPERLINK("http://evil.example")')
+    wb = load_workbook(io.BytesIO(sheets.to_xlsx(sheets.build(conn, home.strategy))))
+    assert wb.sheetnames == list(sheets.TABS)
+    ws = wb["営業リスト"]
+    assert ws["A1"].value == "ID" and ws["A1"].font.bold and ws.freeze_panes == "A2"
+    cells = [c for row in ws.iter_rows(min_row=2) for c in row if isinstance(c.value, str)]
+    evil = [c for c in cells if c.value.startswith("=HYPERLINK")]
+    assert evil and all(c.data_type == "s" for c in evil)  # 数式にしない
+
+
+def test_csv_does_not_start_with_formula(tmp_path: Path) -> None:
+    tabs = {"t": {"columns": ["a", "b", "c"], "rows": [["=1+1", "-x", "ok"], [3, None, "@a"]]}}
+    (path,) = sheets.write_csv(tabs, tmp_path)
+    rows = list(csv.reader(path.read_text("utf-8-sig").splitlines()))
+    assert rows[1] == ["'=1+1", "'-x", "ok"] and rows[2] == ["3", "", "'@a"]
+
+
+def test_feedback_from_xlsx_and_csv(conn: sqlite3.Connection, home: Paths) -> None:
+    add_lead(conn, 1)
+    add_lead(conn, 2)
+    data = _xlsx_with_evals(conn, home, {1: ("営業したい", "最優先"), 2: ("対象外", "")})
+    items = sheets.read_feedback("シート.xlsx", data)
+    assert [(i["id"], i["evaluation"]) for i in items] == [(1, "営業したい"), (2, "対象外")]
+    result = sheets.apply_feedback(conn, items)
+    assert result["imported"] == 2 and result["by_evaluation"] == {"営業したい": 1, "営業対象外": 1}
+    assert leads.get_lead(conn, 1)["client_eval_note"] == "最優先"
+
+    text = (
+        "ID,企業名・屋号,クライアント評価,クライアントのコメント\n"
+        "1,A,条件次第,年商を確認\n9,X,営業したい,\nx,Y,営業したい,\n"
+        "2,B,よく分からない,\n3,C,,\n"
+    )
+    for enc in ("utf-8-sig", "cp932"):
+        items = sheets.read_feedback("営業リスト.csv", text.encode(enc))
+        result = sheets.apply_feedback(conn, items)
+        assert result["imported"] == 1 and len(result["skipped"]) == 3
+    assert leads.get_lead(conn, 1)["client_eval"] == "conditional"
+    assert any("数字ではありません" in s for s in result["skipped"])
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "code"),
+    [
+        ("a.txt", b"x", "unsupported_file"),
+        ("a.xlsx", b"not a zip", "unreadable_file"),
+        ("a.csv", b"\xff\xfe\x00bad\x81", "unreadable_file"),
+        ("a.csv", b"x" * (sheets.FEEDBACK_MAX_BYTES + 1), "file_too_large"),
+        ("a.csv", "名前,評価\nA,営業したい\n".encode(), "no_header"),
+        ("a.csv", "ID,名前\n1,A\n".encode(), "no_header"),
+    ],
+)
+def test_feedback_rejects_bad_files(name: str, data: bytes, code: str) -> None:
+    from salesai.errors import ValidationError
+
+    with pytest.raises(ValidationError) as e:
+        sheets.read_feedback(name, data)
+    assert e.value.code == code
+
+
+def test_feedback_needs_the_list_tab() -> None:
+    import io
+
+    from openpyxl import Workbook
+
+    from salesai.errors import ValidationError
+
+    wb = Workbook()
+    wb.active.title = "別のタブ"
+    buf = io.BytesIO()
+    wb.save(buf)
+    with pytest.raises(ValidationError) as e:
+        sheets.read_feedback("a.xlsx", buf.getvalue())
+    assert e.value.code == "no_feedback_tab"
+
+
+def test_cli_sheet_export_xlsx(home: Paths, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["init"]) == 0
+    capsys.readouterr()
+    assert cli.main(["--json", "sheet", "export", "--xlsx"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert Path(out["data"]["xlsx"]).read_bytes()[:2] == b"PK"

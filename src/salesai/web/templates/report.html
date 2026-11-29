@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}レポート{% endblock %}
 {% block main %}
-<h2>レポート</h2>
+<div class="page-head"><h2>レポート</h2><a class="btn small" href="/export/sheets.xlsx" download>スプレッドシート用に書き出す（.xlsx）</a></div>
 {% if sending %}<div class="notice">送信中です。送信が終わるまで、送信中の記録は「要確認」に出しません。</div>{% endif %}
 {% if pending %}
 <div class="panel warn">
