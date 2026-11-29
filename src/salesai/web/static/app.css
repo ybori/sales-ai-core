@@ -39,6 +39,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; font-family: var(--font); background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.75;
   -webkit-font-smoothing: antialiased; }
 /* リンクは墨色に下線（青は AI のために空けておく） */
