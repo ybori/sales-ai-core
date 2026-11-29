@@ -509,7 +509,8 @@ def test_queue_badge_counts_only_drafts_waiting_for_approval(
     post(client, f"/drafts/{d1['id']}/approve")
     page = client.get("/queue")
     assert re.search(r'title="承認待ちの下書き">1<', page.text)
-    assert "承認待ち</span>" in page.text  # 状態は日本語で表示する（draft ではなく）
+    assert ">承認待ち<" in page.text  # 状態は日本語で表示する（draft ではなく）
+    assert "ロジック v" not in page.text  # 版の番号は利用者に見せない
 
 
 def test_lead_eval_in_place_and_back_keeps_filters(
@@ -589,17 +590,17 @@ def test_routine_switch_on_settings_page(client: TestClient, conn: sqlite3.Conne
 
     setup_done(conn)
     page = client.get("/settings")
-    assert "定期実行" in page.text and "未登録" in page.text
+    # アプリの定期実行（オン・オフ・時刻・自動更新）だけを出す。AI ツールの定期タスクは出さない
+    assert "定期実行" in page.text and "夜の作業の時刻" in page.text
+    assert "未登録" not in page.text
     r = post(client, "/settings/routine", {"action": "disable"})
     assert "/settings" in r.headers["location"] and routine.enabled(conn) is False
-    assert "定期実行をオンにする" in client.get("/settings").text
+    assert "定期実行を始める" in client.get("/settings").text
     post(client, "/settings/routine", {"action": "enable"})
     assert routine.enabled(conn) is True
-    routine.register(conn, "毎日 9:00 に毎日の営業作業")
-    run = routine.start(conn)
-    routine.finish(conn, int(run["run_id"]), summary="登録 7 件")
-    page = client.get("/settings")
-    assert "毎日 9:00 に毎日の営業作業" in page.text and "登録 7 件" in page.text
+    r = post(client, "/schedule", {"schedule_night": "01:30", "schedule_morning": "10:00"})
+    assert r.headers["location"].startswith("/settings")
+    assert 'value="01:30"' in client.get("/settings").text
 
 
 def test_auto_send_switch_and_sent_tab(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -797,7 +798,7 @@ def test_link_tracking_settings_and_queue_note(
     page = client.get("/settings").text
     assert "リンクの計測" in page and "utm_source=salesai" in page
     make_draft(conn, 1)
-    assert "アクセス解析用の目印" in client.get("/queue").text
+    assert "アクセス解析用の目印" not in client.get("/queue").text  # 説明は設定にだけ置く
     r = post(
         client,
         "/setup/sender",
@@ -826,9 +827,9 @@ def test_auto_update_switch_and_updated_banner(
     assert settings.get(conn, "auto_update") == "1"
     assert "新しい版に更新されました" not in client.get("/settings").text
     # 起動した後にコードが更新されたら、開き直しを促す
-    versions = iter(["abc1234 2026-11-29", "def5678 2026-11-30"])
+    versions = iter(["0.1.0", "0.2.0"])
     monkeypatch.setattr(server._CodeVersion, "_read", lambda self: next(versions))
     app = server.create_app(home, token=TOKEN, clock=FakeClock())
     fresh = TestClient(app, base_url="http://127.0.0.1:8765")
     page = fresh.get("/settings").text
-    assert "新しい版に更新されました" in page and "abc1234 2026-11-29" in page
+    assert "新しい版（v0.2.0）に更新されました" in page and "v0.1.0" in page

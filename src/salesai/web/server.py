@@ -30,8 +30,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from salesai import accounts as accounts_mod
 from salesai import (
+    __version__,
     airun,
     aitools,
     db,
@@ -49,6 +49,7 @@ from salesai import (
     strategy_form,
     terms,
 )
+from salesai import accounts as accounts_mod
 from salesai import routine as routine_mod
 from salesai import settings as settings_mod
 from salesai.clock import Clock, iso, system_clock
@@ -150,7 +151,10 @@ def _next_tries(address: str, results: list[tuple[str, bool, str]]) -> str:
 
 
 class _CodeVersion:
-    """動いているコードの版（git のコミット）。起動した後に更新されたかを見分ける。"""
+    """動いている営業AI の版（pyproject.toml の version）。起動した後に更新されたかを見分ける。
+
+    Git がなくても分かるように、版の番号で比べる（自動更新は版の番号が上がる）。
+    """
 
     def __init__(self, home: Path) -> None:
         self.home = home
@@ -160,9 +164,11 @@ class _CodeVersion:
 
     def _read(self) -> str:
         try:
-            return strategy._git(self.home, "log", "-1", "--format=%h %cs").strip()
-        except SalesAIError:
+            text = (self.home / "pyproject.toml").read_text(encoding="utf-8")
+        except OSError:
             return ""
+        m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+        return m.group(1) if m else ""
 
     def current(self) -> str:
         import time
@@ -351,6 +357,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             "strategy_version": strategy.current_version(conn),
             "version": code.started,
             "code_updated": code.updated(),
+            "code_new": code.current(),
             "ai_tool_selected": bool(settings_mod.get(conn, "ai_tool")),
         }
         base.update(ctx)
@@ -663,8 +670,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             for key in ("schedule_night", "schedule_morning"):
                 settings_mod.set_value(conn, key, str(form.get(key, "")))
         except SalesAIError as e:
-            return flash_redirect("/home", error=_error_text(e))
-        return flash_redirect("/home", "定期実行の時刻を変えました")
+            return flash_redirect("/settings", error=_error_text(e))
+        return flash_redirect("/settings", "定期実行の時刻を変えました")
 
     @app.post("/replies/sync")
     async def replies_sync(
@@ -1494,6 +1501,11 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             accounts=accounts_mod.list_accounts(conn),
             suppressions=supp,
             routine=routine_mod.status(conn),
+            ai_label=aitools.LABELS.get(settings_mod.get(conn, "ai_tool"), ""),
+            sched_logs=sched.logs(conn),
+            next_times=sched.next_times(conn),
+            app_version=__version__,
+            code_version=code.started,
             msg=msg,
             error=error,
             hard_max=rules.HARD_MAX_PER_ACCOUNT,

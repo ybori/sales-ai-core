@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block title %}営業の設定{% endblock %}
 {% block main %}
-<div class="page-head"><h2>営業の設定</h2><span class="tag ok">使用中 v{{ strategy_version }}</span></div>
-<p class="lead">AI がリストを集めて文面を作るときの、狙う相手と伝える内容です。保存すると検査して、営業ロジックの新しい版になります（<a href="/history">ロジック履歴</a>で前の版に戻せます）。AI が直した内容も、ここにそのまま出ます。</p>
+<div class="page-head"><h2>営業の設定</h2></div>
+{% include "_strategy_tabs.html" %}
+<p class="lead">AI がリストを集めて文面を作るときの、狙う相手と伝える内容です。保存すると、前の内容は「変更の履歴」に残ります。AI が直した内容も、ここにそのまま出ます。</p>
 
 {% if blanks %}
 <div class="notice" role="status">

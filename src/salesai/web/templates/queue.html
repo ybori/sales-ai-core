@@ -1,14 +1,13 @@
 {% extends "base.html" %}
 {% block title %}{{ draft_status_labels.get(status, '承認待ち') }}{% endblock %}
 {% block main %}
-<div class="page-head"><h2>{{ draft_status_labels.get(status, '承認待ち') }}</h2><span class="mode {{ 'test' if test_mode else 'live' }}">{{ '試験モード' if test_mode else '本番モード' }}</span></div>
+<div class="page-head"><h2>{{ draft_status_labels.get(status, '承認待ち') }}</h2></div>
 <nav class="tabs">
   {% for key, label in [('draft','承認待ち'),('approved','承認済み（送信待ち）'),('redo_requested','再作成依頼中'),('rejected','却下'),('failed','送信失敗'),('sent','送信済み')] %}
-  <a href="/queue?status={{ key }}" class="{{ 'on' if status == key }}">{{ label }}<span class="count">{{ tabs[key] }}</span></a>
+  {% if key in ('draft', 'approved') or tabs[key] or status == key %}<a href="/queue?status={{ key }}" class="{{ 'on' if status == key }}">{{ label }}<span class="count">{{ tabs[key] }}</span></a>{% endif %}
   {% endfor %}
 </nav>
 {% if not routine_registered and not in_app %}<p class="notice">毎日の作業（リスト収集・文面案・返信の確認など）の定期実行が、まだ登録されていません。このフォルダを Claude Code か Codex で開き、「セットアップして」と伝えると登録されます。<a href="/settings#routine">設定の「定期実行」</a></p>{% endif %}
-{% if auto_send and status == 'draft' %}<p class="notice">自動送信モードがオンです。自動チェックを通った下書きは、ここに並ばずに自動で承認され、定期実行で送られます。ここに残っているのは、自動チェックで止まったものです。</p>{% endif %}
 {% if status == 'sent' %}
 <div class="actions" style="margin:-4px 0 12px">
   <a class="btn small {{ 'primary' if not only_auto }}" href="/queue?status=sent">すべて<span class="count">{{ tabs.sent }}</span></a>
@@ -18,7 +17,7 @@
 {% if status == 'approved' %}
 <div class="panel" id="send-panel">
   <h3>送信</h3>
-  <p class="hint">承認済みの下書きを、固定ルール（上限・間隔・時間帯・停止リストなど）に通して送ります。先に「事前判定」で、送る件数と送らない理由を確認できます。</p>
+  <p class="hint">「事前判定」で、送る件数と送らない理由を先に確かめられます。</p>
   <div class="actions">
     <button hx-post="/send/preview" hx-target="#send-result" hx-disabled-elt="this" {{ 'disabled' if job.running or not tabs.approved }}>事前判定</button>
     <form method="post" action="/send/start" onsubmit="return confirm('{{ '試験モードで送信します（実際には送りません）' if test_mode else '本番の送信を開始します。承認済みの ' ~ tabs.approved ~ ' 件が実際に送られます。よろしいですか？' }}')">
@@ -37,8 +36,8 @@
 <div class="panel empty">
   {% if status == 'draft' %}
     {% if tabs.approved %}承認待ちの下書きはありません。承認済みの {{ tabs.approved }} 件は送信を待っています。<br><a class="btn primary" href="/queue?status=approved">承認済み（送信待ち）へ</a>
-    {% elif tabs.redo_requested %}承認待ちの下書きはありません。再作成を依頼した {{ tabs.redo_requested }} 件は、AI に「再作成依頼の下書きを書き直して」と伝えると戻ってきます。
-    {% else %}承認待ちの下書きはありません。AI に「リストを集めて文面を作って」と指示してください。{% endif %}
+    {% elif tabs.redo_requested %}承認待ちの下書きはありません。作り直しを頼んだ {{ tabs.redo_requested }} 件は、AI が書き直すとここに戻ります（夜の作業か、ホームの「文面を作る」）。
+    {% else %}承認待ちの下書きはありません。ホームの「リストを集める」「文面を作る」を押すと、AI が用意します。<br><a class="btn" href="/home">ホームへ</a>{% endif %}
   {% elif status == 'approved' %}送信を待っている下書きはありません。
   {% else %}この状態の下書きはありません。{% endif %}
 </div>
@@ -57,10 +56,8 @@
     <div class="editor-head">
       <h3>{{ lead.company }}</h3>
       <div class="cell-row">
-        <span class="tag {{ 'warn' if current.channel == 'form' else '' }}">{{ 'フォーム' if current.channel == 'form' else 'メール' }}</span>
-        <span class="tag {{ 'ok' if current.status == 'approved' else ('ng' if current.status in ('rejected', 'failed') else 'muted') }}">{{ draft_status_labels.get(current.status, current.status) }}</span>
+        {% if current.channel == 'form' %}<span class="tag warn">フォームで送る</span>{% endif %}
         {% if current.body_ai is defined and current.body_ai == current.body_final and not edits %}<span class="tag ai" title="AI が作った文面を、まだ誰も直していません">AI の案のまま</span>{% elif current.body_ai is defined %}<span class="tag human" title="AI の案から、人が直しました（下の「AI案との差分」で確かめられます）">人が直した</span>{% endif %}
-        <span class="tag muted" title="この下書きを作った営業ロジックのバージョン">ロジック v{{ current.strategy_version }}</span>
         {% if current.approved_by == 'auto' %}<span class="tag warn" title="自動送信モードで、自動チェックを通って承認された">自動で承認</span>{% elif current.approved_by == 'user' %}<span class="tag muted">人が承認</span>{% endif %}
       </div>
     </div>
@@ -71,7 +68,7 @@
     <input type="text" id="subject" name="subject" value="{{ edits.subject if edits else current.subject }}" {{ '' if editable else 'readonly' }}>
     <label for="body">本文 <span class="count" data-for="body" data-max="{{ body_max }}"></span></label>
     <textarea class="body" id="body" name="body" {{ '' if editable else 'readonly' }}>{{ edits.body if edits else current.body_final }}</textarea>
-    <p class="help">{{ 'フォームの文字数の上限から署名の分を引いた文字数まで書けます。署名は送信時に自動で付きます。' if current.channel == 'form' else '固定フッターは送信時に自動で付きます（内容は「固定フッター」の欄で確認できます）。' }}</p>
+    {% if current.channel == 'form' %}<p class="help">フォームの文字数の上限から、署名の分を引いた文字数まで書けます。</p>{% endif %}
     {% if editable %}
     <p class="help over-msg" hidden style="color:var(--ng)">文字数が上限を超えています。短くしてから保存・承認してください。</p>
     <div class="actions">
@@ -105,18 +102,19 @@
         {% if lead.memo %}<dt>調査メモ</dt><dd class="hint">{{ lead.memo }}</dd>{% endif %}
       </dl>
     </div>
+    {% if diff_subject or diff_body %}
     <div class="panel">
       <h3>AI案との差分</h3>
-      {% if diff_subject or diff_body %}
         {% if diff_subject %}<p class="hint">件名</p><div class="diff">{{ diff_subject|safe }}</div>{% endif %}
         {% if diff_body %}<p class="hint" {{ 'style="margin-top:8px"'|safe if diff_subject }}>本文</p><div class="diff">{{ diff_body|safe }}</div>{% endif %}
-      {% else %}<p class="hint">AI案から変更していません。</p>{% endif %}
     </div>
-    <div class="panel">
-      <h3>{{ '署名（フォームの末尾に付く）' if current.channel == 'form' else '固定フッター' }}</h3>
-      {% if link_domains %}<p class="hint">送るとき、本文と署名の {{ link_domains|join('・') }} へのリンクに、アクセス解析用の目印（utm_source=salesai など）が付きます。</p>{% endif %}
-      {% if footer %}<pre class="footer-preview">{{ footer.strip() }}</pre>{% else %}<p class="flash ng">送信者情報が未設定のため送信できません。</p>{% endif %}
-    </div>
+    {% endif %}
+    {% if footer %}
+    <details class="panel">
+      <summary>{{ '末尾に付く署名' if current.channel == 'form' else '末尾に付く送信者情報（固定フッター）' }}</summary>
+      <pre class="footer-preview" style="margin-top:8px">{{ footer.strip() }}</pre>
+    </details>
+    {% else %}<p class="flash ng">送信者情報が未設定のため送信できません。</p>{% endif %}
   </div>
   {% endif %}
 </div>

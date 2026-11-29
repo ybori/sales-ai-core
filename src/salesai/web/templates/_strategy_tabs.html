@@ -1,0 +1,6 @@
+{% set p = request.url.path %}
+<nav class="tabs" aria-label="営業の設定">
+  <a href="/strategy" class="{{ 'on' if p.startswith('/strategy') }}">狙う相手と伝える内容</a>
+  <a href="/templates" class="{{ 'on' if p.startswith('/templates') }}">文面の型</a>
+  <a href="/history" class="{{ 'on' if p.startswith('/history') }}">変更の履歴</a>
+</nav>

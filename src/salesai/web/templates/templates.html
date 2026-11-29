@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block title %}文面の型{% endblock %}
 {% block main %}
-<div class="page-head"><h2>文面の型</h2><a class="btn small" href="/templates?new=1">新しい型を追加</a></div>
-<p class="lead">AI が下書きを作るときに沿う、メール本文の型です。AI は型に沿いながら、相手ごとに内容を書き分けます。保存すると営業ロジックの新しいバージョンとして記録され、「ロジック履歴」で変更を見たり、前のバージョンに戻したりできます。</p>
+<div class="page-head"><h2>営業の設定</h2><a class="btn small" href="/templates?new=1">新しい型を追加</a></div>
+{% include "_strategy_tabs.html" %}
+<p class="lead">AI が下書きを作るときに沿う、メール本文の型です。AI は型に沿いながら、相手ごとに内容を書き分けます。保存すると、前の内容は「変更の履歴」に残ります。</p>
 <div class="templates-layout">
   <nav class="template-list" aria-label="文面の型の一覧">
     {% for t in items %}
@@ -31,7 +32,7 @@
           {% for key, label in fields.items() %}<code>{{ '{{' ~ key ~ '}}' }}</code> {{ label }}{{ '、' if not loop.last }}{% endfor %}</li>
         <li>（ ）で書いた部分は、AI が相手に合わせて文章にします（例「（相手の事業に触れる1〜2文）」）。</li>
         <li>署名・住所・配信停止の案内は書かないでください。送るときに、設定の送信者情報から自動で付きます。</li>
-        <li>件名や文字数の上限などの方針は、「ロジック履歴」の営業ロジック（文面の方針）で決まります。変えたいときは AI に頼んでください。</li>
+        <li>件名の方針や文字数の上限は、「狙う相手と伝える内容」で変えられます。</li>
       </ul>
     </details>
     <div class="actions">
@@ -41,7 +42,7 @@
   </form>
 </div>
 {% if current and items|length > 1 %}
-<form method="post" action="/templates/delete" class="delete-template" onsubmit="return confirm('文面の型「{{ current.name }}」を削除します。よろしいですか？（ロジック履歴から元に戻せます）')">
+<form method="post" action="/templates/delete" class="delete-template" onsubmit="return confirm('文面の型「{{ current.name }}」を削除します。よろしいですか？（変更の履歴に残ります）')">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="file" value="{{ current.file }}">
   <button type="submit" class="small danger">この型を削除する</button>

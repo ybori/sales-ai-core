@@ -19,7 +19,6 @@
   <div><label for="r_since">開始日</label><input type="date" id="r_since" name="since" value="{{ since }}"></div>
   <div><label for="r_until">終了日</label><input type="date" id="r_until" name="until" value="{{ until }}"></div>
   <div><label for="r_account">送信アドレス</label><select id="r_account" name="account"><option value="">すべて</option>{% for a in accounts %}<option value="{{ a.address }}" {{ 'selected' if a.address == account }}>{{ a.address }}</option>{% endfor %}</select></div>
-  <div><label for="r_dry">試験モードの記録</label><select id="r_dry" name="dry"><option value="0">含めない</option><option value="1" {{ 'selected' if dry }}>含める</option></select></div>
   <div class="end"><div class="cell-row"><button type="submit" class="primary">表示</button>{% if since or until or account %}<a class="btn" href="/report">クリア</a>{% endif %}</div></div>
 </form>
 {% set f = data.funnel %}
@@ -66,12 +65,13 @@
     <div class="stat"><span>自動応答</span><strong>{{ t.auto|int }}</strong></div>
     <div class="stat"><span>エラー</span><strong>{{ t.errors|int }}</strong></div>
   </div>
-  {% else %}<p class="empty" style="padding:16px">{{ 'この条件の送信記録はありません。' if since or until or account else 'まだ送信記録がありません。' }}{% if not dry and test_mode %}試験モードの記録を見るには「試験モードの記録：含める」にしてください。{% endif %}</p>{% endif %}
-  <label for="summary">要約 <span class="hint">AI やチームに共有するときにコピーしてください</span></label>
-  <textarea id="summary" readonly style="min-height:96px">{{ summary }}</textarea>
+  {% else %}<p class="empty" style="padding:16px">{{ 'この条件の送信記録はありません。' if since or until or account else 'まだ送信記録がありません。' }}</p>{% endif %}
+  <details><summary>チームに共有する要約</summary>
+  <textarea id="summary" readonly style="min-height:96px;margin-top:6px">{{ summary }}</textarea>
   <div class="actions"><button type="button" onclick="var b=this; navigator.clipboard.writeText(document.getElementById('summary').value).then(function(){b.textContent='コピーしました'; setTimeout(function(){b.textContent='要約をコピー'}, 2000)})">要約をコピー</button></div>
+  </details>
 </div>
-{% set dims = [] %}{% for dim, label in [('category','ターゲット区分別'),('version','ロジック別'),('industry','業種別'),('account','アドレス別'),('day','日別'),('week','週別'),('month','月別')] %}{% if data.by[dim] %}{% set _ = dims.append((dim, label)) %}{% endif %}{% endfor %}
+{% set dims = [] %}{% for dim, label in [('category','ターゲット区分別'),('industry','業種別'),('account','アドレス別'),('week','週別')] %}{% if data.by[dim] %}{% set _ = dims.append((dim, label)) %}{% endif %}{% endfor %}
 {% if dims %}
 <div class="panel">
   <h3>内訳</h3>

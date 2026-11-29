@@ -7,7 +7,7 @@
   <div class="stat"><span>今日の送信対象</span><strong>{{ numbers.stock }}</strong><small>送れる枠 {{ numbers.capacity }} 件</small></div>
   <div class="stat {{ 'attention' if numbers.queue }}"><span>承認待ち</span><strong>{{ numbers.queue }}</strong><small><a href="/queue">文面を確かめる</a></small></div>
   <div class="stat"><span>今週の送信</span><strong>{{ numbers.sent_week }}</strong><small>{{ '試験モードのため送っていません' if test_mode else '本番の送信' }}</small></div>
-  <div class="stat"><span>今週の返信</span><strong>{{ numbers.replies_week }}</strong><small>{{ ai_label or 'AI 未接続' }}</small></div>
+  <div class="stat"><span>今週の返信</span><strong>{{ numbers.replies_week }}</strong></div>
 </div>
 
 <div class="panel">
@@ -42,7 +42,7 @@
       <span class="who">AI</span><strong>夜の作業</strong><span class="when">{{ schedule_night }}</span>
       <p>更新の確認 → 返信の確認 → AI がリストを集めて文面を作る。夜は送りません。</p>
       <p>{% if sched_logs.night %}前回 {{ sched_logs.night.at|localtime }}：{{ sched_logs.night.message }}{% if sched_logs.night.replies %}（{{ sched_logs.night.replies }}）{% endif %}{% else %}まだ動いていません{% endif %}</p>
-      <p>次は {{ next_times.night }}{% if auto_update %}・自動更新オン{% if sched_logs.night and sched_logs.night.update %}（{{ sched_logs.night.update }}）{% endif %}{% endif %}</p>
+      <p>次は {{ next_times.night }}</p>
     </div>
     <div class="morning">
       <span class="who">{{ '自動' if auto_send else '人' }}</span><strong>朝</strong><span class="when">{{ schedule_morning if auto_send else '承認' }}</span>
@@ -54,13 +54,10 @@
       {% endif %}
     </div>
   </div>
-  <form method="post" action="/schedule" class="row">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>夜の作業の時刻 <input type="time" name="schedule_night" value="{{ schedule_night }}" required></label>
-    <label>朝の送信の時刻 <input type="time" name="schedule_morning" value="{{ schedule_morning }}" required></label>
-    <div class="end"><button type="submit" class="small">時刻を変える</button></div>
-  </form>
-  <p class="notice" style="margin:14px 0 0">夜も PC の電源を入れたままにしてください（電源につないでいるときはスリープしない設定）。止まっていたときは、次に PC とアプリが動いたときに1回だけ行います。</p>
+  <p class="hint"><a href="/settings#routine">時刻を変える・止める</a></p>
+  {% if not sched_logs.night or sched_logs.night.status not in ('done', 'skipped') %}
+  <p class="notice" style="margin:12px 0 0">夜も PC の電源を入れたままにしてください（電源につないでいるときはスリープしない設定）。止まっていたときは、次に PC とアプリが動いたときに1回だけ行います。</p>
+  {% endif %}
 </div>
 
 {% if runs %}
