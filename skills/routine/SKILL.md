@@ -12,13 +12,17 @@ description: 定期実行用の手順。毎日（収集・類似アカウント�
 
 - **最初に必ず** `uv run salesai routine start --kind daily --json`（毎週は `--kind weekly`、毎月は `--kind monthly`）を実行する。
   - `run` が false なら、`message` を記録して**何もせずに終わる**（管理画面で定期実行がオフになっている、または前の実行が続いている）。
-  - `run` が true なら、`run_id` を覚えておいて作業を始める。`auto_send`（自動送信モード）も覚えておく。
+  - `run` が true なら、`run_id` を覚えておいて作業を始める。`auto_send`（自動送信モード）と `auto_update`（自動更新）も覚えておく。
 - **最後に必ず** `uv run salesai routine finish --run-id <run_id> --status done --summary "<要約>" --json` を実行する。
   - 途中で止めたとき（下の「止めるとき」）は `--status stopped` にし、`--summary` に止めた理由を書く。
   - 要約には件数と理由だけを書く（会社名・宛先・本文・パスワードは書かない）。管理画面の「設定」→「定期実行」に表示される。
 
 ## 毎日
 
+0. 自動更新（`auto_update` が true のときだけ）: `uv run --no-project python scripts/auto_update.py` を実行する。
+   - 最後の行の JSON の `message` を、要約の先頭に書く（「最新版です」「最新版に更新しました」「自動では更新しません（理由）」など）。
+   - `updated` が true なら、このファイル（`skills/routine/SKILL.md`）を読み直してから、次の手順に進む（手順が変わっていることがある）。
+   - 更新できなかったとき（`updated` が false）も、止まらずに今の版で次の手順に進む。
 1. 診断: `uv run salesai doctor --json`。不合格があれば作業を止め、`hint` を記録して終わる。
 2. 返信の確認: check-replies の手順（`uv run salesai replies sync --json`）。返信があった相手は `uv run salesai deal set --json --data '{"lead_id": N, "status": "replied"}'` で記録する。
 3. 新規の収集と類似アカウント発掘（送れる枠に届くまで）:

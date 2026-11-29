@@ -415,7 +415,7 @@ def test_routine_commands_and_doctor(home: Paths, capsys: pytest.CaptureFixture[
     checks = {c["name"]: c for c in run(capsys, "doctor")[1]["data"]["checks"]}
     assert checks["routine"]["level"] == "ok" and "オン" in checks["routine"]["detail"]
     code, out = run(capsys, "routine", "start")
-    assert out["data"]["run"] is True
+    assert out["data"]["run"] is True and out["data"]["auto_update"] is True
     rid = str(out["data"]["run_id"])
     code, out = run(capsys, "routine", "finish", "--run-id", rid, "--summary", "登録 5 件")
     assert code == 0 and out["data"]["status"] == "done"
