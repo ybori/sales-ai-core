@@ -44,6 +44,9 @@ DEFAULTS: dict[str, str] = {
     "routine_registered_at": "",
     #: 使う AI ツール（claude / codex）。空なら未接続（FR-15）
     "ai_tool": "",
+    #: アプリの定期実行の時刻（FR-17）。夜はリスト集めと文面作り、朝は自動送信モードのときの送信
+    "schedule_night": "02:00",
+    "schedule_morning": "09:30",
 }
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -96,7 +99,7 @@ def validate(key: str, value: str) -> str:
                 hint="間隔の下限はコード上で決まっています（固定ルール R-08）",
             )
         return str(n)
-    if key in ("window_start", "window_end"):
+    if key in ("window_start", "window_end", "schedule_night", "schedule_morning"):
         if not _TIME_RE.match(value):
             raise ValidationError("invalid_time", "時刻は HH:MM の形式で入力してください")
         return value

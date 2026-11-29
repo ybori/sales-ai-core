@@ -37,6 +37,29 @@
   {% endif %}
 </div>
 
+<div class="panel">
+  <h3>定期実行 {% if routine_on %}<span class="tag ok">オン</span>{% else %}<span class="tag muted">オフ</span>{% endif %}
+    {% if sched_busy %}<span class="tag warn"><span class="spinner"></span>{{ sched_busy }}をしています</span>{% endif %}</h3>
+  {% if in_app %}
+  <p class="hint">毎晩 {{ schedule_night }} に、リスト集めと文面作りを AI に頼みます。朝、承認待ちを確かめてください。{% if auto_send %}自動送信モードなので、朝 {{ schedule_morning }} に送信します。{% endif %}</p>
+  {% else %}
+  <p class="hint">定期実行は、営業AI のアプリが動いているときに行います（ブラウザで開いているときは行いません）。</p>
+  {% endif %}
+  <table class="list"><tbody>
+    <tr><th>夜の作業</th><td>{% if sched_logs.night %}{{ sched_logs.night.at|localtime }}　{{ sched_logs.night.message }}{% if sched_logs.night.replies %}（{{ sched_logs.night.replies }}）{% endif %}{% else %}<span class="hint">まだ動いていません</span>{% endif %}</td></tr>
+    <tr><th>次の実行</th><td>夜 {{ next_times.night }}{% if auto_send %}・朝の送信 {{ next_times.morning }}{% endif %}</td></tr>
+    <tr><th>送信</th><td>{% if auto_send %}{% if sched_logs.morning %}{{ sched_logs.morning.at|localtime }}　{{ sched_logs.morning.message }}{% else %}朝 {{ schedule_morning }} に、送信時間帯の中で送ります{% endif %}{% else %}承認したものを、承認待ちの画面から送ります。夜には送りません{% endif %}</td></tr>
+    <tr><th>自動更新</th><td>{% if auto_update %}オン{% if sched_logs.night and sched_logs.night.update %}　{{ sched_logs.night.update }}{% endif %}{% else %}オフ{% endif %}</td></tr>
+  </tbody></table>
+  <form method="post" action="/schedule" class="row" style="margin-top:10px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>夜の作業 <input type="time" name="schedule_night" value="{{ schedule_night }}" required></label>
+    <label>朝の送信 <input type="time" name="schedule_morning" value="{{ schedule_morning }}" required></label>
+    <button type="submit" class="small">時刻を変える</button>
+  </form>
+  <p class="notice" style="margin-top:10px">夜も PC の電源を入れたままにしてください（電源につないでいるときはスリープしない設定）。止まっていたときは、次に PC とアプリが動いたときに1回だけ行います。</p>
+</div>
+
 {% if runs %}
 <div class="panel">
   <h3>最近の依頼</h3>

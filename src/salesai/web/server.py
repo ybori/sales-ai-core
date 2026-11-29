@@ -40,6 +40,7 @@ from salesai import (
     procjob,
     report,
     rules,
+    scheduler,
     sender,
     sheets,
     strategy,
@@ -305,6 +306,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     app.state.ai_job = ai_job
     runner = airun.Runner(paths.db, paths.home, clock)
     app.state.ai_runner = runner
+    sched = scheduler.Scheduler(paths, runner, clock)
+    app.state.scheduler = sched
     code = _CodeVersion(paths.home)
     job = _SendJob()
     app.state.send_job = job
@@ -557,9 +560,28 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             ai_label=aitools.LABELS.get(tool, ""),
             runs=airun.recent_runs(conn, 5),
             running=runner.running,
+            routine_on=settings_mod.get(conn, "routine_enabled") == "1",
+            schedule_night=settings_mod.get(conn, "schedule_night"),
+            schedule_morning=settings_mod.get(conn, "schedule_morning"),
+            next_times=sched.next_times(conn),
+            sched_logs=sched.logs(conn),
+            sched_busy=scheduler.JOB_LABELS.get(sched.busy, ""),
+            auto_update=settings_mod.get(conn, "auto_update") == "1",
             msg=msg,
             error=error,
         )
+
+    @app.post("/schedule")
+    async def schedule_save(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        try:
+            for key in ("schedule_night", "schedule_morning"):
+                settings_mod.set_value(conn, key, str(form.get(key, "")))
+        except SalesAIError as e:
+            return flash_redirect("/home", error=_error_text(e))
+        return flash_redirect("/home", "定期実行の時刻を変えました")
 
     @app.post("/replies/sync")
     async def replies_sync(
@@ -1539,6 +1561,9 @@ def serve(paths: Paths, port: int = 8765, open_browser: bool = True) -> None:
         airun.mark_interrupted(conn)
     finally:
         conn.close()
+    if os.environ.get("SALESAI_APP") == "1":
+        # アプリから起動したときだけ、時刻を見て夜の作業・朝の送信を行う（FR-17）
+        app.state.scheduler.start()
     url = f"http://{BIND_HOST}:{port}/"
     print(f"管理画面: {url}  （終了するには Ctrl+C）", flush=True)
     if open_browser:
