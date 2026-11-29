@@ -296,7 +296,9 @@ class Runner:
         self._stopped = False
         self._thread: threading.Thread | None = None
         #: テストで差し替える
-        self.find: Callable[[str], list[str] | None] = aitools.find
+        self.find: Callable[[str], list[str] | None] = lambda tool: aitools.find(
+            tool, workspace=self.workspace
+        )
 
     @property
     def running(self) -> bool:

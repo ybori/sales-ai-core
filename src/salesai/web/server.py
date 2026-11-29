@@ -431,7 +431,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         error: str = "",
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
-        statuses = [aitools.status(t) for t in aitools.TOOLS]
+        statuses = [aitools.status(t, workspace=paths.home) for t in aitools.TOOLS]
         return render(
             request,
             "ai.html",
@@ -471,7 +471,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             return flash_redirect(
                 "/ai", error="この PC では自動で入れられません。公式の案内を開いて入れてください"
             )
-        if not ai_job.start(f"{aitools.LABELS[tool]} を入れています", cmd, env=dict(os.environ)):
+        env = {**os.environ, "SALESAI_HOME": str(paths.home), "PYTHONUTF8": "1"}
+        if not ai_job.start(f"{aitools.LABELS[tool]} を入れています", cmd, env=env, cwd=paths.home):
             return flash_redirect(
                 "/ai", error="ほかの作業が動いています。終わってから試してください"
             )
@@ -482,7 +483,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         tool = await _tool(request)
         if tool is None:
             return flash_redirect("/ai", error=bad_tool)
-        cmd = aitools.find(tool)
+        cmd = aitools.find(tool, workspace=paths.home)
         if cmd is None:
             return flash_redirect("/ai", error=f"{aitools.LABELS[tool]} が入っていません")
         label = f"{aitools.LABELS[tool]} にログインしています（ブラウザが開きます）"
@@ -499,7 +500,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         tool = await _tool(request)
         if tool is None:
             return flash_redirect("/ai", error=bad_tool)
-        cmd = aitools.find(tool)
+        cmd = aitools.find(tool, workspace=paths.home)
         if cmd is None:
             return flash_redirect("/ai", error=f"{aitools.LABELS[tool]} が入っていません")
         args = (

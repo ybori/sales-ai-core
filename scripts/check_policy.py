@@ -51,7 +51,8 @@ RESTRICTED_IMPORTS: dict[str, str | tuple[str, ...]] = {
     "playwright": "formfill.py",
     # 営業先サイトの掲載ページを読むのは pagecheck.py、
     # 国税庁の法人番号データを取るのは houjin.py だけ
-    "urllib.request": ("pagecheck.py", "houjin.py"),
+    # Codex の公式パッケージを取るのは codexinstall.py だけ
+    "urllib.request": ("pagecheck.py", "houjin.py", "codexinstall.py"),
     "http.client": "pagecheck.py",
     "requests": "pagecheck.py",
     "httpx": "pagecheck.py",

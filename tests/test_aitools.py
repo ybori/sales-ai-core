@@ -62,17 +62,16 @@ def test_install_commands_use_official_methods(monkeypatch: pytest.MonkeyPatch) 
     win = aitools.install_command("claude", "win32")
     assert mac is not None and "https://claude.ai/install.sh" in mac[-1]
     assert win is not None and "https://claude.ai/install.ps1" in win[-1]
-    monkeypatch.setattr(
-        aitools.shutil, "which", lambda name: "/usr/bin/npm" if name == "npm" else None
-    )
-    assert aitools.install_command("codex", "darwin") == [
-        "/usr/bin/npm",
-        "install",
-        "-g",
-        "@openai/codex",
-    ]
+    # Codex は npm や Homebrew がなくても、公式のパッケージを作業フォルダに入れる
     monkeypatch.setattr(aitools.shutil, "which", lambda name: None)
-    monkeypatch.setattr(aitools.Path, "exists", lambda self: False)
+    assert aitools.install_command("codex", "win32") == [
+        aitools.sys.executable,
+        "-m",
+        "salesai.codexinstall",
+    ]
+    from salesai import codexinstall
+
+    monkeypatch.setattr(codexinstall, "target", lambda: None)
     assert aitools.install_command("codex", "win32") is None
     assert aitools.login_args("claude") == ["auth", "login", "--claudeai"]
     assert aitools.login_args("codex") == ["login"]

@@ -16,6 +16,9 @@
     <li>ログイン：{% if st.logged_in %}<span class="tag ok">ログインしています</span>{% elif st.installed %}<span class="tag">{{ st.detail }}</span>{% else %}<span class="hint">導入のあとに行います</span>{% endif %}</li>
     <li>確認：短い問い合わせをして、応答があるか確かめます</li>
   </ol>
+  {% if not st.installed and st.tool == 'codex' and can_install[st.tool] %}
+  <p class="hint">「入れる」を押すと、OpenAI の公式のファイル（約 200MB）を取得し、作業フォルダの中に入れます。PC の設定は変えません。</p>
+  {% endif %}
   <div class="actions">
     {% if not st.installed %}
       {% if can_install[st.tool] %}
