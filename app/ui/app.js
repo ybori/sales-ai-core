@@ -10,6 +10,12 @@ function boot(title, message, isError) {
   $("setup").hidden = true;
   $("boot").hidden = false;
   $("title").textContent = title;
+  if (!isError) {
+    const sp = document.createElement("span");
+    sp.className = "spinner";
+    sp.setAttribute("aria-hidden", "true");
+    $("title").prepend(sp);
+  }
   $("message").textContent = message;
   $("message").className = isError ? "error" : "muted";
   $("boot-actions").hidden = !isError;

@@ -7,49 +7,43 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div class="desk">
-  <aside class="night">
-    <div class="brand"><span class="seal" aria-hidden="true">営</span><span><strong>営業AI</strong><span id="version" class="ver"></span></span></div>
-    <p class="motto">夜に下調べを。<br>朝に、判を押すだけ。</p>
-    <p class="about">AI があなたの PC で、営業先を探して文面を用意します。送るかどうかは、あなたが決めます。</p>
-    <div class="where-box">
-      <span class="label">保存する場所</span>
-      <strong id="where">—</strong>
-      <span class="note">本体・データ・営業ロジックは、すべてこのフォルダの中に置きます。PC のほかの場所や、PATH・シェルの設定は変えません。パスワードだけは OS のキーチェーンに保存します。使わなくなったら、メニューの「アンインストール」で元に戻せます。</span>
+<main class="card">
+  <header class="brand"><span class="logo" aria-hidden="true">営</span><strong>営業AI</strong><span id="version" class="muted small"></span></header>
+
+  <section id="boot">
+    <h1 id="title"><span class="spinner" aria-hidden="true"></span>起動しています…</h1>
+    <p id="message" class="muted">管理画面を準備しています。少しお待ちください。</p>
+    <div id="boot-actions" hidden><button id="retry" type="button" class="primary">もう一度試す</button></div>
+  </section>
+
+  <section id="setup" hidden>
+    <h1>初回の準備</h1>
+    <p class="muted">営業AI を使える状態にします。インターネットにつないだまま、10分ほどお待ちください。</p>
+    <ol id="steps" class="steps"></ol>
+    <p id="setup-error" class="error" role="alert" hidden></p>
+    <div class="row">
+      <button id="start" type="button" class="primary">準備を始める</button>
+      <button id="open" type="button" class="primary" hidden>営業AI を開く</button>
     </div>
-  </aside>
+    <details id="log-box"><summary>作業の記録</summary><pre id="log" class="log"></pre></details>
 
-  <main class="sheet">
-    <section id="boot">
-      <div class="stamp" aria-hidden="true">営</div>
-      <h1 id="title">起動しています…</h1>
-      <p id="message" class="muted">管理画面を準備しています。少しお待ちください。</p>
-      <div id="boot-actions" hidden><button id="retry" type="button" class="primary">もう一度試す</button></div>
-    </section>
-
-    <section id="setup" hidden>
-      <h1>初回の準備</h1>
-      <p class="lead">営業AI を使える状態にします。インターネットにつないだまま、10分ほどお待ちください。</p>
-      <ol id="steps" class="steps"></ol>
-      <p id="setup-error" class="error" role="alert" hidden></p>
-      <div class="row">
-        <button id="start" type="button" class="primary">準備を始める</button>
-        <button id="open" type="button" class="primary" hidden>営業AI を開く</button>
-      </div>
-      <details id="log-box"><summary>作業の記録</summary><pre id="log" class="log"></pre></details>
-
-      <div class="box">
-        <h2>夜に動かすための設定</h2>
-        <p class="muted small">営業AI は毎晩、リスト集めと文面作りを行います。夜も PC の電源を入れたままにし、
-          電源につないでいるときはスリープしないように設定してください。アプリの窓を閉じても、裏で動き続けます。</p>
-        <p id="sleep-mac" class="small" hidden>macOS：システム設定 →「バッテリー」→「オプション」→
-          「電源アダプタに接続中にディスプレイがオフのときに自動スリープさせない」をオンにします。</p>
-        <p id="sleep-win" class="small" hidden>Windows：設定 →「システム」→「電源とバッテリー」→「画面とスリープ」→
-          「電源接続時に、次の時間が経過した後にデバイスをスリープ状態にする」を「なし」にします。</p>
-      </div>
-    </section>
-  </main>
-</div>
+    <div class="box">
+      <h2>保存する場所</h2>
+      <p><strong id="where">—</strong></p>
+      <p class="muted small">本体・データ・営業ロジックは、すべてこのフォルダの中に置きます。PC のほかの場所や、PATH・シェルの設定は変えません。
+        パスワードだけは OS のキーチェーンに保存します。使わなくなったら、メニューの「アンインストール」で元に戻せます。</p>
+    </div>
+    <div class="box">
+      <h2>夜に動かすための設定</h2>
+      <p class="muted small">営業AI は毎晩、リスト集めと文面作りを行います。夜も PC の電源を入れたままにし、
+        電源につないでいるときはスリープしないように設定してください。アプリの窓を閉じても、裏で動き続けます。</p>
+      <p id="sleep-mac" class="small" hidden>macOS：システム設定 →「バッテリー」→「オプション」→
+        「電源アダプタに接続中にディスプレイがオフのときに自動スリープさせない」をオンにします。</p>
+      <p id="sleep-win" class="small" hidden>Windows：設定 →「システム」→「電源とバッテリー」→「画面とスリープ」→
+        「電源接続時に、次の時間が経過した後にデバイスをスリープ状態にする」を「なし」にします。</p>
+    </div>
+  </section>
+</main>
 <script src="app.js"></script>
 </body>
 </html>
