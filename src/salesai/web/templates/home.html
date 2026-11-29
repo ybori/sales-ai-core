@@ -5,7 +5,7 @@
 
 <div class="stats">
   <div class="stat"><span>今日の送信対象</span><strong>{{ numbers.stock }}</strong><small>送れる枠 {{ numbers.capacity }} 件</small></div>
-  <div class="stat"><span>承認待ち</span><strong>{{ numbers.queue }}</strong><small><a href="/queue">文面を確かめる</a></small></div>
+  <div class="stat {{ 'attention' if numbers.queue }}"><span>承認待ち</span><strong>{{ numbers.queue }}</strong><small><a href="/queue">文面を確かめる</a></small></div>
   <div class="stat"><span>今週の送信</span><strong>{{ numbers.sent_week }}</strong><small>{{ '試験モードのため送っていません' if test_mode else '本番の送信' }}</small></div>
   <div class="stat"><span>今週の返信</span><strong>{{ numbers.replies_week }}</strong><small>{{ ai_label or 'AI 未接続' }}</small></div>
 </div>
@@ -19,7 +19,7 @@
     <form method="post" action="/ai/run">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="task" value="{{ key }}"><input type="hidden" name="screen" value="ホーム">
-      <button type="submit" class="task" {{ 'disabled' if running }}><strong>{{ label }}</strong><span class="hint">{{ task_notes[key] }}</span></button>
+      <button type="submit" class="task ai" {{ 'disabled' if running }}><strong>{{ label }}</strong><span class="hint">{{ task_notes[key] }}</span></button>
     </form>
     {% endfor %}
     <form method="post" action="/replies/sync">
@@ -39,18 +39,18 @@
   {% if not in_app %}<p class="hint">定期実行は、営業AI のアプリが動いているときに行います（ブラウザで開いているときは行いません）。</p>{% endif %}
   <div class="day">
     <div class="night">
-      <strong>夜の作業</strong><span class="when">{{ schedule_night }}</span>
+      <span class="who">AI</span><strong>夜の作業</strong><span class="when">{{ schedule_night }}</span>
       <p>更新の確認 → 返信の確認 → AI がリストを集めて文面を作る。夜は送りません。</p>
       <p>{% if sched_logs.night %}前回 {{ sched_logs.night.at|localtime }}：{{ sched_logs.night.message }}{% if sched_logs.night.replies %}（{{ sched_logs.night.replies }}）{% endif %}{% else %}まだ動いていません{% endif %}</p>
       <p>次は {{ next_times.night }}{% if auto_update %}・自動更新オン{% if sched_logs.night and sched_logs.night.update %}（{{ sched_logs.night.update }}）{% endif %}{% endif %}</p>
     </div>
     <div class="morning">
-      <strong>朝</strong><span class="when">{{ schedule_morning if auto_send else '承認' }}</span>
+      <span class="who">{{ '自動' if auto_send else '人' }}</span><strong>朝</strong><span class="when">{{ schedule_morning if auto_send else '承認' }}</span>
       {% if auto_send %}
       <p>自動送信モード：自動チェックを通った文面を、送信時間帯の中で送ります。</p>
       <p>{% if sched_logs.morning %}前回 {{ sched_logs.morning.at|localtime }}：{{ sched_logs.morning.message }}{% else %}次は {{ next_times.morning }}{% endif %}</p>
       {% else %}
-      <p><a href="/queue">承認待ち</a>で文面を確かめて判を押し、「送信を開始」で送ります。</p>
+      <p><a href="/queue">承認待ち</a>で文面を確かめて承認し、「送信を開始」で送ります。</p>
       {% endif %}
     </div>
   </div>

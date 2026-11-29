@@ -23,10 +23,15 @@
     <a href="/history" class="{{ 'on' if here.startswith('/history') }}">ロジック履歴</a>
     <a href="/settings" class="{{ 'on' if here.startswith('/settings') }}">設定</a>
     <a href="/ai" class="{{ 'on' if here.startswith('/ai') }}">AI ツールと接続</a>
-    {% if setup_done %}<span class="mode-pill mode {{ 'test' if test_mode else 'live' }}">{{ '試験モード（送信しません）' if test_mode else '本番モード' }}</span>
-    {% if auto_send %}<span class="mode-pill mode live" style="margin-top:6px">自動送信オン</span>{% endif %}{% endif %}
+
   </nav>
   <main>
+    {% if setup_done %}
+    <div class="mode-band {{ 'test' if test_mode else 'live' }}" role="status">
+      {% if test_mode %}試験モード：送信の操作をしても、実際には送りません{% else %}本番モード：承認したメールは、実際に相手に送られます{% endif %}{% if auto_send %}（自動送信オン：自動チェックを通った文面は、人の承認なしで送られます）{% endif %}
+      <a href="/settings">切り替える</a>
+    </div>
+    {% endif %}
     {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
     {% if error %}<div class="flash ng" role="alert">{{ error }}</div>{% endif %}
     {% if code_updated %}<div class="notice" role="status">営業AI が新しい版に更新されました。このブラウザのタブと「はじめる」の画面を閉じて、もう一度「はじめる」から管理画面を開いてください（データは消えていません）。</div>{% endif %}

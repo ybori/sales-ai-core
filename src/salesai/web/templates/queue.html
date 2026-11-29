@@ -7,7 +7,7 @@
   <a href="/queue?status={{ key }}" class="{{ 'on' if status == key }}">{{ label }}<span class="count">{{ tabs[key] }}</span></a>
   {% endfor %}
 </nav>
-{% if not routine_registered %}<p class="notice">毎日の作業（リスト収集・文面案・返信の確認など）の定期実行が、まだ登録されていません。このフォルダを Claude Code か Codex で開き、「セットアップして」と伝えると登録されます。<a href="/settings#routine">設定の「定期実行」</a></p>{% endif %}
+{% if not routine_registered and not in_app %}<p class="notice">毎日の作業（リスト収集・文面案・返信の確認など）の定期実行が、まだ登録されていません。このフォルダを Claude Code か Codex で開き、「セットアップして」と伝えると登録されます。<a href="/settings#routine">設定の「定期実行」</a></p>{% endif %}
 {% if auto_send and status == 'draft' %}<p class="notice">自動送信モードがオンです。自動チェックを通った下書きは、ここに並ばずに自動で承認され、定期実行で送られます。ここに残っているのは、自動チェックで止まったものです。</p>{% endif %}
 {% if status == 'sent' %}
 <div class="actions" style="margin:-4px 0 12px">
@@ -23,7 +23,7 @@
     <button hx-post="/send/preview" hx-target="#send-result" hx-disabled-elt="this" {{ 'disabled' if job.running or not tabs.approved }}>事前判定</button>
     <form method="post" action="/send/start" onsubmit="return confirm('{{ '試験モードで送信します（実際には送りません）' if test_mode else '本番の送信を開始します。承認済みの ' ~ tabs.approved ~ ' 件が実際に送られます。よろしいですか？' }}')">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button class="primary" type="submit" {{ 'disabled' if job.running or not tabs.approved }}>{{ '送信中…' if job.running else ('送信を開始（試験モード）' if test_mode else '送信を開始') }}</button>
+      <button class="{{ 'primary' if test_mode else 'send-live' }}" type="submit" {{ 'disabled' if job.running or not tabs.approved }}>{{ '送信中…' if job.running else ('送信を開始（試験モード）' if test_mode else '送信を開始') }}</button>
     </form>
   </div>
   <div id="send-result">
@@ -59,6 +59,7 @@
       <div class="cell-row">
         <span class="tag {{ 'warn' if current.channel == 'form' else '' }}">{{ 'フォーム' if current.channel == 'form' else 'メール' }}</span>
         <span class="tag {{ 'ok' if current.status == 'approved' else ('ng' if current.status in ('rejected', 'failed') else 'muted') }}">{{ draft_status_labels.get(current.status, current.status) }}</span>
+        {% if current.body_ai is defined and current.body_ai == current.body_final and not edits %}<span class="tag ai" title="AI が作った文面を、まだ誰も直していません">AI の案のまま</span>{% elif current.body_ai is defined %}<span class="tag human" title="AI の案から、人が直しました（下の「AI案との差分」で確かめられます）">人が直した</span>{% endif %}
         <span class="tag muted" title="この下書きを作った営業ロジックのバージョン">ロジック v{{ current.strategy_version }}</span>
         {% if current.approved_by == 'auto' %}<span class="tag warn" title="自動送信モードで、自動チェックを通って承認された">自動で承認</span>{% elif current.approved_by == 'user' %}<span class="tag muted">人が承認</span>{% endif %}
       </div>
@@ -74,7 +75,7 @@
     {% if editable %}
     <p class="help over-msg" hidden style="color:var(--ng)">文字数が上限を超えています。短くしてから保存・承認してください。</p>
     <div class="actions">
-      {% if current.status == 'draft' %}<button class="seal" type="submit" formaction="/drafts/{{ current.id }}/approve" title="この文面で承認する">承認</button>{% endif %}
+      {% if current.status == 'draft' %}<button class="approve" type="submit" formaction="/drafts/{{ current.id }}/approve" title="この文面で承認する">承認</button>{% endif %}
       <button type="submit">保存</button>
       <button class="danger push" type="submit" formaction="/drafts/{{ current.id }}/reject" formnovalidate onclick="return confirm('この下書きを却下しますか？')">却下</button>
     </div>
