@@ -13,14 +13,14 @@ import sqlite3
 import time as _time
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from salesai import accounts as accounts_mod
-from salesai import connectivity, credentials, formfill, formmap, mailer, rules
+from salesai import connectivity, credentials, formfill, formmap, linktag, mailer, rules
 from salesai import settings as settings_mod
 from salesai.clock import Clock, iso, parse_iso, system_clock
 from salesai.db import audit
@@ -319,6 +319,11 @@ def run(
     dry_run = dry_run or cfg.test_mode
     supp_emails, supp_domains = _suppressions(conn)
     accs = accounts_mod.list_accounts(conn, enabled_only=True)
+    domains = tracked_domains(conn, accs)
+    # 自分のサイトへのリンクに、アクセス解析用の目印を付ける（署名はフッターに入るので先に付ける）
+    cfg = replace(
+        cfg, sender=replace(cfg.sender, signature=linktag.tag_links(cfg.sender.signature, domains))
+    )
     now = clock()
     state = _load_state(conn, now, cfg.timezone, dry_run)
     interval = rules.effective_min_interval(cfg.min_interval_seconds)
@@ -436,6 +441,25 @@ def run(
 FormSubmitter = Callable[..., "formfill.FormResult"]
 
 
+def tracked_domains(
+    conn: sqlite3.Connection, accs: list[accounts_mod.Account] | None = None
+) -> tuple[str, ...]:
+    """目印を付けるサイトのドメイン。計測がオフなら空。設定がなければ送信アドレスのドメイン。"""
+    if settings_mod.get(conn, "link_tracking") != "1":
+        return ()
+    configured = linktag.parse_domains(settings_mod.get(conn, "tracked_domains") or "")
+    if configured:
+        return configured
+    if accs is None:
+        accs = accounts_mod.list_accounts(conn, enabled_only=True)
+    return linktag.default_domains(a.address for a in accs)
+
+
+def _tagged_body(conn: sqlite3.Connection, row: sqlite3.Row) -> str:
+    """承認された本文に、送るときだけ目印を付ける（保存されている本文は変えない）。"""
+    return linktag.tag_links(str(row["body_final"]), tracked_domains(conn))
+
+
 def _form_facts(
     conn: sqlite3.Connection, row: sqlite3.Row, cfg: settings_mod.SendSettings, state: _State
 ) -> rules.FormFacts:
@@ -445,7 +469,7 @@ def _form_facts(
         form_url=row["form_url"],
         has_map=fmap is not None,
         captcha=bool(fmap and fmap.get("captcha")) or row["eligibility"] == "captcha",
-        body_length=len(row["body_final"].rstrip() + footer),
+        body_length=len(_tagged_body(conn, row).rstrip() + footer),
         char_limit=fmap.get("char_limit") if fmap else None,
         sent_today=state.forms_sent,
         daily_cap=int(settings_mod.get(conn, "daily_cap_forms") or 0),
@@ -477,7 +501,7 @@ def _send_form(
     if send_id is None:
         item.error = "すでに送信済みか、送信中のまま残っています（要確認）"
         return "already_processed"
-    body = row["body_final"].rstrip() + clearance.footer
+    body = _tagged_body(conn, row).rstrip() + clearance.footer
     values = {
         "sender_name": cfg.sender.name,
         "sender_company": cfg.sender.company,
@@ -536,7 +560,7 @@ def _send_one(
         from_addr=account.address,
         from_name=f"{cfg.sender.company} {cfg.sender.name}".strip(),
         subject=row["subject"],
-        body=row["body_final"],
+        body=_tagged_body(conn, row),
     )
     try:
         password = "" if dry_run else password_lookup(account.address)

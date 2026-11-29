@@ -83,6 +83,7 @@ TEMPLATE_FIELD_LABELS = {
 FORM_SETTING_KEYS = (
     *SENDER_KEYS,
     "sender_signature",
+    "tracked_domains",
     "daily_cap_total",
     "daily_cap_forms",
     "min_interval_seconds",
@@ -327,6 +328,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 values["window_days"] = settings_mod.validate("window_days", days)
             if "test_mode_present" in form:
                 values["test_mode"] = "1" if form.get("test_mode") else "0"
+            if "link_tracking_present" in form:
+                values["link_tracking"] = "1" if form.get("link_tracking") else "0"
             for key, value in values.items():
                 settings_mod.set_value(conn, key, value)
         except SalesAIError as e:
@@ -530,6 +533,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 else rules.build_footer(cfg.sender, optout)
             )
         body_max = drafts.body_limit(conn, current, _limits()) if current else 0
+        link_domains = sender.tracked_domains(conn, accs)
         tabs = {
             s: conn.execute("SELECT COUNT(*) FROM drafts WHERE status = ?", (s,)).fetchone()[0]
             for s in QUEUE_STATUSES
@@ -547,6 +551,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             status=status,
             tabs=tabs,
             footer=footer,
+            link_domains=link_domains,
             limits=_limits(),
             body_max=body_max,
             form_map=formmap.get(conn, int(current["lead_id"])) if current else None,
@@ -1032,12 +1037,18 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         footer_preview = (
             rules.build_footer(cfg.sender, optout).strip() if cfg.sender.is_complete() else ""
         )
+        from salesai import linktag
+
+        link_default = linktag.default_domains(a.address for a in accs)
         return render(
             request,
             "settings.html",
             conn,
             s=settings_mod.get_all(conn),
             footer_preview=footer_preview,
+            link_domains=sender.tracked_domains(conn, accs),
+            link_default=link_default,
+            link_params="&".join(f"{k}={v}" for k, v in linktag.PARAMS.items()),
             accounts=accounts_mod.list_accounts(conn),
             suppressions=supp,
             routine=routine_mod.status(conn),

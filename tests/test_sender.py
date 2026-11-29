@@ -448,3 +448,39 @@ def test_self_test_needs_sender_info(conn: sqlite3.Connection, smtp: DummySmtp) 
         sender.send_self_test(conn, acc.id, password_lookup=lambda a: PW)
     assert e.value.code == "self_test_blocked"
     assert "送信者情報" in e.value.hint and not smtp.messages
+
+
+def test_links_to_own_site_are_tagged_only_when_sent(
+    ready: sqlite3.Connection, smtp: DummySmtp, clock: FakeClock
+) -> None:
+    """自社サイトへのリンクに、送るときだけ目印を付ける（保存されている本文は変えない）。"""
+    settings.set_value(ready, "sender_signature", "https://sender.example/")
+    d = add_approved_draft(ready, 1)
+    ready.execute(
+        "UPDATE drafts SET body_final = ? WHERE id = ?",
+        ("資料は https://sender.example/doc です。他社 https://other.example.jp/", d["id"]),
+    )
+    run(ready, clock, password_lookup=lambda a: PW)
+    body = smtp.messages[0].message.get_content()
+    tag = "utm_source=salesai&utm_medium=email&utm_campaign=sales-outreach"
+    assert f"https://sender.example/doc?{tag}" in body
+    assert f"https://sender.example/?{tag}" in body  # 署名のリンク
+    assert "https://other.example.jp/" in body and f"other.example.jp/?{tag}" not in body
+    assert "utm_" not in drafts.get_draft(ready, d["id"])["body_final"]
+    assert sender.tracked_domains(ready) == ("sender.example",)
+    settings.set_value(ready, "tracked_domains", "https://www.shop.example.jp/")
+    assert sender.tracked_domains(ready) == ("shop.example.jp",)
+    settings.set_value(ready, "link_tracking", "0")
+    assert sender.tracked_domains(ready) == ()
+
+
+def test_link_settings_are_validated(conn: sqlite3.Connection) -> None:
+    from salesai.errors import ValidationError
+
+    assert settings.validate("tracked_domains", "www.A.example.jp b.example.jp") == (
+        "a.example.jp, b.example.jp"
+    )
+    with pytest.raises(ValidationError):
+        settings.validate("tracked_domains", "bad domain!")
+    with pytest.raises(ValidationError):
+        settings.validate("link_tracking", "yes")

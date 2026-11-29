@@ -113,6 +113,7 @@
     </div>
     <div class="panel">
       <h3>{{ '署名（フォームの末尾に付く）' if current.channel == 'form' else '固定フッター' }}</h3>
+      {% if link_domains %}<p class="hint">送るとき、本文と署名の {{ link_domains|join('・') }} へのリンクに、アクセス解析用の目印（utm_source=salesai など）が付きます。</p>{% endif %}
       {% if footer %}<pre class="footer-preview">{{ footer.strip() }}</pre>{% else %}<p class="flash ng">送信者情報が未設定のため送信できません。</p>{% endif %}
     </div>
   </div>
