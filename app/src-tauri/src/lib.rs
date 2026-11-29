@@ -6,6 +6,7 @@
 mod nav;
 mod server;
 mod setup;
+mod uninstall;
 mod workspace;
 
 use std::path::PathBuf;
@@ -19,6 +20,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
 pub const MAIN: &str = "main";
@@ -165,7 +167,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let folder = MenuItem::with_id(app, "folder", "作業フォルダを開く", true, None::<&str>)?;
+    let remove = MenuItem::with_id(app, "uninstall", "アンインストール…", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &folder, &remove, &quit])?;
     let mut tray = TrayIconBuilder::with_id("tray")
         .menu(&menu)
         .tooltip("営業AI");
@@ -174,11 +178,87 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     }
     tray.on_menu_event(|app, event| match event.id.as_ref() {
         "open" => show_main(app),
+        "folder" => {
+            if let Some(ws) = app.state::<AppState>().workspace.clone() {
+                let _ = app.opener().open_path(ws.to_string_lossy(), None::<&str>);
+            }
+        }
+        "uninstall" => {
+            let app = app.clone();
+            std::thread::spawn(move || run_uninstall(&app));
+        }
         "quit" => app.exit(0),
         _ => {}
     })
     .build(app)?;
     Ok(())
+}
+
+/// アンインストール：確認 → キーチェーンのパスワード → 管理画面を止める → 作業フォルダとアプリの保存場所を消す。
+fn run_uninstall(app: &AppHandle) {
+    let Some(ws) = app.state::<AppState>().workspace.clone() else {
+        return;
+    };
+    let home = dirs::home_dir();
+    if let Err(e) = uninstall::check_workspace(&ws, home.as_deref()) {
+        app.dialog()
+            .message(e)
+            .kind(MessageDialogKind::Error)
+            .title("営業AI")
+            .blocking_show();
+        return;
+    }
+    let ok = app
+        .dialog()
+        .message(format!(
+            "営業AI をアンインストールしますか？\n\n次のものを消します。元に戻せません。\n\
+             ・作業フォルダ（{}）と、その中のリスト・送信の記録・営業ロジック\n\
+             ・キーチェーンに保存した送信アドレスのパスワード\n\
+             ・このアプリが作った保存場所\n\n\
+             営業ロジックを残したいときは、先に「営業の設定」から書き出してください。",
+            ws.display()
+        ))
+        .title("アンインストール")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "消す".into(),
+            "やめる".into(),
+        ))
+        .blocking_show();
+    if !ok {
+        return;
+    }
+    let mut problems = Vec::new();
+    if let Err(e) = uninstall::remove_passwords(&ws) {
+        problems.push(e);
+    }
+    stop_admin(app);
+    if let Some(w) = app.get_webview_window(MAIN) {
+        let _ = w.destroy();
+    }
+    let app_dirs = uninstall::app_dirs(app, home.as_deref());
+    let mut targets = vec![ws.clone()];
+    targets.extend(app_dirs.iter().cloned());
+    uninstall::remove_all(&targets);
+    let left = uninstall::leftovers(&ws, &app_dirs);
+    for p in &left {
+        problems.push(format!("消せませんでした: {}", p.display()));
+    }
+    let how = if cfg!(target_os = "macos") {
+        "最後に、アプリ本体（営業AI）を「アプリケーション」フォルダからゴミ箱に入れてください。"
+    } else {
+        "最後に、Windows の「設定」→「アプリ」→「インストールされているアプリ」から「営業AI」をアンインストールしてください。"
+    };
+    let body = if problems.is_empty() {
+        format!("作業フォルダとパスワードを消しました。\n{how}")
+    } else {
+        format!("一部を消せませんでした。\n{}\n\n{how}", problems.join("\n"))
+    };
+    app.dialog()
+        .message(body)
+        .title("アンインストール")
+        .blocking_show();
+    app.exit(0);
 }
 
 pub fn run() {

@@ -248,6 +248,13 @@ def register(
     p.add_argument("--schedule", required=True, help="例: 毎日 9:00 に毎日の営業作業")
     add("status", cmd_routine_status, "定期実行のオン・オフ、登録した内容、最近の記録", rt)
 
+    p = add(
+        "uninstall",
+        cmd_uninstall,
+        "キーチェーンのパスワードを消す（アプリのアンインストールで使う）",
+    )
+    p.add_argument("--yes", action="store_true", help="確認済みとして実行する")
+
     rep = sub.add_parser("replies", help="返信").add_subparsers(dest="sub", required=True)
     add("sync", cmd_replies_sync, "返信を取り込み、分類して停止リストを更新", rep)
 
@@ -292,3 +299,37 @@ def register(
         action="store_true",
         help="全タブを1つの .xlsx にも書き出す（シートへの置換インポート用）",
     )
+
+
+def cmd_uninstall(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    """キーチェーンに保存した送信アドレスのパスワードを消す（アプリのアンインストールで使う）。
+
+    作業フォルダそのものは、アプリが管理画面を止めてから消す（動いている間は消せないため）。
+    """
+    from salesai import accounts, credentials, db
+    from salesai.errors import StateError
+
+    if not args.yes:
+        raise StateError(
+            "confirm_required",
+            "アンインストールには確認が要ります",
+            hint="アプリのメニューの「アンインストール」から行ってください",
+        )
+    addresses: list[str] = []
+    if paths.db.exists():
+        conn = db.open_db(paths.db)
+        try:
+            addresses = [a.address for a in accounts.list_accounts(conn)]
+        finally:
+            conn.close()
+    for address in [*addresses, credentials.DOCTOR_PROBE]:
+        credentials.delete_password(address)
+    left = sum(1 for a in addresses if credentials.get_password(a) is not None)
+    out = {"removed": len(addresses) - left, "left": left, "workspace": str(paths.home)}
+    if left:
+        return (
+            out,
+            f"キーチェーンのパスワードを {left} 件消せませんでした。"
+            "OS のキーチェーンで「salesai」を探して消してください",
+        )
+    return out, f"キーチェーンのパスワードを {len(addresses)} 件消しました"
