@@ -31,7 +31,7 @@
 {% endfor %}</textarea>
     {% elif f.kind == 'regions' %}
       <details {{ 'open' if values[f.key] }}><summary>{% if values[f.key] %}{{ values[f.key]|join('、') }}{% else %}全国（選んでいません）{% endif %}</summary>
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:4px;margin-top:8px">
+        <div class="prefs">
         {% for p in prefectures %}<label><input type="checkbox" name="regions" value="{{ p }}" {{ 'checked' if p in values[f.key] }}> {{ p }}</label>{% endfor %}
         </div>
       </details>

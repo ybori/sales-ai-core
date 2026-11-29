@@ -1,69 +1,72 @@
 {% extends "base.html" %}
 {% block title %}ホーム{% endblock %}
 {% block main %}
-<div class="page-head"><h2>今日の状況</h2></div>
+<div class="page-head"><h2>今日の状況</h2><span class="hint">{{ today_label }}{% if sched_logs.night %}・夜の作業 {{ sched_logs.night.at|localtime }}{% endif %}</span></div>
 
 <div class="stats">
   <div class="stat"><span>今日の送信対象</span><strong>{{ numbers.stock }}</strong><small>送れる枠 {{ numbers.capacity }} 件</small></div>
-  <div class="stat"><span>承認待ち</span><strong>{{ numbers.queue }}</strong><small><a href="/queue">文面を確認する</a></small></div>
+  <div class="stat"><span>承認待ち</span><strong>{{ numbers.queue }}</strong><small><a href="/queue">文面を確かめる</a></small></div>
   <div class="stat"><span>今週の送信</span><strong>{{ numbers.sent_week }}</strong><small>{{ '試験モードのため送っていません' if test_mode else '本番の送信' }}</small></div>
-  <div class="stat"><span>今週の返信</span><strong>{{ numbers.replies_week }}</strong></div>
+  <div class="stat"><span>今週の返信</span><strong>{{ numbers.replies_week }}</strong><small>{{ ai_label or 'AI 未接続' }}</small></div>
 </div>
 
 <div class="panel">
   <h3>AI に頼む</h3>
   {% if ai_tool %}
-  <p class="hint">ボタンを押すと、{{ ai_label }} が裏で作業します。承認と本番の送信は、人が行います。</p>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">
+  <p class="hint">押すと、{{ ai_label }} が裏で作業します。承認と本番の送信は、人が行います。</p>
+  <div class="tasks" style="margin-top:12px">
     {% for key, label in tasks %}
     <form method="post" action="/ai/run">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="task" value="{{ key }}"><input type="hidden" name="screen" value="ホーム">
-      <button type="submit" style="width:100%;flex-direction:column;align-items:flex-start;padding:12px 14px" {{ 'disabled' if running }}>
-        <strong>{{ label }}</strong><span class="hint">{{ task_notes[key] }}</span>
-      </button>
+      <button type="submit" class="task" {{ 'disabled' if running }}><strong>{{ label }}</strong><span class="hint">{{ task_notes[key] }}</span></button>
     </form>
     {% endfor %}
     <form method="post" action="/replies/sync">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" style="width:100%;flex-direction:column;align-items:flex-start;padding:12px 14px">
-        <strong>返信を確認する</strong><span class="hint">配信停止も自動で反映（AI を使いません）</span>
-      </button>
+      <button type="submit" class="task manual"><strong>返信を確認する</strong><span class="hint">配信停止も自動で反映（AI を使いません）</span></button>
     </form>
   </div>
-  {% if running %}<p class="hint" style="margin-top:8px"><span class="spinner"></span>AI が作業しています。終わるまで、ほかの依頼はできません。</p>{% endif %}
+  {% if running %}<p class="hint" style="margin-top:12px"><span class="spinner"></span> AI が作業しています。終わるまで、ほかの依頼はできません。</p>{% endif %}
   {% else %}
   <p>まだ AI ツールに接続していません。<a href="/ai">AI ツールと接続</a>の画面で、Claude Code か Codex を選んでください。</p>
   {% endif %}
 </div>
 
 <div class="panel">
-  <h3>定期実行 {% if routine_on %}<span class="tag ok">オン</span>{% else %}<span class="tag muted">オフ</span>{% endif %}
-    {% if sched_busy %}<span class="tag warn"><span class="spinner"></span>{{ sched_busy }}をしています</span>{% endif %}</h3>
-  {% if in_app %}
-  <p class="hint">毎晩 {{ schedule_night }} に、リスト集めと文面作りを AI に頼みます。朝、承認待ちを確かめてください。{% if auto_send %}自動送信モードなので、朝 {{ schedule_morning }} に送信します。{% endif %}</p>
-  {% else %}
-  <p class="hint">定期実行は、営業AI のアプリが動いているときに行います（ブラウザで開いているときは行いません）。</p>
-  {% endif %}
-  <table class="list"><tbody>
-    <tr><th>夜の作業</th><td>{% if sched_logs.night %}{{ sched_logs.night.at|localtime }}　{{ sched_logs.night.message }}{% if sched_logs.night.replies %}（{{ sched_logs.night.replies }}）{% endif %}{% else %}<span class="hint">まだ動いていません</span>{% endif %}</td></tr>
-    <tr><th>次の実行</th><td>夜 {{ next_times.night }}{% if auto_send %}・朝の送信 {{ next_times.morning }}{% endif %}</td></tr>
-    <tr><th>送信</th><td>{% if auto_send %}{% if sched_logs.morning %}{{ sched_logs.morning.at|localtime }}　{{ sched_logs.morning.message }}{% else %}朝 {{ schedule_morning }} に、送信時間帯の中で送ります{% endif %}{% else %}承認したものを、承認待ちの画面から送ります。夜には送りません{% endif %}</td></tr>
-    <tr><th>自動更新</th><td>{% if auto_update %}オン{% if sched_logs.night and sched_logs.night.update %}　{{ sched_logs.night.update }}{% endif %}{% else %}オフ{% endif %}</td></tr>
-  </tbody></table>
-  <form method="post" action="/schedule" class="row" style="margin-top:10px">
+  <h3>夜と朝 {% if routine_on %}<span class="tag ok">定期実行オン</span>{% else %}<span class="tag muted">定期実行オフ</span>{% endif %}
+    {% if sched_busy %}<span class="tag warn"><span class="spinner"></span> {{ sched_busy }}をしています</span>{% endif %}</h3>
+  {% if not in_app %}<p class="hint">定期実行は、営業AI のアプリが動いているときに行います（ブラウザで開いているときは行いません）。</p>{% endif %}
+  <div class="day">
+    <div class="night">
+      <strong>夜の作業</strong><span class="when">{{ schedule_night }}</span>
+      <p>更新の確認 → 返信の確認 → AI がリストを集めて文面を作る。夜は送りません。</p>
+      <p>{% if sched_logs.night %}前回 {{ sched_logs.night.at|localtime }}：{{ sched_logs.night.message }}{% if sched_logs.night.replies %}（{{ sched_logs.night.replies }}）{% endif %}{% else %}まだ動いていません{% endif %}</p>
+      <p>次は {{ next_times.night }}{% if auto_update %}・自動更新オン{% if sched_logs.night and sched_logs.night.update %}（{{ sched_logs.night.update }}）{% endif %}{% endif %}</p>
+    </div>
+    <div class="morning">
+      <strong>朝</strong><span class="when">{{ schedule_morning if auto_send else '承認' }}</span>
+      {% if auto_send %}
+      <p>自動送信モード：自動チェックを通った文面を、送信時間帯の中で送ります。</p>
+      <p>{% if sched_logs.morning %}前回 {{ sched_logs.morning.at|localtime }}：{{ sched_logs.morning.message }}{% else %}次は {{ next_times.morning }}{% endif %}</p>
+      {% else %}
+      <p><a href="/queue">承認待ち</a>で文面を確かめて判を押し、「送信を開始」で送ります。</p>
+      {% endif %}
+    </div>
+  </div>
+  <form method="post" action="/schedule" class="row">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>夜の作業 <input type="time" name="schedule_night" value="{{ schedule_night }}" required></label>
-    <label>朝の送信 <input type="time" name="schedule_morning" value="{{ schedule_morning }}" required></label>
-    <button type="submit" class="small">時刻を変える</button>
+    <label>夜の作業の時刻 <input type="time" name="schedule_night" value="{{ schedule_night }}" required></label>
+    <label>朝の送信の時刻 <input type="time" name="schedule_morning" value="{{ schedule_morning }}" required></label>
+    <div class="end"><button type="submit" class="small">時刻を変える</button></div>
   </form>
-  <p class="notice" style="margin-top:10px">夜も PC の電源を入れたままにしてください（電源につないでいるときはスリープしない設定）。止まっていたときは、次に PC とアプリが動いたときに1回だけ行います。</p>
+  <p class="notice" style="margin:14px 0 0">夜も PC の電源を入れたままにしてください（電源につないでいるときはスリープしない設定）。止まっていたときは、次に PC とアプリが動いたときに1回だけ行います。</p>
 </div>
 
 {% if runs %}
 <div class="panel">
   <h3>最近の依頼</h3>
-  <table class="list"><tbody>
+  <table><tbody>
   {% for r in runs %}
     <tr><td><a href="/ai/runs/{{ r.id }}">{{ r.label }}</a></td><td class="hint">{{ r.started_at|localtime }}</td>
       <td>{% if r.status == 'running' %}<span class="tag warn">作業中</span>{% elif r.status == 'done' %}<span class="tag ok">完了</span>{% elif r.status == 'stopped' %}<span class="tag muted">止めました</span>{% else %}<span class="tag ng">止まりました</span>{% endif %}</td></tr>

@@ -260,6 +260,12 @@ class _SendJob:
         self.started_at = ""
 
 
+def _today_label(now: datetime, tz: str) -> str:
+    """ホームの見出しの日付（例「11月29日（土）」）。"""
+    local = now.astimezone(ZoneInfo(tz))
+    return f"{local.month}月{local.day}日（{'月火水木金土日'[local.weekday()]}）"
+
+
 #: ホームの「AI に頼む」に出す作業と、その説明
 HOME_TASKS = {
     "collect": "送れる枠に届くまで探す",
@@ -557,6 +563,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             "home.html",
             conn,
             numbers=home_numbers(conn),
+            today_label=_today_label(clock(), settings_mod.get(conn, "timezone")),
             tasks=[(k, v[0]) for k, v in airun.TASKS.items() if k in HOME_TASKS],
             task_notes=HOME_TASKS,
             ai_tool=tool,

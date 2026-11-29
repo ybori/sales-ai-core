@@ -74,7 +74,7 @@
     {% if editable %}
     <p class="help over-msg" hidden style="color:var(--ng)">文字数が上限を超えています。短くしてから保存・承認してください。</p>
     <div class="actions">
-      {% if current.status == 'draft' %}<button class="primary" type="submit" formaction="/drafts/{{ current.id }}/approve">承認</button>{% endif %}
+      {% if current.status == 'draft' %}<button class="seal" type="submit" formaction="/drafts/{{ current.id }}/approve" title="この文面で承認する">承認</button>{% endif %}
       <button type="submit">保存</button>
       <button class="danger push" type="submit" formaction="/drafts/{{ current.id }}/reject" formnovalidate onclick="return confirm('この下書きを却下しますか？')">却下</button>
     </div>
