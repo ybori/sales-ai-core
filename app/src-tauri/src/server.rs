@@ -33,6 +33,8 @@ pub fn command(ws: &Path, port: u16) -> Command {
         .current_dir(ws)
         .env("SALESAI_HOME", ws)
         .env("SALESAI_APP", "1")
+        // アプリが落ちたときに、管理画面も自分で止まるように（salesai ui が見張る）
+        .env("SALESAI_APP_PID", std::process::id().to_string())
         .stdin(Stdio::null());
     cmd
 }

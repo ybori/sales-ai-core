@@ -15,7 +15,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg", "nsis"],
+    "targets": [
+      "app",
+      "dmg",
+      "nsis"
+    ],
     "category": "Business",
     "shortDescription": "営業AI",
     "icon": [
@@ -31,8 +35,13 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["Japanese"]
+        "languages": [
+          "Japanese"
+        ]
       }
-    }
+    },
+    "resources": [
+      "resources/*"
+    ]
   }
 }

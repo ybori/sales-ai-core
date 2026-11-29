@@ -8,7 +8,9 @@ AI ツールが `uv run salesai` を直接呼んだときにも、フォーム�
 from __future__ import annotations
 
 import os
-from collections.abc import MutableMapping
+import threading
+import time
+from collections.abc import Callable, Mapping, MutableMapping
 from pathlib import Path
 
 TOOLS_DIR = ".tools"
@@ -30,3 +32,53 @@ def apply_env(home: Path, environ: MutableMapping[str, str] | None = None) -> No
     env = os.environ if environ is None else environ
     if not env.get("PLAYWRIGHT_BROWSERS_PATH") and browsers_dir(home).is_dir():
         env["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers_dir(home))
+
+
+APP_PID_ENV = "SALESAI_APP_PID"
+
+
+def pid_alive(pid: int) -> bool:
+    """そのプロセスが動いているか。Windows でも相手を止めずに確かめる。"""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        synchronize, wait_timeout = 0x00100000, 0x00000102
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined,unused-ignore]
+        handle = kernel32.OpenProcess(synchronize, False, pid)
+        if not handle:
+            return False
+        try:
+            return bool(kernel32.WaitForSingleObject(handle, 0) == wait_timeout)
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def watch_app(
+    on_gone: Callable[[], None],
+    environ: Mapping[str, str] | None = None,
+    interval: float = 5.0,
+) -> threading.Thread | None:
+    """アプリから起動されたとき、アプリが落ちたら on_gone を呼ぶ（管理画面を取り残さない）。"""
+    env = os.environ if environ is None else environ
+    raw = env.get(APP_PID_ENV, "")
+    if not raw.isdigit():
+        return None
+    pid = int(raw)
+
+    def loop() -> None:
+        while pid_alive(pid):
+            time.sleep(interval)
+        on_gone()
+
+    thread = threading.Thread(target=loop, name="watch-app", daemon=True)
+    thread.start()
+    return thread
