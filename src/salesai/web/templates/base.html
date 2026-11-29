@@ -20,6 +20,7 @@
     <a href="/templates" class="{{ 'on' if here.startswith('/templates') }}">文面の型</a>
     <a href="/history" class="{{ 'on' if here.startswith('/history') }}">ロジック履歴</a>
     <a href="/settings" class="{{ 'on' if here.startswith('/settings') }}">設定</a>
+    <a href="/ai" class="{{ 'on' if here.startswith('/ai') }}">AI ツールと接続</a>
     {% if setup_done %}<span class="mode-pill mode {{ 'test' if test_mode else 'live' }}">{{ '試験モード（送信しません）' if test_mode else '本番モード' }}</span>
     {% if auto_send %}<span class="mode-pill mode live" style="margin-top:6px">自動送信オン</span>{% endif %}{% endif %}
   </nav>
@@ -30,6 +31,13 @@
     {% block main %}{% endblock %}
   </main>
 </div>
+{% if in_app %}<script>
+// アプリの窓の中では、新しいタブで開くリンクも、そのまま開く（アプリがいつものブラウザで開く）
+document.addEventListener('click', function (e) {
+  var a = e.target.closest && e.target.closest('a[target="_blank"]');
+  if (a) a.removeAttribute('target');
+}, true);
+</script>{% endif %}
 <script>
 // お知らせを表示したら URL から消す（再読み込みで同じお知らせが出ないように）
 (function () {
