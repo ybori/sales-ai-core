@@ -229,7 +229,12 @@ def _parse_codex(obj: dict[str, Any]) -> Parsed:
         if itype == "web_search":
             return Parsed(["Web で検索"])
         if itype == "file_change":
-            return Parsed(["営業ロジックを編集"])
+            raw = item.get("changes")
+            changes: list[Any] = raw if isinstance(raw, list) else []
+            paths = [str(c.get("path", "")) for c in changes if isinstance(c, dict)]
+            if any("profile/strategy" in p.replace("\\", "/") for p in paths):
+                return Parsed(["営業ロジックを編集"])
+            return Parsed(["作業用のファイルを書く"])
         if itype == "agent_message":
             return Parsed([], result=str(item.get("text", "")))
     if kind in ("error", "turn.failed"):

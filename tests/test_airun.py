@@ -217,3 +217,16 @@ def test_ai_icon_on_every_page_sends_screen_context(
         follow_redirects=False,
     )
     assert empty.headers["location"].startswith("/leads?error=")
+
+
+def test_codex_file_changes_are_labelled_by_place() -> None:
+    strat = {
+        "type": "item.completed",
+        "item": {"type": "file_change", "changes": [{"path": "/w/profile/strategy/messaging.md"}]},
+    }
+    other = {
+        "type": "item.completed",
+        "item": {"type": "file_change", "changes": [{"path": "/w/tmp/lead.json"}]},
+    }
+    assert airun.parse_line("codex", json.dumps(strat)).events == ["営業ロジックを編集"]
+    assert airun.parse_line("codex", json.dumps(other)).events == ["作業用のファイルを書く"]
