@@ -19,9 +19,9 @@ description: 営業AIを初めて使うときのセットアップを、テス�
 2. 導入スクリプトを実行する（uv の導入、`uv sync`、ブラウザの導入、`uv run salesai init` までを行う）。
    - macOS: `sh scripts/install.sh`
    - Windows（PowerShell）: `powershell -ExecutionPolicy Bypass -File scripts/install.ps1`
-   - 「git が見つかりません」と出たら:
-     - macOS: `xcode-select --install` を実行し、開いた画面で「インストール」を押すよう伝える。終わったと言われたら、この手順をやり直す。
-     - Windows: https://git-scm.com/download/win から Git for Windows を入れるよう伝える。入れたと言われたら、この手順をやり直す。
+   - uv・Python・フォーム用のブラウザは、このフォルダの `.tools/` に入る。PC の PATH やシェルの設定は変えない。Git は要らない。
+   - 導入のあとで `uv` が見つからないと言われたら、以降のコマンドは `uv run salesai` の代わりに、
+     フォルダの直下の入口 `./salesai`（Windows は `.\salesai.cmd`）で実行する（中身は同じ）。
 3. 診断する: `uv run salesai doctor --json`
    - `keychain` か `skills` が error なら、上の「AI ツールの制限で止まったとき」のとおり、制限の外で `uv run salesai init --json` と診断をやり直す。
      許可が出せず keychain や skills が error のままなら、止まらずに先へ進み、手順5で管理画面を「はじめる」から開いてもらう

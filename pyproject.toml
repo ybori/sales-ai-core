@@ -19,6 +19,10 @@ dependencies = [
 [project.scripts]
 salesai = "salesai.cli:main"
 
+[tool.uv]
+# 一時保存を作業フォルダの中に置く（NFR-11）。入口と導入スクリプトは、環境変数で絶対パスを指定する
+cache-dir = ".tools/uv-cache"
+
 [dependency-groups]
 dev = [
     "pytest>=8",

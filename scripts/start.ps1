@@ -4,17 +4,14 @@ param([string]$Choice = "")
 $ErrorActionPreference = "Continue"
 Set-Location (Join-Path $PSScriptRoot "..")
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+# uv などはこのフォルダの .tools\ に置く（以前の導入で入れた ~\.local\bin の uv も使える）
+$env:Path = "$env:Path;$env:USERPROFILE\.local\bin"
+. (Join-Path $PSScriptRoot "env.ps1")
 
 function Fail($what) {
   Write-Host ""
   Write-Host "うまくいきませんでした: $what"
   Write-Host "この画面の内容を、担当者に送ってください。"
-  exit 1
-}
-
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-  Write-Host "git が見つかりません。https://git-scm.com/download/win から入れて、もう一度開いてください。"
   exit 1
 }
 
@@ -27,7 +24,6 @@ if (-not $ready) {
   Write-Host "はじめての準備をしています（数分かかります）…"
   powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\install.ps1"
   if ($LASTEXITCODE -ne 0) { Fail "準備（scripts\install.ps1）" }
-  $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
 }
 
 while ($true) {

@@ -123,7 +123,7 @@
 | NFR-10 | 記録 | すべての送信について、時刻、送信元、ロジックバージョン、本文のハッシュ、結果を残す |
 | NFR-11 | PC を汚さない | 作業フォルダの外に書かない（OS のキーチェーンのパスワードと、アプリ本体を除く）。PATH やシェルの設定を変えない。アンインストールで元に戻る。CI で検査する |
 | NFR-12 | Git 不要 | 利用者の PC に Git を入れなくても、導入・更新・営業ロジックの版管理ができる |
-| NFR-13 | アプリの大きさ | アプリ本体は 15MB 以下。初回の準備で取得するもの（Python・依存・フォーム用のブラウザ）は 300MB 以下 |
+| NFR-13 | アプリの大きさ | アプリ本体は 15MB 以下。初回の準備で作業フォルダに入るもの（uv・Python・依存・フォーム用のブラウザ）は 700MB 以下（2026-11-29 の実測で約620MB：依存 約310MB、ブラウザ 約210MB、Python 約80MB、uv 約30MB） |
 | NFR-14 | 署名なしでの配布 | 署名なしでも、初回に OS の警告を通る手順を画面と手順書で案内する。署名・公証は後から足せる作りにする |
 
 ## 3. 仕様
@@ -196,7 +196,9 @@ sales-ai-core/
 └── .github/                  workflows/（CI・リリース）  CODEOWNERS  ISSUE_TEMPLATE/
 ```
 
-利用者の PC の作業フォルダ（M7 以降。場所はホームの「営業AI」）：
+利用者の PC の作業フォルダ（M7 以降。場所はホームの「営業AI」）。#31 で、今の配り方（フォルダごと）でも同じ形にした：
+導入スクリプト（`scripts/install.*`）と入口（`salesai`・`salesai.cmd`）は、`scripts/env.*` で uv の一時保存・Python・フォーム用のブラウザの場所を `.tools/` に向ける。
+uv は PATH を変えない入れ方（`UV_UNMANAGED_INSTALL`）で `.tools/bin` に入れ、フォーム用のブラウザは headless shell だけを入れる（`salesai browser install`）。
 
 ```
 営業AI/
@@ -236,6 +238,7 @@ sales-ai-core/
 | `salesai routine start` / `finish` / `register` / `status` | 定期実行の開始・終了・登録・状態 | routine・setup スキル |
 | `salesai profile export` / `import` | 営業の設定の書き出し・読み込み（M11 で追加） | 利用者、アプリ |
 | `salesai uninstall` | キーチェーンの項目を消し、作業フォルダを消す準備をする（M8 で追加） | アプリ |
+| `salesai browser install` | フォーム用のブラウザ（Chromium の headless shell）を作業フォルダの `.tools/browsers` に入れる | 導入・更新のスクリプト |
 
 ### 3.5 データ
 

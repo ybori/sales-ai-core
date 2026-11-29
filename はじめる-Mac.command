@@ -2,7 +2,9 @@
 # 営業AI をはじめる（macOS）。このファイルをダブルクリックしてください。
 # 初回は必要なものを自動で入れ（数分かかります）、そのあとメニューを表示します。
 cd "$(dirname "$0")" || exit 1
-export PATH="$HOME/.local/bin:$PATH"
+# uv などはこのフォルダの .tools/ に置く（以前の導入で入れた ~/.local/bin の uv も使える）
+export PATH="$PATH:$HOME/.local/bin"
+. scripts/env.sh
 
 fail() {
   echo ""
@@ -11,13 +13,6 @@ fail() {
   read -r -p "Enter を押すと閉じます" _
   exit 1
 }
-
-if ! command -v git >/dev/null 2>&1; then
-  echo "git を入れる画面が開きます。「インストール」を押し、終わったらもう一度このファイルを開いてください。"
-  xcode-select --install >/dev/null 2>&1
-  read -r -p "Enter を押すと閉じます" _
-  exit 1
-fi
 
 if ! command -v uv >/dev/null 2>&1 || ! uv run salesai --version >/dev/null 2>&1; then
   echo "はじめての準備をしています（数分かかります）…"
