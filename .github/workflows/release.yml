@@ -1,0 +1,49 @@
+# リリース（開発ドキュメント 3.11）。v* のタグを付けると、検査を通してから、
+# 営業AI 本体の配布物を GitHub の公開リリースに置く。配布物に利用者ごとの内容が入っていないことも確かめる（T-28）。
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHON_KEYRING_BACKEND: keyrings.alt.file.PlaintextKeyring
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - run: uv run ruff format --check . && uv run ruff check .
+      - run: uv run mypy
+      - run: uv run python scripts/check_policy.py
+      - run: uv run python scripts/check_skills.py
+      - run: uv run playwright install --with-deps --only-shell chromium
+      - run: uv run pytest -q
+
+  release:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: 配布物を作る（版の一致と T-28 の検査を含む）
+        run: uv run --no-project python scripts/build_release.py --out dist --tag "$GITHUB_REF_NAME"
+      - name: 公開リリースに置く
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "営業AI $GITHUB_REF_NAME" \
+            --notes "営業AI 本体の配布物です。アプリ（M8 以降）と自動更新（scripts/auto_update.py）が、ここから取得します。中身の確かめ方：salesai-*.zip.sha256"

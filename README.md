@@ -167,6 +167,12 @@ docs/                   開発ドキュメント、コマンド規約、受け�
 
 受け入れ試験（人が Claude Code と Codex で実行する）のチェックリストは [docs/acceptance.md](docs/acceptance.md) にあります。
 
+## リリースの作り方
+
+1. `pyproject.toml` と `src/salesai/__init__.py` の版（例 `0.2.0`）を上げて、プルリクエストで main にマージする。
+2. main のその版に、タグを付けて送る：`git tag v0.2.0 && git push origin v0.2.0`
+3. GitHub Actions（`release.yml`）が検査を通してから、営業AI 本体の配布物を公開リリースに置く。配布物に利用者ごとの内容や秘密情報らしいファイルが入っていたら、作らずに止まる。
+
 ## プロファイル（利用者ごとの内容）と公開
 
 | 場所 | 中身 | リポジトリ |
