@@ -65,6 +65,20 @@
   {% include "_limit_fields.html" %}
   <div class="actions"><button class="primary" type="submit">保存する</button></div>
 </form>
+<form method="post" action="/setup/sender" class="panel">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="back" value="/settings">
+  <input type="hidden" name="link_tracking_present" value="1">
+  <h3>リンクの計測</h3>
+  <p class="help" style="margin:-4px 0 12px">営業メールに入れた自社サイトへのリンクに、アクセス解析用の目印を付けます。目印から来た人の数は、自社サイトのアクセス解析（Google アナリティクスの「集客」→「トラフィック獲得」など）で、参照元 / メディアが <code>salesai / email</code> の行として見られます。開封やクリックを営業AI が数えることはありません（外部のサーバーを使わないため）。</p>
+  <label class="check"><input type="checkbox" name="link_tracking" value="1" {{ 'checked' if s.link_tracking == '1' }}> 自社サイトへのリンクに目印を付ける</label>
+  <label for="tracked_domains">自社サイトのドメイン（任意）</label>
+  <input type="text" id="tracked_domains" name="tracked_domains" value="{{ s.tracked_domains }}" placeholder="{{ link_default|join(', ') or 'example.co.jp' }}">
+  <p class="help">空なら、送信アドレスのドメイン（{{ link_default|join('・') or 'なし' }}）。複数あればカンマで区切ります。
+    {% if link_domains %}いま目印を付ける先: <strong>{{ link_domains|join('・') }}</strong>{% else %}いまは目印を付けていません{% endif %}<br>
+    付ける目印: <code>{{ link_params }}</code></p>
+  <div class="actions"><button type="submit">保存する</button></div>
+</form>
 <div class="panel">
   <h3>送信アドレス</h3>
   {% if accounts %}

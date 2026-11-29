@@ -21,6 +21,8 @@ DEFAULTS: dict[str, str] = {
     "sender_address": "",
     "sender_contact": "",
     "sender_signature": "",
+    "link_tracking": "1",
+    "tracked_domains": "",
     "sender_phone": "",
     "daily_cap_forms": str(rules.HARD_MAX_FORMS_PER_DAY),
     "daily_cap_total": "100",
@@ -111,6 +113,17 @@ def validate(key: str, value: str) -> str:
         if value not in ("0", "1"):
             raise ValidationError("invalid_bool", "routine_enabled は 0 か 1 です")
         return value
+    if key == "link_tracking":
+        if value not in ("0", "1"):
+            raise ValidationError("invalid_bool", "link_tracking は 0 か 1 です")
+        return value
+    if key == "tracked_domains":
+        from salesai import linktag
+
+        try:
+            return ", ".join(linktag.parse_domains(value))
+        except ValueError as e:
+            raise ValidationError("invalid_domains", str(e)) from e
     if key == "test_mode":
         if value not in ("0", "1"):
             raise ValidationError("invalid_bool", "test_mode は 0 か 1 です")

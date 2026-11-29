@@ -782,3 +782,28 @@ def test_sheet_export_and_feedback_buttons(client: TestClient, conn: sqlite3.Con
     assert "ファイルを選んでください" in r.text
     # トークンがなければ受け付けない
     assert client.post("/leads/feedback", files=bad).status_code == 403
+
+
+def test_link_tracking_settings_and_queue_note(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    setup_done(conn)
+    page = client.get("/settings").text
+    assert "リンクの計測" in page and "utm_source=salesai" in page
+    make_draft(conn, 1)
+    assert "アクセス解析用の目印" in client.get("/queue").text
+    r = post(
+        client,
+        "/setup/sender",
+        {
+            "back": "/settings",
+            "link_tracking_present": "1",
+            "tracked_domains": "www.shop.example.jp",
+        },
+    )
+    assert "msg=" in r.headers["location"]
+    assert settings.get(conn, "link_tracking") == "0"
+    assert settings.get(conn, "tracked_domains") == "shop.example.jp"
+    assert "アクセス解析用の目印" not in client.get("/queue").text
+    r = post(client, "/setup/sender", {"back": "/settings", "tracked_domains": "bad!"})
+    assert "error=" in r.headers["location"]
