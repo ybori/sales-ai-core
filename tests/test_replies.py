@@ -205,3 +205,49 @@ def test_html_reply() -> None:
 
 def test_check_connection(imap: DummyImap) -> None:
     inbox.check_connection(inbox.ImapConfig("127.0.0.1", imap.port, "plain", USER, PW))
+
+
+def test_first_sync_reads_only_since_first_send(conn: sqlite3.Connection) -> None:
+    """初めての返信の確認で、受信箱の全部を読まない（最初に送った日の前日から）。送る前は読まない。"""
+    from salesai import accounts, inbox
+
+    acc = accounts.add_account(
+        conn,
+        address="me@example.jp",
+        password="pw",
+        host="smtp.example.jp",
+        port=587,
+        security="starttls",
+        imap_host="imap.example.jp",
+        imap_port=993,
+    )
+    searches: list[str] = []
+
+    class Client:
+        def login(self, u: str, p: str) -> None: ...
+        def select(self, box: str, readonly: bool = False) -> None: ...
+        def logout(self) -> None: ...
+        def uid(self, cmd: str, *args: str) -> tuple[str, list[bytes]]:
+            if cmd == "SEARCH":
+                searches.append(args[-1])
+                return "OK", [b" ".join(str(u).encode() for u in range(1, 1201))]
+            return "OK", [(b"1", b"Subject: x\\r\\n\\r\\nhello")]  # type: ignore[list-item]
+
+    def factory(config: inbox.ImapConfig) -> Client:
+        return Client()
+
+    replies.sync(conn, factory=factory, password_lookup=lambda a: "pw")  # type: ignore[arg-type]
+    assert searches == []  # まだ送っていないので、受信箱を読まない
+    from .conftest import add_approved_draft
+
+    d = add_approved_draft(conn, 1)
+    conn.execute(
+        "INSERT INTO sends(draft_id, account_id, channel, result, strategy_version, dry_run,"
+        " sent_at) VALUES (?, ?, 'email', 'sent', 1, 0, '2026-11-29T13:16:33+00:00')",
+        (d["id"], acc.id),
+    )
+    result = replies.sync(conn, factory=factory, password_lookup=lambda a: "pw")  # type: ignore[arg-type]
+    assert searches == ["SINCE 28-Nov-2026"]
+    assert result.fetched == inbox.MAX_FETCH  # 多すぎるときは新しい順に上限まで
+    replies.sync(conn, factory=factory, password_lookup=lambda a: "pw")  # type: ignore[arg-type]
+    assert searches[-1] == "UID 1201:*"  # 2回目からは続きから

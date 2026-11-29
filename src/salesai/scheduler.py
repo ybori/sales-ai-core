@@ -307,5 +307,6 @@ class Scheduler:
             when = datetime.combine(now.date(), t, now.tzinfo)
             if when <= now or self.last(conn).get(job) == period_key(job, now.date()):
                 when += timedelta(days=1)
-            out[job] = when.strftime("%m月%d日 %H:%M")
+            # strftime に日本語を渡すと Windows で落ちるので、数字だけを組み立てる
+            out[job] = f"{when.month:02d}月{when.day:02d}日 {when.hour:02d}:{when.minute:02d}"
         return out
