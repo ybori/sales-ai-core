@@ -42,6 +42,18 @@
     },
     "resources": [
       "resources/*"
-    ]
+    ],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI2NkU2MkFEMkU4N0RDMzcKUldRMzNJY3VyV0p1Sm5BUHBTQmt4Nk5jTkpzNWFoWisvZm1SYTl4QU51ay9MWmZONitzR3lCa2kK",
+      "endpoints": [
+        "https://github.com/ybori/sales-ai-core/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

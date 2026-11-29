@@ -7,6 +7,7 @@ mod nav;
 mod server;
 mod setup;
 mod uninstall;
+mod updater;
 mod workspace;
 
 use std::path::PathBuf;
@@ -133,7 +134,7 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-fn stop_admin(app: &AppHandle) {
+pub(crate) fn stop_admin(app: &AppHandle) {
     if let Some(mut s) = app.state::<AppState>().server.lock().unwrap().take() {
         s.stop();
     }
@@ -265,6 +266,8 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(AppState {
             workspace: workspace::current(),
             ..Default::default()
@@ -277,6 +280,7 @@ pub fn run() {
         .setup(|app| {
             build_window(app.handle())?;
             build_tray(app.handle())?;
+            updater::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
