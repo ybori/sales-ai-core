@@ -32,6 +32,7 @@ from markupsafe import Markup
 
 from salesai import (
     __version__,
+    aichat,
     airun,
     aitools,
     db,
@@ -611,6 +612,132 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             msg=msg,
             error=error,
         )
+
+    # ---- AI と会話して営業の設定を決める -----------------------------------------------------
+
+    def aiset_view(
+        request: Request,
+        conn: sqlite3.Connection,
+        chat: aichat.Chat,
+        msg: str = "",
+        error: str = "",
+    ) -> HTMLResponse:
+        chat = aichat.refresh(conn, chat, clock)
+        return templates.TemplateResponse(
+            request,
+            "_ai_setup.html",
+            {
+                "request": request,
+                "chat": chat,
+                "msgs": aichat.messages(conn, chat.id),
+                "pending": aichat.pending_run(conn, chat.id),
+                "stages": aichat.STAGES,
+                "fields": aichat.FIELDS,
+                "status_labels": aichat.STATUS_LABELS,
+                "preview": aichat.mail_preview(conn, chat) if chat.stage == 2 else "",
+                "unsaved_keys": aichat.unsaved(chat),
+                "msg": msg,
+                "error": error,
+            },
+        )
+
+    @app.get("/strategy/ai", response_class=HTMLResponse)
+    def aiset_page(
+        request: Request, new: int = 0, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        chat = None if new else aichat.latest_chat(conn)
+        if chat is None:
+            try:
+                chat = aichat.start_chat(
+                    conn, settings_mod.get(conn, "ai_tool"), paths.strategy, clock
+                )
+            except SalesAIError as e:
+                return flash_redirect("/settings#ai-tool", error=_error_text(e))
+        chat = aichat.refresh(conn, chat, clock)
+        return render(
+            request,
+            "ai_setup.html",
+            conn,
+            chat=chat,
+            msgs=aichat.messages(conn, chat.id),
+            pending=aichat.pending_run(conn, chat.id),
+            stages=aichat.STAGES,
+            fields=aichat.FIELDS,
+            status_labels=aichat.STATUS_LABELS,
+            preview=aichat.mail_preview(conn, chat) if chat.stage == 2 else "",
+            unsaved_keys=aichat.unsaved(chat),
+            ai_label=aitools.LABELS.get(chat.tool, ""),
+        )
+
+    def chat_or_404(conn: sqlite3.Connection, chat_id: int) -> aichat.Chat:
+        try:
+            return aichat.get_chat(conn, chat_id)
+        except SalesAIError as e:
+            raise HTTPException(404) from e
+
+    @app.get("/strategy/ai/{chat_id}/part", response_class=HTMLResponse)
+    def aiset_part(
+        request: Request, chat_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        return aiset_view(request, conn, chat_or_404(conn, chat_id))
+
+    @app.post("/strategy/ai/{chat_id}/say", response_class=HTMLResponse)
+    async def aiset_say(
+        request: Request, chat_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        chat = chat_or_404(conn, chat_id)
+        try:
+            aichat.say(conn, runner, chat, str(form.get("text", "")), clock)
+        except SalesAIError as e:
+            return aiset_view(request, conn, chat, error=_error_text(e))
+        return aiset_view(request, conn, chat)
+
+    @app.post("/strategy/ai/{chat_id}/field", response_class=HTMLResponse)
+    async def aiset_field(
+        request: Request, chat_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        chat = chat_or_404(conn, chat_id)
+        try:
+            aichat.edit_field(
+                conn, chat, str(form.get("key", "")), str(form.get("value", "")), clock
+            )
+        except SalesAIError as e:
+            return aiset_view(request, conn, chat, error=_error_text(e))
+        return aiset_view(request, conn, chat)
+
+    @app.post("/strategy/ai/{chat_id}/apply", response_class=HTMLResponse)
+    def aiset_apply(
+        request: Request, chat_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        chat = chat_or_404(conn, chat_id)
+        try:
+            version = aichat.apply_stage(conn, chat, paths.profile, paths.strategy, clock)
+        except SalesAIError as e:
+            return aiset_view(request, conn, chat, error=_error_text(e))
+        done = f"反映しました（営業の設定 v{version}）" if version else "反映しました"
+        return aiset_view(request, conn, chat, msg=done)
+
+    @app.post("/strategy/ai/{chat_id}/stage", response_class=HTMLResponse)
+    async def aiset_stage(
+        request: Request, chat_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        chat = chat_or_404(conn, chat_id)
+        try:
+            stage = int(str(form.get("stage", "0")))
+        except ValueError:
+            stage = chat.stage
+        before = chat.stage
+        chat = aichat.set_stage(conn, chat, stage, clock)
+        if chat.stage == 2 and before != 2:
+            # 文面と署名は、AI から案を出す
+            try:
+                aichat.say(conn, runner, chat, aichat.DRAFT_REQUEST, clock, show=False)
+            except SalesAIError as e:
+                return aiset_view(request, conn, chat, error=_error_text(e))
+        return aiset_view(request, conn, chat)
 
     @app.get("/strategy/export")
     def strategy_export(conn: sqlite3.Connection = Depends(get_conn)) -> Response:

@@ -103,7 +103,7 @@ def test_ai_draft_button_for_blanks(home: Paths, conn: sqlite3.Connection) -> No
     assert "AI ツールと接続</a>すると" in client.get("/strategy").text
     settings.set_value(conn, "ai_tool", "claude")
     page = client.get("/strategy").text
-    assert "AI に下書きを頼む" in page and "improve-logic" in page
+    assert "AI と会話して決める" in page and 'href="/strategy/ai"' in page
 
 
 def test_set_section_helpers() -> None:

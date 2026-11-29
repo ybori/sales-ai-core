@@ -47,6 +47,7 @@ TASKS: dict[str, tuple[str, str]] = {
     ),
     "monthly": ("月次の集計", "routine スキルの「毎月」の手順で、その月の実績を集計してください。"),
     "ask": ("AI に質問", ""),
+    "chat": ("営業の設定を AI と決める", ""),
 }
 
 RULES = (
@@ -77,6 +78,9 @@ CLAUDE_ALLOWED = (
     "Write(profile/strategy/**)",
 )
 
+#: 会話で営業の設定を決めるときに許す操作（読む・Web の検索と閲覧だけ。ファイルは書かない）
+CLAUDE_CHAT_ALLOWED = ("Read", "Glob", "Grep", "WebSearch", "WebFetch")
+
 LIMIT_WORDS = ("usage limit", "rate limit", "limit reached", "quota", "利用上限", "上限に達")
 MAX_EVENTS = 500
 
@@ -94,10 +98,16 @@ def prompt_for(task: str, screen: str = "", question: str = "") -> str:
     return "\n\n".join(parts)
 
 
-def build_command(tool: str, cmd: list[str], workspace: Path) -> list[str]:
-    """AI ツールを動かす引数。依頼文は標準入力で渡す。"""
+def build_command(
+    tool: str, cmd: list[str], workspace: Path, resume: str = "", readonly: bool = False
+) -> list[str]:
+    """AI ツールを動かす引数。依頼文は標準入力で渡す。
+
+    resume があれば、その会話の続きから再開する。readonly なら、読むことと Web の閲覧だけを許す。
+    """
     if tool == "claude":
-        return [
+        allowed = CLAUDE_CHAT_ALLOWED if readonly else CLAUDE_ALLOWED
+        args = [
             *cmd,
             "-p",
             "--output-format",
@@ -106,25 +116,32 @@ def build_command(tool: str, cmd: list[str], workspace: Path) -> list[str]:
             "--permission-mode",
             "dontAsk",
             "--allowedTools",
-            ",".join(CLAUDE_ALLOWED),
+            ",".join(allowed),
         ]
-    return [
+        return [*args, "--resume", resume] if resume else args
+    sandbox = (
+        ["--sandbox", "read-only"]
+        if readonly
+        else [
+            "--sandbox",
+            "workspace-write",
+            "-c",
+            "sandbox_workspace_write.network_access=true",
+        ]
+    )
+    common = [
         *cmd,
         "exec",
-        "--json",
         "--skip-git-repo-check",
-        "--sandbox",
-        "workspace-write",
-        "-c",
-        "sandbox_workspace_write.network_access=true",
+        *sandbox,
         "-c",
         'approval_policy="never"',
         "-c",
         'web_search="live"',
-        "-C",
-        str(workspace),
-        "-",
     ]
+    if resume:
+        return [*common, "resume", "--json", resume, "-"]
+    return [*common, "--json", "-C", str(workspace), "-"]
 
 
 # ---- 出力の読み取り（画面に出すのは種類だけ） -----------------------------------------------
@@ -185,6 +202,8 @@ class Parsed:
     events: list[str]
     result: str | None = None
     error: str | None = None
+    #: AI ツールの会話の番号（続きから再開するのに使う）
+    session: str | None = None
 
 
 def parse_line(tool: str, line: str) -> Parsed:
@@ -202,6 +221,8 @@ def parse_line(tool: str, line: str) -> Parsed:
 
 def _parse_claude(obj: dict[str, Any]) -> Parsed:
     kind = obj.get("type")
+    if kind == "system" and obj.get("session_id"):
+        return Parsed([], session=str(obj["session_id"]))
     if kind == "assistant":
         events = []
         for part in (obj.get("message") or {}).get("content") or []:
@@ -227,6 +248,8 @@ def _parse_codex(obj: dict[str, Any]) -> Parsed:
     item = obj.get("item") if isinstance(obj.get("item"), dict) else {}
     assert isinstance(item, dict)  # noqa: S101
     itype = str(item.get("type", ""))
+    if kind == "thread.started" and obj.get("thread_id"):
+        return Parsed([], session=str(obj["thread_id"]))
     if kind == "item.completed":
         if itype == "command_execution":
             return Parsed([describe_command(str(item.get("command", "")))])
@@ -279,7 +302,17 @@ class Runner:
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def start(self, tool: str, task: str, screen: str = "", question: str = "") -> int:
+    def start(
+        self,
+        tool: str,
+        task: str,
+        screen: str = "",
+        question: str = "",
+        *,
+        prompt: str = "",
+        resume: str = "",
+        readonly: bool = False,
+    ) -> int:
         if tool not in aitools.TOOLS:
             raise StateError(
                 "ai_not_connected",
@@ -288,6 +321,8 @@ class Runner:
             )
         if task not in TASKS:
             raise StateError("unknown_task", "頼めない作業です")
+        if task == "chat" and not prompt.strip():
+            raise StateError("empty_question", "AI に伝えることを書いてください")
         if task == "ask" and not question.strip():
             raise StateError("empty_question", "質問・依頼を書いてください")
         cmd = self.find(tool)
@@ -318,8 +353,8 @@ class Runner:
                 conn.close()
             self._run_id = run_id
             self._stopped = False
-            argv = build_command(tool, cmd, self.workspace)
-            prompt = prompt_for(task, screen, question)
+            argv = build_command(tool, cmd, self.workspace, resume=resume, readonly=readonly)
+            prompt = prompt or prompt_for(task, screen, question)
             self._thread = threading.Thread(
                 target=self._work, args=(run_id, tool, cmd, argv, prompt), daemon=True
             )
@@ -342,6 +377,7 @@ class Runner:
         conn = db.open_db(self.db_path)
         result = ""
         error = ""
+        session = ""
         try:
             env = aitools.tool_env(cmd)
             env["SALESAI_HOME"] = str(self.workspace)
@@ -377,6 +413,8 @@ class Runner:
                         raw_tail = [*raw_tail[-5:], line.strip()]
                     for text in parsed.events:
                         self._event(conn, run_id, text)
+                    if parsed.session:
+                        session = parsed.session
                     if parsed.result is not None:
                         result = parsed.result
                     if parsed.error is not None:
@@ -389,9 +427,9 @@ class Runner:
             shown = friendly_error(error) if error and not self._stopped else ""
             with conn:
                 conn.execute(
-                    "UPDATE ai_runs SET status = ?, finished_at = ?, result = ?, error = ?"
-                    " WHERE id = ?",
-                    (status, iso(self.clock()), result[:4000], shown, run_id),
+                    "UPDATE ai_runs SET status = ?, finished_at = ?, result = ?, error = ?,"
+                    " session_ref = ? WHERE id = ?",
+                    (status, iso(self.clock()), result[:8000], shown, session[:200], run_id),
                 )
             conn.close()
             self._proc = None

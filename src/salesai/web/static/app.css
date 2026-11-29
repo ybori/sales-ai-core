@@ -344,3 +344,36 @@ textarea.signature { min-height: 0; field-sizing: content; max-height: 10em; }
 .prefs { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 2px 8px; margin-top: 10px; }
 .prefs label { display: flex; align-items: center; gap: 6px; font-weight: 400; margin: 0; padding: 3px 0; cursor: pointer; }
 .prefs label:has(input:checked) { font-weight: 700; }
+
+/* AI と決める営業の設定 */
+.aiset-steps { display: flex; list-style: none; margin: 0 0 14px; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--card); }
+.aiset-steps li { flex: 1 1 0; border-left: 1px solid var(--line); min-width: 0; }
+.aiset-steps li:first-child { border-left: 0; }
+.aiset-steps form { margin: 0; }
+.step-btn { width: 100%; border: 0; border-radius: 0; justify-content: flex-start; gap: 10px; color: var(--muted); background: transparent; min-height: 44px; }
+.step-btn .n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; border: 1px solid var(--line-strong); }
+.aiset-steps li.now .step-btn { color: var(--text); background: var(--sunken); }
+.aiset-steps li.now .n { border-color: var(--ai); color: var(--ai); }
+.aiset-steps li.done .n { background: var(--ok); border-color: var(--ok); color: #fff; font-size: 0; }
+.aiset-steps li.done .n::before { content: "✓"; font-size: 12px; }
+.aiset-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: var(--gap); align-items: start; }
+.aiset-chat { display: flex; flex-direction: column; padding: 0; margin: 0; }
+.aiset-log { padding: 16px; display: flex; flex-direction: column; gap: 10px; max-height: 62vh; min-height: 360px; overflow-y: auto; }
+.bubble { max-width: 90%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; word-break: break-word; }
+.bubble.ai { background: var(--ai-weak); border: 1px solid var(--ai-line); border-top-left-radius: 4px; }
+.bubble.me { align-self: flex-end; background: var(--sunken); border: 1px solid var(--line); border-top-right-radius: 4px; }
+.bubble .who { display: block; font-size: 11px; font-weight: 700; color: var(--ai); }
+.bubble.me .who { color: var(--muted); text-align: right; }
+.aiset-note { align-self: center; font-size: 12px; color: var(--muted); margin: 0; }
+.aiset-choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; white-space: normal; }
+.aiset-choices form { margin: 0; }
+.chip { min-height: 30px; padding: 2px 12px; border-radius: 999px; font-weight: 400; font-size: 13px; }
+.aiset-compose { display: flex; gap: 8px; align-items: flex-end; padding: 12px 16px; border-top: 1px solid var(--line); }
+.aiset-compose textarea { min-height: 0; field-sizing: content; max-height: 30vh; flex: 1; }
+.aiset-side { margin: 0; position: sticky; top: 52px; }
+.aiset-field { margin-top: 10px; }
+.aiset-field label { margin: 0 0 4px; display: flex; gap: 6px; align-items: center; }
+.aiset-field.ai textarea { border-color: var(--ai-line); background: var(--ai-weak); }
+.aiset-field.edited textarea { border-color: var(--ink); }
+.aiset-preview { margin-top: 12px; }
+@media (max-width: 900px) { .aiset-grid { grid-template-columns: 1fr; } .aiset-side { position: static; } .aiset-steps { flex-direction: column; } .aiset-steps li { border-left: 0; border-top: 1px solid var(--line); } }
