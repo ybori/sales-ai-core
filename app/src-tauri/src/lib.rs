@@ -5,16 +5,20 @@
 
 mod nav;
 mod server;
+mod setup;
 mod workspace;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_opener::OpenerExt;
 
 pub const MAIN: &str = "main";
@@ -24,6 +28,7 @@ pub struct AppState {
     workspace: Option<PathBuf>,
     server: Mutex<Option<server::Server>>,
     port: Mutex<Option<u16>>,
+    setting_up: AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -32,6 +37,9 @@ struct Status {
     workspace: Option<String>,
     ready: bool,
     port: Option<u16>,
+    has_bundle: bool,
+    steps: Vec<(&'static str, &'static str)>,
+    os: &'static str,
 }
 
 /// 同梱の画面が、今の状態（作業フォルダ・準備の済み具合）を知るための操作。
@@ -43,7 +51,38 @@ fn app_status(app: AppHandle, state: State<'_, AppState>) -> Status {
         workspace: state.workspace.as_ref().map(|p| p.display().to_string()),
         ready,
         port: *state.port.lock().unwrap(),
+        has_bundle: setup::find_bundle(app.path().resource_dir().ok().as_deref()).is_some(),
+        steps: setup::STEPS.to_vec(),
+        os: std::env::consts::OS,
     }
+}
+
+/// 初回の準備を裏で始める。進み具合は "setup" の知らせで画面に送る。
+#[tauri::command]
+fn start_setup(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let ws = state
+        .workspace
+        .clone()
+        .ok_or("ホームのフォルダが見つかりません")?;
+    let bundle = setup::find_bundle(app.path().resource_dir().ok().as_deref())
+        .ok_or("アプリに営業AI の本体が入っていません。アプリを入れ直してください")?;
+    if state.setting_up.swap(true, Ordering::SeqCst) {
+        return Err("準備はすでに進んでいます".into());
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let emit = |e: setup::Event| {
+            let _ = handle.emit("setup", e);
+        };
+        if let Err(message) = setup::run(&bundle, &ws, &emit) {
+            emit(setup::Event::Failed { message });
+        }
+        handle
+            .state::<AppState>()
+            .setting_up
+            .store(false, Ordering::SeqCst);
+    });
+    Ok(())
 }
 
 /// 管理画面を動かし、窓に表示する。
@@ -150,7 +189,11 @@ pub fn run() {
             workspace: workspace::current(),
             ..Default::default()
         })
-        .invoke_handler(tauri::generate_handler![app_status, open_admin])
+        .invoke_handler(tauri::generate_handler![
+            app_status,
+            open_admin,
+            start_setup
+        ])
         .setup(|app| {
             build_window(app.handle())?;
             build_tray(app.handle())?;

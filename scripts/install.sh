@@ -6,14 +6,19 @@ set -eu
 cd "$(dirname "$0")/.."
 . scripts/env.sh
 
+# [[step:…]] の行は、アプリの「初回の準備」の画面が進み具合を表示するための目印
+echo "[[step:uv]]"
 if ! command -v uv >/dev/null 2>&1; then
   echo "uv を導入します（このフォルダの .tools/bin に入れます）…"
   mkdir -p "$SALESAI_TOOLS/bin"
   # UV_UNMANAGED_INSTALL：指定した場所に入れ、PATH やシェルの設定ファイルを変えない
   curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL="$SALESAI_TOOLS/bin" sh
 fi
+echo "[[step:deps]]"
 uv sync --frozen --no-dev 2>/dev/null || uv sync --no-dev
+echo "[[step:browser]]"
 uv run salesai browser install
+echo "[[step:init]]"
 uv run salesai init
 # 導入に使った一時保存を整理する（.venv はそのまま動く）
 uv cache prune --ci >/dev/null 2>&1 || true
