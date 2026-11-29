@@ -43,6 +43,8 @@ class SenderInfo:
     company: str
     address: str
     contact: str
+    #: 利用者が足す署名（役職・部署・ウェブサイトなど）。名前の下に入る。法定の表示は変えない
+    signature: str = ""
 
     def is_complete(self) -> bool:
         """特定電子メール法の表示に足りる中身があるか（空でないだけでなく、形も確かめる）。"""
@@ -243,12 +245,36 @@ UNSUBSCRIBE_INSTRUCTION = (
 OPTOUT_LABEL = "配信停止の受付先："
 
 
+#: 署名（利用者が足す部分）の上限
+SIGNATURE_MAX_LINES = 5
+SIGNATURE_MAX_CHARS = 200
+
+
+def signature_problem(signature: str) -> str | None:
+    """署名の欄の問題を返す（なければ None）。"""
+    lines = [ln for ln in signature.splitlines() if ln.strip()]
+    if len(lines) > SIGNATURE_MAX_LINES:
+        return f"署名は {SIGNATURE_MAX_LINES} 行までにしてください"
+    if len(signature) > SIGNATURE_MAX_CHARS:
+        return f"署名は {SIGNATURE_MAX_CHARS} 文字までにしてください"
+    return None
+
+
+def _signature_lines(sender: SenderInfo) -> str:
+    lines = [ln.strip() for ln in sender.signature.splitlines() if ln.strip()]
+    return "".join(f"{ln}\n" for ln in lines)
+
+
 def build_footer(sender: SenderInfo, optout_address: str) -> str:
-    """固定フッター（R-06）。送信者名・住所・連絡先・配信停止の方法と受付先を必ず載せる。"""
+    """固定フッター（R-06）。送信者名・住所・連絡先・配信停止の方法と受付先を必ず載せる。
+
+    利用者が足した署名は、名前の下に入る（法定の表示は消せない）。
+    """
     return (
         "\n\n--\n"
         f"{sender.company}\n"
         f"{sender.name}\n"
+        f"{_signature_lines(sender)}"
         f"住所：{sender.address}\n"
         f"お問い合わせ先：{sender.contact}\n"
         f"{BASIS_NOTE}\n"
@@ -265,6 +291,7 @@ def build_form_footer(sender: SenderInfo) -> str:
     return (
         "\n\n"
         f"{sender.company} {sender.name}\n"
+        f"{_signature_lines(sender)}"
         f"住所：{sender.address}\n"
         f"お問い合わせ先：{sender.contact}\n"
         f"{FORM_OPTOUT}\n"

@@ -194,3 +194,21 @@ table.breakdown th:first-child, table.breakdown td:first-child { width: 34%; }
 .guide-troubles ul, .next-try ul { margin: 6px 0 0; padding-left: 1.2em; line-height: 1.6; }
 .guide-troubles li, .next-try li { margin-bottom: 8px; }
 .next-try { margin-top: 8px; padding: 10px 14px; border-radius: 8px; background: var(--warn-weak); }
+
+/* 設定: メールの末尾の見本と署名の欄 */
+.footer-sample pre { white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 1.6; background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 8px 0 4px; }
+textarea.signature { min-height: 0; field-sizing: content; max-height: 10em; }
+
+/* 文面の型 */
+.templates-layout { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: start; }
+.template-list { display: flex; flex-direction: column; gap: 6px; }
+.template-list a { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; text-decoration: none; }
+.template-list a.on { border-color: var(--accent); }
+.template-editor textarea { font-size: 14px; line-height: 1.7; }
+.tpl-help ul { margin: 8px 0 0; padding-left: 1.2em; line-height: 1.7; }
+.delete-template { margin-top: 12px; text-align: right; }
+@media (max-width: 1100px) {
+  .templates-layout { grid-template-columns: 1fr; }
+  .template-list { flex-direction: row; flex-wrap: wrap; }
+  .template-list a { flex: 0 1 auto; min-width: 160px; }
+}

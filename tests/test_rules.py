@@ -367,3 +367,24 @@ def test_self_test_clearance() -> None:
     assert [r.rule for r in over.reasons] == ["R-04"] and over.clearance is None
     empty = rules.SenderInfo("", "", "", "")
     assert [r.rule for r in rules.clear_self_test(1, "a@b.jp", empty, 0).reasons] == ["R-06"]
+
+
+def test_signature_goes_under_the_name_and_keeps_legal_lines() -> None:
+    sender = rules.SenderInfo(
+        "山田",
+        "テスト株式会社",
+        "東京都千代田区1-1-1",
+        "03-0000-0000",
+        "営業部 部長\n\nhttps://x.jp/",
+    )
+    footer = rules.build_footer(sender, "me@sender.example")
+    assert "山田\n営業部 部長\nhttps://x.jp/\n住所：" in footer  # 空行は詰める
+    assert rules.BASIS_NOTE in footer and "配信停止の受付先" in footer
+    form = rules.build_form_footer(sender)
+    assert "テスト株式会社 山田\n営業部 部長\nhttps://x.jp/\n住所：" in form
+    assert rules.build_footer(SENDER, "a@b.jp").count("\n") == rules.build_footer(
+        rules.SenderInfo(SENDER.name, SENDER.company, SENDER.address, SENDER.contact, ""), "a@b.jp"
+    ).count("\n")
+    assert rules.signature_problem("a\nb\nc\nd\ne") is None
+    assert "5 行" in (rules.signature_problem("a\nb\nc\nd\ne\nf") or "")
+    assert "200 文字" in (rules.signature_problem("x" * 201) or "")

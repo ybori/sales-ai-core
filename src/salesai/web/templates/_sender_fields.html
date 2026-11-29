@@ -8,3 +8,6 @@
 <label for="sender_contact">連絡先</label>
 <input type="text" id="sender_contact" name="sender_contact" value="{{ s.sender_contact }}" required placeholder="03-0000-0000 / info@example.jp">
 <p class="help">電話番号・メールアドレスなど</p>
+<label for="sender_signature">署名に足す内容（任意）</label>
+<textarea id="sender_signature" name="sender_signature" class="signature" rows="3" maxlength="200" placeholder="営業部 部長&#10;https://www.example.jp/">{{ s.sender_signature }}</textarea>
+<p class="help">役職・部署・ウェブサイトなど（5行・200文字まで）。名前の下に入ります。会社名・名前・住所・お問い合わせ先・配信停止の案内は、自動で必ず入ります</p>

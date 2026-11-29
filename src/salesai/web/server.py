@@ -18,7 +18,7 @@ from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Request
@@ -68,9 +68,21 @@ SENDER_KEY_LABELS = {
     "sender_address": "住所",
     "sender_contact": "連絡先",
 }
+#: 文面の型で使える差し込み項目（画面の説明）
+TEMPLATE_FIELD_LABELS = {
+    "company": "相手の会社名・屋号",
+    "owner_name": "相手の経営者名",
+    "business": "相手の事業内容",
+    "industry": "相手の業種",
+    "region": "相手の所在地",
+    "memo": "調査メモ",
+    "sender_company": "自分の会社名",
+    "sender_name": "自分の名前",
+}
 #: 設定画面から保存できる項目
 FORM_SETTING_KEYS = (
     *SENDER_KEYS,
+    "sender_signature",
     "daily_cap_total",
     "daily_cap_forms",
     "min_interval_seconds",
@@ -853,6 +865,74 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
 
     # ---- ロジック履歴 ------------------------------------------------------------------
 
+    # ---- 文面の型 ------------------------------------------------------------------------
+
+    @app.get("/templates", response_class=HTMLResponse)
+    def templates_page(
+        request: Request,
+        file: str = "",
+        new: str = "",
+        msg: str = "",
+        error: str = "",
+        conn: sqlite3.Connection = Depends(get_conn),
+    ) -> Response:
+        if (r := needs_setup(conn)) is not None:
+            return r
+        items = strategy.list_templates(paths.strategy)
+        current = None
+        if not new:
+            current = next((t for t in items if t.file == file), items[0] if items else None)
+        return render(
+            request,
+            "templates.html",
+            conn,
+            items=items,
+            current=current,
+            fields=TEMPLATE_FIELD_LABELS,
+            name_max=strategy.TEMPLATE_NAME_MAX,
+            body_max=strategy.TEMPLATE_BODY_MAX,
+            msg=msg,
+            error=error,
+        )
+
+    @app.post("/templates/save")
+    async def templates_save(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        file = str(form.get("file") or "") or None
+        try:
+            saved, version = strategy.save_template(
+                conn,
+                paths.profile,
+                paths.strategy,
+                file=file,
+                name=str(form.get("name") or ""),
+                target=str(form.get("target") or ""),
+                body=str(form.get("body") or ""),
+            )
+        except SalesAIError as e:
+            back = f"/templates?file={quote(file)}" if file else "/templates?new=1"
+            return flash_redirect(back, error=_error_text(e))
+        msg = (
+            f"保存しました（営業ロジック v{version}）。次に作る下書きから使われます"
+            if version
+            else "変更はありませんでした"
+        )
+        return flash_redirect(f"/templates?file={quote(saved)}", msg=msg)
+
+    @app.post("/templates/delete")
+    async def templates_delete(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        file = str(form.get("file") or "")
+        try:
+            version = strategy.delete_template(conn, paths.profile, paths.strategy, file)
+        except SalesAIError as e:
+            return flash_redirect(f"/templates?file={quote(file)}", error=_error_text(e))
+        return flash_redirect("/templates", msg=f"削除しました（営業ロジック v{version}）")
+
     @app.get("/history", response_class=HTMLResponse)
     def history(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
         if (r := needs_setup(conn)) is not None:
@@ -896,11 +976,18 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
         supp = [dict(r) for r in conn.execute("SELECT * FROM suppressions ORDER BY id DESC")]
+        cfg = settings_mod.load_send_settings(conn)
+        accs = accounts_mod.list_accounts(conn, enabled_only=True)
+        optout = accs[0].address if accs else "（送信アドレス）"
+        footer_preview = (
+            rules.build_footer(cfg.sender, optout).strip() if cfg.sender.is_complete() else ""
+        )
         return render(
             request,
             "settings.html",
             conn,
             s=settings_mod.get_all(conn),
+            footer_preview=footer_preview,
             accounts=accounts_mod.list_accounts(conn),
             suppressions=supp,
             routine=routine_mod.status(conn),
