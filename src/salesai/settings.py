@@ -42,6 +42,8 @@ DEFAULTS: dict[str, str] = {
     #: AI ツールの定期実行機能に登録した内容（例「毎日 9:00 に毎日の営業作業」）。空なら未登録
     "routine_schedule": "",
     "routine_registered_at": "",
+    #: 使う AI ツール（claude / codex）。空なら未接続（FR-15）
+    "ai_tool": "",
 }
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -113,6 +115,10 @@ def validate(key: str, value: str) -> str:
     if key == "routine_enabled":
         if value not in ("0", "1"):
             raise ValidationError("invalid_bool", "routine_enabled は 0 か 1 です")
+        return value
+    if key == "ai_tool":
+        if value not in ("", "claude", "codex"):
+            raise ValidationError("invalid_ai_tool", "AI ツールは claude か codex です")
         return value
     if key == "auto_update":
         if value not in ("0", "1"):

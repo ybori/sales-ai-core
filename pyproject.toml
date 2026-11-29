@@ -57,6 +57,8 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 "scripts/**" = ["S603", "S607"]
 "src/salesai/web/**" = ["B008"]  # FastAPI の Depends() は既定値で書く
 "src/salesai/strategy.py" = ["S603", "S607"]
+# AI ツールのコマンドを引数リストで呼ぶ（シェルを通さない。導入だけは各社の公式の一行を使う）
+"src/salesai/{aitools,airun,procjob}.py" = ["S603", "S607"]
 # 条件を組み立てる SQL は固定の文字列だけを足し、利用者の入力はすべて ? で渡している
 "src/salesai/{sender,report}.py" = ["S608"]  # git を引数リストで呼ぶ（シェルを通さない）
 
