@@ -408,7 +408,10 @@ def seed(conn: sqlite3.Connection, paths: Paths, *, force: bool = False) -> dict
         "seitai-group",
         "webdesign-juku",
     ]
-    start = datetime.now(UTC) - timedelta(days=12)
+    # 時刻は日本時間の昼に決める（実行した時刻によって送信時間帯の外にならないように）
+    start = datetime.now(UTC).replace(hour=1, minute=0, second=0, microsecond=0) - timedelta(
+        days=12
+    )
     for i, slug in enumerate(sent_slugs):
         d = make_draft(slug)
         drafts.approve(conn, int(d["id"]), actor="demo")
