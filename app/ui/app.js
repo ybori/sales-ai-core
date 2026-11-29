@@ -100,6 +100,7 @@ listen("setup", ({ payload }) => {
 async function start() {
   const st = await invoke("app_status");
   $("version").textContent = "v" + st.version;
+  $("where").textContent = st.workspace || "（ホームのフォルダが見つかりません）";
   if (st.ready) {
     await openAdmin();
   } else {
