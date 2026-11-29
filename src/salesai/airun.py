@@ -224,7 +224,8 @@ def _parse_codex(obj: dict[str, Any]) -> Parsed:
         if itype == "web_search":
             return Parsed(["Web で検索"])
         if itype == "file_change":
-            changes = item.get("changes") if isinstance(item.get("changes"), list) else []
+            raw = item.get("changes")
+            changes: list[Any] = raw if isinstance(raw, list) else []
             paths = [str(c.get("path", "")) for c in changes if isinstance(c, dict)]
             if any("profile/strategy" in p.replace("\\", "/") for p in paths):
                 return Parsed(["営業ロジックを編集"])
