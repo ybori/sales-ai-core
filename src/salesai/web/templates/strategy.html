@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}営業の設定{% endblock %}
+{% block main %}
+<div class="page-head"><h2>営業の設定</h2><span class="tag ok">使用中 v{{ strategy_version }}</span></div>
+<p class="lead">AI がリストを集めて文面を作るときの、狙う相手と伝える内容です。保存すると検査して、営業ロジックの新しい版になります（<a href="/history">ロジック履歴</a>で前の版に戻せます）。AI が直した内容も、ここにそのまま出ます。</p>
+
+{% if blanks %}
+<div class="notice" role="status">
+  まだ書かれていない欄があります：{{ blanks|join('、') }}。
+  {% if ai_tool %}
+  <form method="post" action="/ai/run" style="display:inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="task" value="ask"><input type="hidden" name="screen" value="営業の設定"><input type="hidden" name="back" value="/strategy">
+    <input type="hidden" name="question" value="営業の設定の空欄（{{ blanks|join('、') }}）の下書きを、improve-logic スキルの手順で profile/strategy/ に書き、salesai strategy validate と salesai strategy commit で確定してください。会社の情報は、送信者情報と自社のサイトなど公開されている内容から書き、確かめられないことは書かずに「（要確認）」と書いてください。">
+    <button type="submit" class="small">AI に下書きを頼む</button>
+  </form>
+  {% else %}<a href="/ai">AI ツールと接続</a>すると、AI に下書きを頼めます。{% endif %}
+</div>
+{% endif %}
+
+<form method="post" action="/strategy">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% for f in fields %}
+  <div class="panel">
+    <h3>{{ f.label }} {% if f.label in blanks %}<span class="tag warn">未入力</span>{% endif %}</h3>
+    <p class="hint">{{ f.help }}</p>
+    {% if f.kind == 'text' %}
+      <textarea name="{{ f.key }}" rows="3" style="width:100%">{{ values[f.key] if not values[f.key].startswith('（ここに') }}</textarea>
+    {% elif f.kind == 'items' %}
+      <textarea name="{{ f.key }}" rows="{{ [values[f.key]|length + 1, 3]|max }}" style="width:100%">{% for v in values[f.key] if not v.startswith('（ここに') %}{{ v }}
+{% endfor %}</textarea>
+    {% elif f.kind == 'regions' %}
+      <details {{ 'open' if values[f.key] }}><summary>{% if values[f.key] %}{{ values[f.key]|join('、') }}{% else %}全国（選んでいません）{% endif %}</summary>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:4px;margin-top:8px">
+        {% for p in prefectures %}<label><input type="checkbox" name="regions" value="{{ p }}" {{ 'checked' if p in values[f.key] }}> {{ p }}</label>{% endfor %}
+        </div>
+      </details>
+    {% elif f.kind == 'limits' %}
+      <div class="row">
+        <label>件名 <input type="number" name="limits_subject" min="5" max="200" value="{{ values[f.key].subject }}" required> 文字以内</label>
+        <label>本文 <input type="number" name="limits_body" min="50" max="5000" value="{{ values[f.key].body }}" required> 文字以内</label>
+      </div>
+    {% elif f.kind == 'cap' %}
+      <label><input type="number" name="{{ f.key }}" min="1" max="1000" value="{{ values[f.key] }}" required> 件まで</label>
+    {% endif %}
+  </div>
+  {% endfor %}
+  <div class="actions"><button type="submit" class="primary">保存する（新しい版にする）</button></div>
+</form>
+{% endblock %}

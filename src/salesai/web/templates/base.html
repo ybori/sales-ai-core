@@ -18,6 +18,7 @@
     <a href="/queue" class="{{ 'on' if here.startswith('/queue') }}">承認待ち {% if counts.queue %}<span class="badge" title="承認待ちの下書き">{{ counts.queue }}</span>{% endif %}</a>
     <a href="/leads" class="{{ 'on' if here.startswith('/leads') }}">リスト</a>
     <a href="/report" class="{{ 'on' if here.startswith('/report') }}">レポート {% if counts.pending %}<span class="badge warn">要確認 {{ counts.pending }}</span>{% endif %}</a>
+    <a href="/strategy" class="{{ 'on' if here.startswith('/strategy') }}">営業の設定</a>
     <a href="/templates" class="{{ 'on' if here.startswith('/templates') }}">文面の型</a>
     <a href="/history" class="{{ 'on' if here.startswith('/history') }}">ロジック履歴</a>
     <a href="/settings" class="{{ 'on' if here.startswith('/settings') }}">設定</a>

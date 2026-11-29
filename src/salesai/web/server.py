@@ -44,6 +44,7 @@ from salesai import (
     sender,
     sheets,
     strategy,
+    strategy_form,
     terms,
 )
 from salesai import routine as routine_mod
@@ -570,6 +571,44 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             msg=msg,
             error=error,
         )
+
+    # ---- 営業の設定（FR-18）-----------------------------------------------------------
+
+    @app.get("/strategy", response_class=HTMLResponse)
+    def strategy_page(
+        request: Request,
+        msg: str = "",
+        error: str = "",
+        conn: sqlite3.Connection = Depends(get_conn),
+    ) -> Response:
+        values = strategy_form.read(paths.strategy)
+        return render(
+            request,
+            "strategy.html",
+            conn,
+            fields=strategy_form.FIELDS,
+            values=values,
+            blanks=strategy_form.blanks(values),
+            prefectures=strategy_form.PREFECTURES,
+            ai_tool=settings_mod.get(conn, "ai_tool"),
+            msg=msg,
+            error=error,
+        )
+
+    @app.post("/strategy")
+    async def strategy_save(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        data: dict[str, str | list[str]] = {k: str(v) for k, v in form.items()}
+        data["regions"] = [str(v) for v in form.getlist("regions")]
+        try:
+            version = strategy_form.save(conn, paths.profile, paths.strategy, data, now=clock())
+        except SalesAIError as e:
+            return flash_redirect("/strategy", error=_error_text(e))
+        if version is None:
+            return flash_redirect("/strategy", "変更はありませんでした")
+        return flash_redirect("/strategy", f"保存しました（営業ロジック v{version}）")
 
     @app.post("/schedule")
     async def schedule_save(
