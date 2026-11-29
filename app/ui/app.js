@@ -1,29 +1,113 @@
-// アプリに同梱した画面。作業フォルダの準備ができていれば、管理画面を窓に表示する。
+// アプリに同梱した画面。準備ができていれば管理画面を窓に表示し、まだなら初回の準備を案内する。
 const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 
-function show(title, message, isError) {
+let steps = [];
+let current = null;
+
+function boot(title, message, isError) {
+  $("setup").hidden = true;
+  $("boot").hidden = false;
   $("title").textContent = title;
   $("message").textContent = message;
   $("message").className = isError ? "error" : "muted";
-  $("actions").hidden = !isError;
+  $("boot-actions").hidden = !isError;
 }
+
+function renderSteps() {
+  const ol = $("steps");
+  ol.textContent = "";
+  const idx = steps.findIndex(([id]) => id === current);
+  steps.forEach(([id, label], i) => {
+    const li = document.createElement("li");
+    li.textContent = label;
+    li.dataset.id = id;
+    if (idx >= 0 && i < idx) li.className = "done";
+    if (i === idx) li.className = "now";
+    ol.appendChild(li);
+  });
+}
+
+function log(text) {
+  const pre = $("log");
+  pre.textContent += text + "\n";
+  pre.scrollTop = pre.scrollHeight;
+}
+
+async function openAdmin() {
+  boot("起動しています…", "管理画面を準備しています。少しお待ちください。", false);
+  try {
+    await invoke("open_admin");
+  } catch (e) {
+    boot("起動できませんでした", String(e), true);
+  }
+}
+
+function showSetup(st) {
+  $("boot").hidden = true;
+  $("setup").hidden = false;
+  $("where").textContent = st.workspace || "（ホームのフォルダが見つかりません）";
+  $("sleep-mac").hidden = st.os !== "macos";
+  $("sleep-win").hidden = st.os !== "windows";
+  steps = st.steps;
+  renderSteps();
+  if (!st.has_bundle) {
+    $("setup-error").hidden = false;
+    $("setup-error").textContent = "アプリに営業AI の本体が入っていません。配布のページからアプリを入れ直してください。";
+    $("start").hidden = true;
+  }
+}
+
+async function startSetup() {
+  $("setup-error").hidden = true;
+  $("start").disabled = true;
+  $("start").textContent = "準備しています…";
+  $("log").textContent = "";
+  try {
+    await invoke("start_setup");
+  } catch (e) {
+    failed(String(e));
+  }
+}
+
+function failed(message) {
+  const li = document.querySelector(`#steps li[data-id="${current}"]`);
+  if (li) li.className = "failed";
+  $("setup-error").hidden = false;
+  $("setup-error").textContent = message;
+  $("log-box").open = true;
+  $("start").disabled = false;
+  $("start").textContent = "もう一度試す";
+}
+
+listen("setup", ({ payload }) => {
+  if (payload.kind === "step") {
+    current = payload.id;
+    renderSteps();
+  } else if (payload.kind === "line") {
+    log(payload.text);
+  } else if (payload.kind === "done") {
+    current = null;
+    document.querySelectorAll("#steps li").forEach((li) => (li.className = "done"));
+    $("start").hidden = true;
+    $("open").hidden = false;
+  } else if (payload.kind === "failed") {
+    failed(payload.message);
+  }
+});
 
 async function start() {
   const st = await invoke("app_status");
   $("version").textContent = "v" + st.version;
-  if (st.workspace) $("where").textContent = "作業フォルダ: " + st.workspace;
-  if (!st.ready) {
-    show("初回の準備がまだです", "このあとの更新で、ここから準備できるようになります。", false);
-    return;
-  }
-  show("起動しています…", "管理画面を準備しています。少しお待ちください。", false);
-  try {
-    await invoke("open_admin");
-  } catch (e) {
-    show("起動できませんでした", String(e), true);
+  if (st.ready) {
+    await openAdmin();
+  } else {
+    showSetup(st);
   }
 }
 
 $("retry").addEventListener("click", start);
+$("start").addEventListener("click", startSetup);
+$("open").addEventListener("click", openAdmin);
 start();
