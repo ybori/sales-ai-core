@@ -6,6 +6,7 @@ AI ができるのは put（作成と、再作成依頼への書き直し）だ�
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import datetime
 from typing import Any
@@ -54,6 +55,10 @@ def get_draft(conn: sqlite3.Connection, draft_id: int) -> dict[str, Any]:
     return dict(r)
 
 
+#: 文面の型の差し込み項目（{{company}} など）。下書きに残っていたら保存しない
+_PLACEHOLDER_RE = re.compile(r"\{\{[^{}]*\}\}")
+
+
 def _check_text(
     subject: str, body: str, limits: strategy.Limits, char_limit: int | None = None
 ) -> None:
@@ -69,6 +74,12 @@ def _check_text(
     body_max = min(limits.body_max, char_limit) if char_limit else limits.body_max
     if len(body) > body_max:
         errors.append(f"本文が {len(body)} 文字です。{body_max} 文字以内にしてください")
+    left = sorted(set(_PLACEHOLDER_RE.findall(subject + "\n" + body)))
+    if left:
+        errors.append(
+            f"差し込み項目 {'・'.join(left)} が残っています。相手や送信者の情報で埋めてください"
+            "（送信者の会社名・名前は末尾に自動で付くので、分からなければ本文で名乗らなくてよい）"
+        )
     if errors:
         raise ValidationError(
             "invalid_draft", "下書きの入力が不正です", hint=" / ".join(errors), details=errors
