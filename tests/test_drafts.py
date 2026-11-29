@@ -156,3 +156,18 @@ def test_crlf_from_browser_is_normalized(conn: sqlite3.Connection) -> None:
     d = put(conn, int(lead["id"]), body="一行目\n二行目")
     e = drafts.edit(conn, int(d["id"]), "件名", "一行目\r\n二行目\r\n", LIMITS)
     assert e["body_final"] == "一行目\n二行目" == e["body_ai"]
+
+
+def test_leftover_placeholders_are_not_saved(conn: sqlite3.Connection) -> None:
+    """型の差し込み項目が残った下書きは保存しない（人がそのまま承認して送らないように）。"""
+    add_lead(conn, 1)
+    with pytest.raises(ValidationError) as e:
+        drafts.put_draft(
+            conn,
+            {"lead_id": 1, "subject": "件名", "body": "{{sender_company}}の{{sender_name}}です"},
+            LIMITS,
+        )
+    assert "{{sender_company}}・{{sender_name}}" in e.value.hint
+    with pytest.raises(ValidationError):
+        drafts.put_draft(conn, {"lead_id": 1, "subject": "{{company}}様へ", "body": "本文"}, LIMITS)
+    assert drafts.put_draft(conn, {"lead_id": 1, "subject": "件名", "body": "本文{です}"}, LIMITS)
