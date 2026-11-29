@@ -21,7 +21,7 @@ from typing import Any
 
 from salesai import __version__, db, drafts, leads, sender, settings, strategy
 from salesai import accounts as accounts_mod
-from salesai.errors import SalesAIError, ValidationError
+from salesai.errors import SalesAIError, StateError, ValidationError
 from salesai.paths import Paths, get_paths
 
 Handler = Callable[[argparse.Namespace, Paths], tuple[Any, str]]
@@ -282,7 +282,7 @@ def _doctor_checks(paths: Paths, network: bool) -> list[dict[str, Any]]:
         "browser",
         browser_ok,
         browser_detail,
-        "フォーム営業を使うときは uv run playwright install chromium を実行してください",
+        "フォーム営業を使うときは uv run salesai browser install を実行してください",
         level="warn",
     )
 
@@ -315,7 +315,11 @@ def _browser_check() -> tuple[bool, str]:
 
     if importlib.util.find_spec("playwright") is None:
         return False, "playwright が入っていません"
+    from salesai import workspace
+    from salesai.paths import get_paths
+
     cache = [
+        workspace.browsers_dir(get_paths().home),
         Path.home() / ".cache" / "ms-playwright",
         Path.home() / "Library" / "Caches" / "ms-playwright",
         Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright",
@@ -323,6 +327,36 @@ def _browser_check() -> tuple[bool, str]:
     ]
     found = any(p.is_dir() and any(p.glob("chromium*")) for p in cache)
     return found or shutil.which("chromium") is not None, "Chromium あり" if found else "未導入"
+
+
+def cmd_browser_install(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    """フォーム用のブラウザ（Chromium）を、作業フォルダの .tools/browsers に入れる。
+
+    フォームは画面を出さずに（headless で）送るので、Chromium の headless shell だけを
+    入れる（約200MB）。
+    """
+    import os
+    import subprocess
+    import sys
+
+    from salesai import workspace
+
+    target = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or workspace.browsers_dir(paths.home))
+    target.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": str(target)}
+    # 固定の引数で、この Python の playwright を呼ぶ
+    res = subprocess.run(
+        [sys.executable, "-m", "playwright", "install", "--only-shell", "chromium"],
+        env=env,
+        check=False,
+    )
+    if res.returncode != 0:
+        raise StateError(
+            "browser_install_failed",
+            "フォーム用のブラウザを入れられませんでした",
+            hint="ネットワークを確かめて、もう一度実行してください（フォーム営業を使わないなら、なくても動きます）",
+        )
+    return {"path": str(target)}, f"フォーム用のブラウザを入れました: {target}"
 
 
 def cmd_doctor(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
@@ -773,6 +807,10 @@ def build_parser() -> argparse.ArgumentParser:
         return p
 
     add("init", cmd_init, "DB作成、設定の初期化、スキルの配置")
+    browser = sub.add_parser("browser", help="フォーム用のブラウザ").add_subparsers(
+        dest="sub", required=True
+    )
+    add("install", cmd_browser_install, "フォーム用のブラウザを作業フォルダに入れる", browser)
     p = add("doctor", cmd_doctor, "環境の自己診断")
     p.add_argument("--network", action="store_true", help="SMTP と IMAP への接続も確かめる")
 
@@ -902,6 +940,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     paths = get_paths(args.home, args.db)
+    from salesai import workspace
+
+    workspace.apply_env(paths.home)
     label = _command_label(args)
     try:
         data, text = args.handler(args, paths)

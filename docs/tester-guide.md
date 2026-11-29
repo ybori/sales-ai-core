@@ -9,7 +9,6 @@
 - Windows 11 または macOS 14 以降の PC
 - Claude Code または Codex が使える AI のサブスクリプション
 - 送信に使うメールアドレス（Gmail の場合は「アプリパスワード」）
-- git（macOS は `xcode-select --install`、Windows は https://git-scm.com/ から）
 
 ## 1. 導入
 

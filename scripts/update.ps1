@@ -2,6 +2,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+. (Join-Path $PSScriptRoot "env.ps1")
 
 if (Test-Path "data/salesai.db") {
   uv run salesai backup
@@ -9,6 +10,9 @@ if (Test-Path "data/salesai.db") {
 }
 # ログインを求められて止まらないようにする（Git Credential Manager の画面が出るときは、そこでログインできる）
 $env:GIT_TERMINAL_PROMPT = "0"
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+  Write-Host "Git がないため、最新版の取得は飛ばします（残りの準備は続けます）。"
+} else {
 git pull --ff-only
 if ($LASTEXITCODE -eq 0) {
   Write-Host "最新版を取得しました。"
@@ -20,9 +24,10 @@ if ($LASTEXITCODE -eq 0) {
   Write-Host "（データは消えていません。続けて、今のファイルで残りの準備を行います）"
   Write-Host ""
 }
+}
 uv sync --frozen --no-dev
 if ($LASTEXITCODE -ne 0) { uv sync --no-dev }
-uv run playwright install chromium
+uv run salesai browser install
 uv run salesai init
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 uv run salesai doctor

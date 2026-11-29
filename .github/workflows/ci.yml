@@ -34,7 +34,7 @@ jobs:
       - name: 依存の導入
         run: uv sync --frozen
       - name: フォーム送信のテスト用ブラウザ（Chromium）
-        run: uv run playwright install --with-deps chromium
+        run: uv run playwright install --with-deps --only-shell chromium
       - name: "#1 書式と静的解析（ruff）"
         run: |
           uv run ruff format --check .

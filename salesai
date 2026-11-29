@@ -1,0 +1,7 @@
+#!/bin/sh
+# 営業AI のコマンドの入口（macOS / Linux）。`uv run salesai …` と同じ。
+# uv が PATH になくても、このフォルダの .tools/bin の uv を使う。例: ./salesai doctor
+SALESAI_ROOT="$(cd "$(dirname "$0")" && pwd)"
+export SALESAI_ROOT
+. "$SALESAI_ROOT/scripts/env.sh"
+exec uv run --project "$SALESAI_ROOT" salesai "$@"
