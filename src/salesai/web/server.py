@@ -865,6 +865,56 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
 
     # ---- ロジック履歴 ------------------------------------------------------------------
 
+    # ---- スプレッドシート（書き出しと評価の取り込み） ------------------------------------------
+
+    @app.get("/export/sheets.xlsx")
+    def export_sheets(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        """シートの7つのタブを1つの .xlsx にしてダウンロードさせる。"""
+        from datetime import datetime as _dt
+
+        data = sheets.to_xlsx(sheets.build(conn, paths.strategy))
+        name = f"営業AI_シート_{_dt.now().strftime('%Y%m%d')}.xlsx"
+        return Response(
+            data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
+        )
+
+    @app.post("/leads/feedback", response_class=HTMLResponse)
+    async def leads_feedback(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        """シートからダウンロードしたファイルの「クライアント評価」を取り込む。"""
+        form = await request.form()
+        upload = form.get("file")
+        try:
+            if upload is None or isinstance(upload, str) or not upload.filename:
+                raise SalesAIError("no_file", "ファイルを選んでください")
+            data = await upload.read(sheets.FEEDBACK_MAX_BYTES + 1)
+            result = sheets.apply_feedback(conn, sheets.read_feedback(upload.filename, data))
+        except SalesAIError as e:
+            return HTMLResponse(f'<p class="flash ng">{html.escape(_error_text(e))}</p>')
+        if not result["imported"] and not result["skipped"]:
+            return HTMLResponse(
+                '<p class="flash ng">評価が入っている行がありませんでした。'
+                "「クライアント評価」の列に「営業したい」などが入っているか確かめてください</p>"
+            )
+        parts = "・".join(f"{k} {v}件" for k, v in result["by_evaluation"].items())
+        out = (
+            f'<p class="flash ok">評価を {result["imported"]} 件取り込みました'
+            f"{'（' + html.escape(parts) + '）' if parts else ''}。"
+            "画面を再読み込みすると反映されます</p>"
+        )
+        if result["skipped"]:
+            items = "".join(f"<li>{html.escape(s)}</li>" for s in result["skipped"][:20])
+            more = len(result["skipped"]) - 20
+            out += (
+                '<div class="notice"><strong>取り込めなかった行 '
+                f"{len(result['skipped'])} 件</strong>"
+                f"<ul>{items}</ul>{f'<p>ほか {more} 件</p>' if more > 0 else ''}</div>"
+            )
+        return HTMLResponse(out)
+
     # ---- 文面の型 ------------------------------------------------------------------------
 
     @app.get("/templates", response_class=HTMLResponse)

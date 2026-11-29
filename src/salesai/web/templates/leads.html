@@ -2,6 +2,28 @@
 {% block title %}リスト{% endblock %}
 {% block main %}
 <h2>リスト</h2>
+<details class="panel sheet-panel">
+  <summary>スプレッドシートとやり取りする</summary>
+  <div class="sheet-actions">
+    <div>
+      <h3>書き出す</h3>
+      <p class="help">7つのタブ（営業リスト・メール管理など）を、1つのファイル（.xlsx）にします。</p>
+      <a class="btn primary" href="/export/sheets.xlsx" download>スプレッドシート用に書き出す（.xlsx）</a>
+      <ol class="help sheet-steps">
+        <li>共有している Google スプレッドシートを開き、「ファイル」→「インポート」→「アップロード」で、書き出したファイルを選びます。</li>
+        <li>「スプレッドシートを置換」を選んで「データをインポート」を押すと、全タブが新しい内容に入れ替わります。</li>
+        <li>クライアントの評価がシートにだけある場合は、先に下の「評価を取り込む」をしてから書き出してください（置換で消えないように）。</li>
+      </ol>
+    </div>
+    <form hx-post="/leads/feedback" hx-encoding="multipart/form-data" hx-target="next .feedback-out" hx-disabled-elt="find button">
+      <h3>クライアントの評価を取り込む</h3>
+      <p class="help">シートの「クライアント評価」「クライアントのコメント」の列を取り込みます。Google スプレッドシートの「ファイル」→「ダウンロード」→「Microsoft Excel（.xlsx）」で保存したファイルを選んでください（CSV も可）。</p>
+      <input type="file" name="file" accept=".xlsx,.csv" required>
+      <div class="actions"><button type="submit">評価を取り込む</button></div>
+    </form>
+    <div class="feedback-out" aria-live="polite"></div>
+  </div>
+</details>
 {% set back_url = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
 <nav class="tabs">
   <a href="/leads?sort={{ sort }}" class="{{ 'on' if not eligibility }}">すべて<span class="count">{{ counts.values()|sum }}</span></a>
