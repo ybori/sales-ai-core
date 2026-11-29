@@ -26,6 +26,7 @@
   <main>
     {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
     {% if error %}<div class="flash ng" role="alert">{{ error }}</div>{% endif %}
+    {% if code_updated %}<div class="notice" role="status">営業AI が新しい版に更新されました。このブラウザのタブと「はじめる」の画面を閉じて、もう一度「はじめる」から管理画面を開いてください（データは消えていません）。</div>{% endif %}
     {% block main %}{% endblock %}
   </main>
 </div>

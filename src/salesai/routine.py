@@ -173,6 +173,7 @@ def status(
     since = last_done or registered_at
     overdue = bool(schedule and since and enabled(conn)) and now - parse_iso(since) > OVERDUE_AFTER
     return {
+        "auto_update": settings_mod.get(conn, "auto_update") == "1",
         "enabled": enabled(conn),
         "registered": bool(schedule),
         "schedule": schedule,

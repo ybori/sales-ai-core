@@ -22,6 +22,7 @@ DEFAULTS: dict[str, str] = {
     "sender_contact": "",
     "sender_signature": "",
     "link_tracking": "1",
+    "auto_update": "1",
     "tracked_domains": "",
     "sender_phone": "",
     "daily_cap_forms": str(rules.HARD_MAX_FORMS_PER_DAY),
@@ -112,6 +113,10 @@ def validate(key: str, value: str) -> str:
     if key == "routine_enabled":
         if value not in ("0", "1"):
             raise ValidationError("invalid_bool", "routine_enabled は 0 か 1 です")
+        return value
+    if key == "auto_update":
+        if value not in ("0", "1"):
+            raise ValidationError("invalid_bool", "auto_update は 0 か 1 です")
         return value
     if key == "link_tracking":
         if value not in ("0", "1"):

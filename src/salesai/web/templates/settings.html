@@ -31,6 +31,13 @@
   <dl class="facts" style="margin-bottom:12px">
     <dt>登録した内容</dt><dd>{% if routine.registered %}{{ routine.schedule }} <span class="hint">（{{ routine.registered_at|localtime }} に登録）</span>{% else %}未登録。AI に「セットアップして」と伝えると登録します{% endif %}</dd>
     <dt>最後に完了</dt><dd>{{ routine.last_daily_done|localtime if routine.last_daily_done else 'まだありません' }}</dd>
+    <dt>自動更新</dt><dd>{% if routine.auto_update %}オン（毎日の定期実行の最初に、最新版があれば更新します。データは消えません）{% else %}オフ（更新は「はじめる」のメニュー 3 で行います）{% endif %}
+      <form method="post" action="/settings/auto_update" style="display:inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="{{ 'disable' if routine.auto_update else 'enable' }}">
+        <button type="submit" class="small">{{ 'オフにする' if routine.auto_update else 'オンにする' }}</button>
+      </form>
+      {% if version %}<span class="hint">今の版: {{ version }}</span>{% endif %}</dd>
   </dl>
   {% if routine.overdue %}<p class="notice">毎日の定期実行が2日以上完了していません。AI ツールの定期実行の設定と、PC が起動しているかを確かめてください。</p>{% endif %}
   <form method="post" action="/settings/routine" class="actions" style="margin-top:0">

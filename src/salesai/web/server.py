@@ -128,6 +128,34 @@ def _next_tries(address: str, results: list[tuple[str, bool, str]]) -> str:
     return f'<div class="next-try"><strong>次に試すこと</strong><ul>{items}</ul></div>'
 
 
+class _CodeVersion:
+    """動いているコードの版（git のコミット）。起動した後に更新されたかを見分ける。"""
+
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.started = self._read()
+        self._cached = self.started
+        self._at = 0.0
+
+    def _read(self) -> str:
+        try:
+            return strategy._git(self.home, "log", "-1", "--format=%h %cs").strip()
+        except SalesAIError:
+            return ""
+
+    def current(self) -> str:
+        import time
+
+        if time.monotonic() - self._at > 60:
+            self._cached, self._at = self._read(), time.monotonic()
+        return self._cached
+
+    def updated(self) -> bool:
+        """起動した後に、別の版に更新されたか（自動更新のあと、開き直しを促す）。"""
+        now = self.current()
+        return bool(self.started and now and now != self.started)
+
+
 def _error_text(e: SalesAIError) -> str:
     """エラーの文と対処を1つの文にする（句点が重ならないように）。"""
     parts = [p.strip().rstrip("。") for p in (e.message, e.hint) if p and p.strip()]
@@ -229,6 +257,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         send_result_labels=SEND_RESULT_LABELS,
     )
     templates.env.filters["localtime"] = _localtime
+    code = _CodeVersion(paths.home)
     job = _SendJob()
     app.state.send_job = job
 
@@ -260,6 +289,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             "auto_send": settings_mod.get(conn, "auto_send") == "1",
             "routine_registered": bool(settings_mod.get(conn, "routine_schedule")),
             "strategy_version": strategy.current_version(conn),
+            "version": code.started,
+            "code_updated": code.updated(),
         }
         base.update(ctx)
         return templates.TemplateResponse(request, name, base)
@@ -1116,6 +1147,20 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             msg="定期実行をオンにしました"
             if on
             else "定期実行をオフにしました（次の定期実行は、何もせずに終わります）",
+        )
+
+    @app.post("/settings/auto_update")
+    async def settings_auto_update(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        on = form.get("action") == "enable"
+        settings_mod.set_value(conn, "auto_update", "1" if on else "0")
+        return flash_redirect(
+            "/settings",
+            msg="自動更新をオンにしました（毎日の定期実行の最初に、最新版を確かめます）"
+            if on
+            else "自動更新をオフにしました（更新は「はじめる」のメニュー 3 で行います）",
         )
 
     @app.post("/settings/suppression")

@@ -807,3 +807,22 @@ def test_link_tracking_settings_and_queue_note(
     assert "アクセス解析用の目印" not in client.get("/queue").text
     r = post(client, "/setup/sender", {"back": "/settings", "tracked_domains": "bad!"})
     assert "error=" in r.headers["location"]
+
+
+def test_auto_update_switch_and_updated_banner(
+    client: TestClient, conn: sqlite3.Connection, home: Paths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_done(conn)
+    assert "自動更新" in client.get("/settings").text
+    r = post(client, "/settings/auto_update", {"action": "disable"})
+    assert "msg=" in r.headers["location"] and settings.get(conn, "auto_update") == "0"
+    post(client, "/settings/auto_update", {"action": "enable"})
+    assert settings.get(conn, "auto_update") == "1"
+    assert "新しい版に更新されました" not in client.get("/settings").text
+    # 起動した後にコードが更新されたら、開き直しを促す
+    versions = iter(["abc1234 2026-11-29", "def5678 2026-11-30"])
+    monkeypatch.setattr(server._CodeVersion, "_read", lambda self: next(versions))
+    app = server.create_app(home, token=TOKEN, clock=FakeClock())
+    fresh = TestClient(app, base_url="http://127.0.0.1:8765")
+    page = fresh.get("/settings").text
+    assert "新しい版に更新されました" in page and "abc1234 2026-11-29" in page

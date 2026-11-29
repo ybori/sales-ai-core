@@ -185,11 +185,15 @@ def cmd_menu(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
 
 
 def cmd_routine_start(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
-    from salesai import autosend, routine
+    from salesai import autosend, routine, settings
     from salesai.cli import _open
 
     conn = _open(paths)
-    out = {**routine.start(conn, args.kind), "auto_send": autosend.enabled(conn)}
+    out = {
+        **routine.start(conn, args.kind),
+        "auto_send": autosend.enabled(conn),
+        "auto_update": settings.get(conn, "auto_update") == "1",
+    }
     return out, out["message"] + ("（自動送信モード：オン）" if out["auto_send"] else "")
 
 
