@@ -55,6 +55,7 @@ AI と人の操作はすべて `salesai` コマンドを通ります（開発ド
 | `salesai account test-send --id N` | 送信アドレス自身に、営業のメールと同じ形のテストメールを1通送る（営業先には送らない。1日3通まで。送信の記録には数えない） |
 | `salesai lead add`（地域） | 営業ロジックの「## 地域」に「- 対象の都道府県: 東京都、神奈川県」と書くと、`region`（所在地の都道府県）がないリード・対象外の地域のリードは登録しない |
 | `salesai sheet export --xlsx` | シートの7つのタブを、1つの .xlsx（`data/exports/sheets/営業AI_シート.xlsx`）にも書き出す。スプレッドシートの「インポート → スプレッドシートを置換」で全タブを入れ替えられる。管理画面の「リスト」「レポート」のボタンと同じ |
+| （予定）`salesai profile export` / `import`・`salesai uninstall` | 営業の設定の書き出し・読み込み（M11）と、アンインストール（M8）。開発ドキュメント 3.4 を参照 |
 | `salesai lead recheck [id …]` | 「営業お断り」の判定を、いまの検出ルールでやり直す（メモの「お断りの表記はなかった」を誤って拾ったものを戻す）。拒否の表示が少しでも見つかれば対象外のまま |
 | `salesai lead feedback --data '[{"id": N, "evaluation": "営業したい", "note": "…"}]'` | シートのクライアント評価を取り込む |
 | `salesai deal set --data '{"lead_id": N, "status": "meeting_set", "next_action": "…"}'` | 返信・商談の状況を記録（none / replied / meeting_set / proposal / won / lost） |
