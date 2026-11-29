@@ -9,7 +9,7 @@
 | PC | 選ぶファイル |
 | --- | --- |
 | Mac（Apple シリコン・Intel のどちらでも） | `salesai-app_<版>_darwin_universal.dmg` |
-| Windows 11 | `salesai-app_<版>_windows_x64-setup.exe` |
+| Windows 11 | `salesai-app_<版>_windows_x64.exe` |
 
 ほかのファイル（`.zip`・`.tar.gz`・`.sig`・`latest.json` など）は、アプリが自動更新に使うものです。選ばなくて構いません。
 
@@ -27,7 +27,7 @@
 
 ### Windows
 
-1. ダウンロードした `…-setup.exe` をダブルクリックします。
+1. ダウンロードした `…_windows_x64.exe` をダブルクリックします（これがインストーラーです）。
 2. 「Windows によって PC が保護されました」と出たら、「詳細情報」を押し、「実行」を押します。
 3. インストーラーの案内に従って進めます（管理者の権限は要りません）。終わると「営業AI」が開きます。
 
