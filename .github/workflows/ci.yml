@@ -113,6 +113,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+    env:
+      PYTHONUTF8: "1"
     defaults:
       run:
         working-directory: app
