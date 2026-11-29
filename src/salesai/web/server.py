@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import difflib
 import html
+import os
 import secrets
 import sqlite3
 import threading
@@ -27,7 +28,19 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from salesai import accounts as accounts_mod
-from salesai import db, drafts, formmap, leads, report, rules, sender, sheets, strategy, terms
+from salesai import (
+    db,
+    drafts,
+    formmap,
+    leads,
+    report,
+    rules,
+    sender,
+    sheets,
+    strategy,
+    terms,
+    workspace,
+)
 from salesai import routine as routine_mod
 from salesai import settings as settings_mod
 from salesai.clock import Clock, system_clock
@@ -1262,4 +1275,6 @@ def serve(paths: Paths, port: int = 8765, open_browser: bool = True) -> None:
     print(f"管理画面: {url}  （終了するには Ctrl+C）", flush=True)
     if open_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    # アプリから起動されたときは、アプリが落ちたら一緒に止まる
+    workspace.watch_app(lambda: os._exit(0))
     uvicorn.run(app, host=BIND_HOST, port=port, log_level="warning", access_log=False)
