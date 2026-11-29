@@ -46,7 +46,7 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "営業AI $GITHUB_REF_NAME" \
-            --notes "営業AI のアプリと本体です。入手のしかたと、初回の警告の通り方は docs/download.md（https://github.com/ybori/sales-ai-core/blob/main/docs/download.md）を見てください。Mac は salesai-app_*_universal.dmg、Windows は salesai-app_*-setup.exe を選びます。そのほかのファイルは自動更新が使います。本体の中身の確かめ方：salesai-*.zip.sha256"
+            --notes "営業AI のアプリと本体です。入手のしかたと、初回の警告の通り方は docs/download.md（https://github.com/ybori/sales-ai-core/blob/main/docs/download.md）を見てください。Mac は salesai-app_*_universal.dmg、Windows は salesai-app_*_windows_x64.exe を選びます。そのほかのファイルは自動更新が使います。本体の中身の確かめ方：salesai-*.zip.sha256"
 
   # アプリ（macOS は Apple シリコンと Intel の両方で動く版、Windows はインストーラー）を作って同じリリースに置く。
   # アプリ自身の更新（#38）のため、更新の鍵で署名した配布物と latest.json も置く（鍵の扱いは開発ドキュメント 3.11）。
