@@ -66,8 +66,10 @@ def test_commit_creates_new_version(conn: sqlite3.Connection, home: Paths) -> No
     assert strategy.load_limits(home.strategy).subject_max == 25
     versions = strategy.list_versions(conn)
     assert [x["version"] for x in versions] == [1, 2]
-    assert versions[1]["git_commit"] != versions[0]["git_commit"]
-    assert strategy.changed_paths(home.profile) == []
+    # 版ごとの写しが残る（Git は使わない）
+    assert (strategy.snapshot_dir(home.profile, 2) / "messaging.md").is_file()
+    assert strategy.strategy_changes(conn, home.profile, home.strategy) == []
+    assert not (home.profile / ".git").exists()
 
 
 def test_t11_invalid_strategy_cannot_be_committed(conn: sqlite3.Connection, home: Paths) -> None:
@@ -101,7 +103,7 @@ def test_rollback_restores_files(conn: sqlite3.Connection, home: Paths) -> None:
     assert strategy.current_version(conn) == 1
     assert strategy.load_limits(home.strategy).subject_max == 40
     assert not (home.strategy / "templates" / "short.md").exists()
-    assert strategy.changed_paths(home.profile) == []
+    assert strategy.strategy_changes(conn, home.profile, home.strategy) == []
     with pytest.raises(NotFoundError):
         strategy.rollback(conn, home.profile, home.strategy, code_home=home.home, version=99)
 
@@ -229,7 +231,7 @@ def test_profile_is_created_from_the_example(tmp_path: object) -> None:
     shutil.copytree(ROOT / "profile.example", example)
     profile = tmp_path / "profile"
     assert strategy.ensure_profile(profile, example) is True
-    assert (profile / "strategy" / "targeting.md").is_file() and (profile / ".git").exists()
+    assert (profile / "strategy" / "targeting.md").is_file() and not (profile / ".git").exists()
     assert strategy.ensure_profile(profile, example) is False  # 2回目は何もしない
     with pytest.raises(StateError):
         strategy.ensure_profile(tmp_path / "other", tmp_path / "missing")
@@ -373,7 +375,8 @@ def test_save_and_delete_templates_are_versioned(home: Paths) -> None:
         )
     assert e2.value.code == "strategy_uncommitted"
     assert not (home.strategy / "templates" / "type3.md").exists()
-    strategy._git(home.profile, "checkout", "--", "strategy/messaging.md")
+    original = (strategy.snapshot_dir(home.profile, 3) / "messaging.md").read_bytes()
+    (home.strategy / "messaging.md").write_bytes(original)
     # 削除も版になる。最後の1つは消せない
     assert strategy.delete_template(conn, home.profile, home.strategy, file) == 4
     with pytest.raises(StateError):
@@ -390,9 +393,12 @@ def test_save_template_rolls_back_when_commit_fails(
 
     conn = db.open_db(home.db)
     strategy.ensure_baseline(conn, home.profile)
+    # 削除の失敗を試すための型を、先に確定しておく
+    (home.strategy / "templates" / "type2.md").write_text("# 型: 2\n\nb", encoding="utf-8")
+    strategy.commit(conn, home.profile, home.strategy, "型を足す")
 
     def boom(*a: object, **k: object) -> int:
-        raise StateError("git_failed", "失敗")
+        raise StateError("commit_failed", "失敗")
 
     monkeypatch.setattr(strategy, "commit", boom)
     before = (home.strategy / "templates" / "default.md").read_text()
@@ -405,10 +411,74 @@ def test_save_template_rolls_back_when_commit_fails(
         strategy.save_template(
             conn, home.profile, home.strategy, file=None, name="新", target="", body="x"
         )
-    assert not (home.strategy / "templates" / "type2.md").exists()
-    (home.strategy / "templates" / "type2.md").write_text("# 型: 2\n\nb", encoding="utf-8")
-    strategy._git(home.profile, "add", "-A")
-    strategy._git(home.profile, "commit", "-q", "-m", "x")
+    assert not (home.strategy / "templates" / "type3.md").exists()
     with pytest.raises(StateError):
         strategy.delete_template(conn, home.profile, home.strategy, "type2.md")
     assert (home.strategy / "templates" / "type2.md").exists()
+
+
+def test_t21_versions_work_without_git(
+    conn: sqlite3.Connection, home: Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """T-21: Git のない PC でも、確定・差分の表示・巻き戻しができる。"""
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))  # git が見つからない
+    shorten_subject(home)
+    assert strategy.strategy_changes(conn, home.profile, home.strategy) == ["strategy/messaging.md"]
+    assert strategy.commit(conn, home.profile, home.strategy, "件名を短く") == 2
+    diff = strategy.diff_versions(home.profile, 1, 2)
+    assert "-- 件名: 40 文字以内" in diff and "+- 件名: 25 文字以内" in diff
+    assert "+++ b/strategy/messaging.md" in diff
+    (home.strategy / "templates" / "extra.md").write_text("# 型: 追加\n\n本文", "utf-8")
+    assert strategy.commit(conn, home.profile, home.strategy, "型を足す") == 3
+    assert "/dev/null" in strategy.diff_versions(home.profile, 2, 3)
+    assert strategy.rollback(conn, home.profile, home.strategy, 1) == 1
+    assert strategy.load_limits(home.strategy).subject_max == 40
+    assert not (home.strategy / "templates" / "extra.md").exists()
+    assert strategy.diff_versions(home.profile, 1, 99) == ""
+    # Git がなければ、コードの書き換えの検査は空（利用者の PC）
+    assert strategy.code_changes(home.home) == []
+
+
+def test_old_git_versions_are_moved_to_snapshots(home: Paths, tmp_path: Path) -> None:
+    """以前の仕組み（プロファイルの Git）で記録した版を、写しへ移す。"""
+    import subprocess
+
+    from salesai import db
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(home.profile), *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    git("config", "commit.gpgsign", "false")
+    git("add", "-A")
+    git("commit", "-q", "-m", "v1")
+    first = git("rev-parse", "HEAD")
+    shorten_subject(home)
+    git("add", "-A")
+    git("commit", "-q", "-m", "v2")
+    second = git("rev-parse", "HEAD")
+    c = db.open_db(tmp_path / "old.db")
+    c.execute(
+        "INSERT INTO strategy_versions(version, git_commit, note, created_at) VALUES"
+        " (1, ?, '初期', '2026-01-01T00:00:00+00:00'), (2, ?, '件名', '2026-01-02T00:00:00+00:00'),"
+        " (3, 'deadbeef', '壊れた記録', '2026-01-03T00:00:00+00:00')",
+        (first, second),
+    )
+    from salesai import settings
+
+    settings.set_value(c, "strategy_version", "2")
+    assert strategy.ensure_baseline(c, home.profile) == 2
+    v1 = (strategy.snapshot_dir(home.profile, 1) / "messaging.md").read_text("utf-8")
+    v2 = (strategy.snapshot_dir(home.profile, 2) / "messaging.md").read_text("utf-8")
+    assert "件名: 40" in v1 and "件名: 25" in v2
+    assert not strategy.snapshot_dir(home.profile, 3).exists()  # 移せなかった版
+    with pytest.raises(StateError) as e:
+        strategy.rollback(c, home.profile, home.strategy, 3)
+    assert e.value.code == "no_snapshot"
+    assert strategy.rollback(c, home.profile, home.strategy, 1) == 1

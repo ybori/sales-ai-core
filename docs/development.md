@@ -224,7 +224,7 @@ sales-ai-core/
 | `salesai replies sync` | 返信を取り込み、分類して停止リストを更新 | check-replies スキル |
 | `salesai report` | 集計を返す | report スキル、improve-logic スキル |
 | `salesai strategy validate` | 営業ロジックの形式を検査 | improve-logic スキル |
-| `salesai strategy commit` | 新バージョンとして確定（`profile/strategy/` 以外に差分があれば拒否） | improve-logic スキル |
+| `salesai strategy commit` | 新バージョンとして確定し、写しを残す（開発用の環境で、コードに差分があれば拒否） | improve-logic スキル |
 | `salesai strategy rollback` | 指定バージョンに戻す | improve-logic スキル |
 | `salesai ui` | 管理画面を起動してブラウザで開く | setup スキル、テスター |
 | `salesai export-logs` | 伏せ字済みの診断ファイルを書き出す | テスター |
@@ -248,7 +248,7 @@ sales-ai-core/
 | replies | send_id、kind、snippet、received_at | kind は reply / unsubscribe / bounce / auto |
 | suppressions | value、kind、reason、created_at | kind は email / domain |
 | form_maps | lead_id、fields_json、char_limit、checked_at | M6 |
-| strategy_versions | version、git_commit、note、created_at | M7 で、Git の代わりに作業フォルダの中の控え（版ごとの写し）を指すように変える |
+| strategy_versions | version、git_commit、note、created_at | 版の写しは `profile/versions/v<version>/`。git_commit は以前の Git の版の記録で、新しい版では空 |
 | settings | key、value | 送信者情報、上限、時間帯など |
 | audit_log | actor、action、target、detail、created_at | 承認、設定変更、ロジック確定を記録 |
 
@@ -329,7 +329,7 @@ sales-ai-core/
 | 件名・本文の長さ、言葉づかい、次の一歩 | messaging.md「## 文字数」「## 文体」「## 訴求の軸」 |
 | 1日に調べる上限 | targeting.md「## 毎日の収集」 |
 
-版管理は、M6 までは作業フォルダの中の Git で行っている。M7 で Git を使わない方式（版ごとの写しを `profile/versions/` に置く）に変え、差分の表示と巻き戻しは今と同じに使えるようにする（NFR-12、FR-26）。
+版管理は Git を使わず、確定のたびに版ごとの写しを `profile/versions/v<番号>/` に置く（NFR-12、FR-26。#30 で実装）。変更の有無は今の版の写しとの比較で、差分の表示と巻き戻しも写しから行う。以前の Git の版は、初回に写しへ移す。コードの書き換えを見つけて確定を断る検査（T-11）は、開発用の環境（コードが Git の管理下にあるとき）でだけ働く。
 
 ### 3.10 画面
 

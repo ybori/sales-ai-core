@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from salesai import db, drafts, rules, settings
+from salesai import db, drafts, rules, settings, strategy
 from salesai.paths import Paths
 from salesai.web import server
 from tests.conftest import FakeClock, add_lead, set_sender
@@ -324,6 +324,12 @@ def test_report_and_history_pages(
     assert conn.execute("SELECT result FROM sends").fetchone()[0] == "sent"
     page = client.get("/history")
     assert "v1" in page.text and "使用中" in page.text
+    # 版の差分を、写しから表示する（Git なし）
+    p = home.strategy / "messaging.md"
+    p.write_text(p.read_text("utf-8").replace("件名: 40", "件名: 30"), "utf-8")
+    strategy.commit(conn, home.profile, home.strategy, "件名を短く")
+    page = client.get("/history")
+    assert "件名: 30" in page.text and "前のバージョンからの変更内容" in page.text
 
 
 def test_pages_render_quickly_with_many_rows(client: TestClient, conn: sqlite3.Connection) -> None:

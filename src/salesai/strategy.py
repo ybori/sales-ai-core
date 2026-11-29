@@ -1,7 +1,7 @@
-"""営業ロジック（strategy/）の検査と版管理（開発ドキュメント 3.9、FR-10）。
+"""営業ロジック（strategy/）の検査と版管理（開発ドキュメント 3.9、FR-10、FR-26）。
 
-AI が編集してよいのは strategy/ だけ。commit は形式の検査に通り、かつ strategy/ 以外に
-差分がないときだけ新バージョンを確定する（T-11、NFR-04）。
+AI が編集してよいのは strategy/ だけ。commit は形式の検査に通り、かつコードに変更がないときだけ
+新バージョンを確定する（T-11、NFR-04）。版は Git を使わず、写しとして持つ（NFR-12）。
 """
 
 from __future__ import annotations
@@ -261,7 +261,14 @@ def load_limits(strategy_dir: Path) -> Limits:
     return limits
 
 
-# ---- git ------------------------------------------------------------------------------
+# ---- 版管理（Git を使わない） -------------------------------------------------------------
+#
+# 確定するたびに strategy/ の写しを <profile>/versions/v<番号>/ に置く（NFR-12、FR-26）。
+# 利用者の PC に Git がなくても、確定・差分の表示・巻き戻しができる。
+# Git は、開発用の環境でコードの書き換えを見つけるとき（code_changes）と、
+# 以前の Git の版を写しへ移すときだけ使う。
+
+VERSIONS_DIR = "versions"
 
 
 def _git(home: Path, *args: str) -> str:
@@ -283,7 +290,7 @@ def _git(home: Path, *args: str) -> str:
 
 
 def changed_paths(home: Path) -> list[str]:
-    """作業ツリーで変更・追加・削除されたパス（リポジトリ直下からの相対、/ 区切り）。"""
+    """（開発用）Git の作業ツリーで変更・追加・削除されたパス（リポジトリ直下から、/ 区切り）。"""
     out = _git(home, "status", "--porcelain", "-z", "--untracked-files=all")
     entries = out.split("\0")
     paths: list[str] = []
@@ -302,43 +309,63 @@ def changed_paths(home: Path) -> list[str]:
 
 
 def ensure_profile(profile: Path, example: Path) -> bool:
-    """プロファイルがなければ、汎用の見本（profile.example/）から作り、git で版管理を始める。
+    """プロファイルがなければ、汎用の見本（profile.example/）から作る。作ったときは True を返す。
 
-    作ったときは True を返す。営業ロジックの版管理は、コードのリポジトリとは別の、
-    このプロファイルの git で行う（利用者ごとの内容をコードのリポジトリに入れないため）。
+    営業ロジックの版は、このプロファイルの versions/ に写しとして持つ（Git は使わない）。
+    利用者ごとの内容をコードのリポジトリに入れないため、プロファイルはコードと別に置く。
     """
     import shutil
 
-    created = False
-    if not (profile / "strategy").is_dir():
-        if not (example / "strategy").is_dir():
-            raise StateError(
-                "no_profile",
-                "プロファイル（営業ロジック）がありません",
-                hint=f"{example} が見つかりません。リポジトリを取得し直してください",
-            )
-        shutil.copytree(example, profile, dirs_exist_ok=True)
-        created = True
-    if not (profile / ".git").exists():
-        _git(profile, "init", "-q")
-        _git(profile, "config", "user.name", "salesai")
-        _git(profile, "config", "user.email", "salesai@localhost")
-        _git(profile, "config", "commit.gpgsign", "false")
-        _git(profile, "add", "--all")
-        _git(profile, "commit", "-q", "-m", "プロファイルを作成", "--allow-empty")
-        created = True
-    return created
+    if (profile / "strategy").is_dir():
+        return False
+    if not (example / "strategy").is_dir():
+        raise StateError(
+            "no_profile",
+            "プロファイル（営業ロジック）がありません",
+            hint=f"{example} が見つかりません。リポジトリを取得し直してください",
+        )
+    shutil.copytree(example, profile, dirs_exist_ok=True)
+    return True
 
 
 def code_changes(code_home: Path | None) -> list[str]:
-    """コードのリポジトリで変更されたファイル（営業ロジックの確定では、変更があれば断る）。"""
+    """（開発用）コードのリポジトリで変更されたファイル。変更があれば、営業ロジックの確定を断る。
+
+    Git の管理下にないとき（利用者の PC）や、Git がないときは空を返す。
+    """
     if code_home is None or not (code_home / ".git").exists():
         return []
-    return changed_paths(code_home)
+    try:
+        return changed_paths(code_home)
+    except StateError:
+        return []
 
 
-def _strategy_rel(home: Path, strategy_dir: Path) -> str:
-    return strategy_dir.resolve().relative_to(home.resolve()).as_posix().rstrip("/") + "/"
+def snapshot_dir(home: Path, version: int) -> Path:
+    """バージョンの写しの置き場所（<profile>/versions/v<番号>/）。"""
+    return home / VERSIONS_DIR / f"v{version}"
+
+
+def _files(root: Path) -> dict[str, bytes]:
+    if not root.is_dir():
+        return {}
+    return {
+        p.relative_to(root).as_posix(): p.read_bytes()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and "__pycache__" not in p.parts and p.name != ".DS_Store"
+    }
+
+
+def _write_snapshot(strategy_dir: Path, dest: Path) -> None:
+    import shutil
+
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    for rel, data in _files(strategy_dir).items():
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
 
 
 def current_version(conn: sqlite3.Connection) -> int:
@@ -349,20 +376,99 @@ def list_versions(conn: sqlite3.Connection) -> list[dict[str, object]]:
     return [dict(r) for r in conn.execute("SELECT * FROM strategy_versions ORDER BY version")]
 
 
-def ensure_baseline(conn: sqlite3.Connection, home: Path, now: datetime | None = None) -> int:
-    """バージョンが1つもなければ、今の strategy/ をバージョン1として記録する。"""
-    if conn.execute("SELECT 1 FROM strategy_versions LIMIT 1").fetchone():
-        return current_version(conn)
-    try:
-        head = _git(home, "rev-parse", "HEAD").strip()
-    except StateError:
-        head = ""
-    conn.execute(
-        "INSERT INTO strategy_versions(version, git_commit, note, created_at) VALUES (1, ?, ?, ?)",
-        (head, "初期の営業ロジック", iso(now or system_clock())),
+def strategy_changes(conn: sqlite3.Connection, home: Path, strategy_dir: Path) -> list[str]:
+    """今使っている版の写しと比べて、変わったファイル（strategy/ からの相対）を返す。"""
+    base = _files(snapshot_dir(home, current_version(conn)))
+    now = _files(strategy_dir)
+    return sorted(
+        f"strategy/{rel}" for rel in set(base) | set(now) if base.get(rel) != now.get(rel)
     )
-    settings.set_value(conn, "strategy_version", "1", actor="system")
-    return 1
+
+
+def _migrate_git_versions(conn: sqlite3.Connection, home: Path) -> None:
+    """以前の Git の版（git_commit）を、写しへ移す。Git が使えなければ、今の版だけ写しにする。"""
+    cur = current_version(conn)
+    for row in conn.execute("SELECT version, git_commit FROM strategy_versions ORDER BY version"):
+        dest = snapshot_dir(home, int(row["version"]))
+        if dest.is_dir():
+            continue
+        commit = str(row["git_commit"] or "")
+        if commit and (home / ".git").exists():
+            try:
+                names = _git(home, "ls-tree", "-r", "--name-only", commit, "--", "strategy/")
+                dest.mkdir(parents=True)
+                for name in filter(None, names.splitlines()):
+                    data = subprocess.run(
+                        ["git", "-C", str(home), "show", f"{commit}:{name}"],
+                        capture_output=True,
+                        check=True,
+                    ).stdout
+                    target = dest / name.removeprefix("strategy/")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+                continue
+            except (StateError, subprocess.CalledProcessError, OSError):
+                import shutil
+
+                shutil.rmtree(dest, ignore_errors=True)
+        if int(row["version"]) == cur and (home / "strategy").is_dir():
+            _write_snapshot(home / "strategy", dest)
+
+
+def ensure_baseline(conn: sqlite3.Connection, home: Path, now: datetime | None = None) -> int:
+    """バージョンが1つもなければ、今の strategy/ をバージョン1として記録し、写しを置く。
+
+    以前の Git の版しかない利用者は、ここで写しへ移す。
+    """
+    if not conn.execute("SELECT 1 FROM strategy_versions LIMIT 1").fetchone():
+        conn.execute(
+            "INSERT INTO strategy_versions(version, git_commit, note, created_at)"
+            " VALUES (1, '', ?, ?)",
+            ("初期の営業ロジック", iso(now or system_clock())),
+        )
+        settings.set_value(conn, "strategy_version", "1", actor="system")
+        if (home / "strategy").is_dir():
+            _write_snapshot(home / "strategy", snapshot_dir(home, 1))
+        return 1
+    _migrate_git_versions(conn, home)
+    return current_version(conn)
+
+
+def diff_versions(home: Path, old: int, new: int) -> str:
+    """2つの版の写しの差分（unified diff）。どちらかの写しがなければ空。"""
+    import difflib
+
+    a_dir, b_dir = snapshot_dir(home, old), snapshot_dir(home, new)
+    if not a_dir.is_dir() or not b_dir.is_dir():
+        return ""
+    a, b = _files(a_dir), _files(b_dir)
+    out: list[str] = []
+    for rel in sorted(set(a) | set(b)):
+        if a.get(rel) == b.get(rel):
+            continue
+        old_lines = a.get(rel, b"").decode("utf-8", "replace").splitlines(keepends=True)
+        new_lines = b.get(rel, b"").decode("utf-8", "replace").splitlines(keepends=True)
+        out.extend(
+            difflib.unified_diff(
+                old_lines,
+                new_lines,
+                fromfile=f"a/strategy/{rel}" if rel in a else "/dev/null",
+                tofile=f"b/strategy/{rel}" if rel in b else "/dev/null",
+            )
+        )
+    return "".join(line if line.endswith("\n") else line + "\n" for line in out)
+
+
+def _refuse_code_changes(code_home: Path | None, doing: str) -> None:
+    outside = [f"（コード）{p}" for p in code_changes(code_home)]
+    if outside:
+        raise StateError(
+            "changes_outside_strategy",
+            f"strategy/ 以外に変更があるため{doing}",
+            hint="営業ロジックの改善では strategy/ 以外を変更しないでください。"
+            f"変更されたファイル: {', '.join(outside)}",
+            details=outside,
+        )
 
 
 def commit(
@@ -374,7 +480,7 @@ def commit(
     actor: str = "ai",
     code_home: Path | None = None,
 ) -> int:
-    """strategy/ の変更を新バージョンとして確定する。"""
+    """strategy/ の変更を新バージョンとして確定し、写しを置く。"""
     if not note.strip():
         raise ValidationError("note_required", "変更内容の説明（--note）を書いてください")
     errors = validate_dir(strategy_dir)
@@ -385,31 +491,18 @@ def commit(
             hint=" / ".join(errors),
             details=errors,
         )
-    prefix = _strategy_rel(home, strategy_dir)
-    changed = changed_paths(home)
-    outside = [p for p in changed if not p.startswith(prefix)]
-    outside += [f"（コード）{p}" for p in code_changes(code_home)]
-    if outside:
-        raise StateError(
-            "changes_outside_strategy",
-            "strategy/ 以外に変更があるため確定できません",
-            hint="営業ロジックの改善では strategy/ 以外を変更しないでください。"
-            f"変更されたファイル: {', '.join(outside)}",
-            details=outside,
-        )
-    if not changed:
-        raise StateError("no_changes", "strategy/ に変更がありません")
+    _refuse_code_changes(code_home, "確定できません")
     ensure_baseline(conn, home, now)
+    if not strategy_changes(conn, home, strategy_dir):
+        raise StateError("no_changes", "strategy/ に変更がありません")
     version = (
         int(conn.execute("SELECT COALESCE(MAX(version), 0) FROM strategy_versions").fetchone()[0])
         + 1
     )
-    _git(home, "add", "--all", "--", prefix)
-    _git(home, "commit", "-m", f"strategy: v{version} {note.strip()}", "--", prefix)
-    head = _git(home, "rev-parse", "HEAD").strip()
+    _write_snapshot(strategy_dir, snapshot_dir(home, version))
     conn.execute(
-        "INSERT INTO strategy_versions(version, git_commit, note, created_at) VALUES (?, ?, ?, ?)",
-        (version, head, note.strip(), iso(now or system_clock())),
+        "INSERT INTO strategy_versions(version, git_commit, note, created_at) VALUES (?, '', ?, ?)",
+        (version, note.strip(), iso(now or system_clock())),
     )
     settings.set_value(conn, "strategy_version", str(version), actor=actor)
     audit(conn, actor, "strategy.commit", f"v{version}", note.strip(), now=now)
@@ -487,9 +580,10 @@ def _template_problems(name: str, target: str, body: str) -> list[str]:
     return problems
 
 
-def _ensure_clean(home: Path) -> None:
+def _ensure_clean(conn: sqlite3.Connection, home: Path, strategy_dir: Path) -> None:
     """確定していない営業ロジックの変更があれば断る（人の保存に、AI の途中の変更を混ぜない）。"""
-    if changed_paths(home):
+    ensure_baseline(conn, home)
+    if strategy_changes(conn, home, strategy_dir):
         raise StateError(
             "strategy_uncommitted",
             "まだ確定していない営業ロジックの変更があります",
@@ -529,12 +623,12 @@ def save_template(
         while (folder / f"type{n}.md").exists():
             n += 1
         file = f"type{n}.md"
-    _ensure_clean(home)
+    _ensure_clean(conn, home, strategy_dir)
     path = folder / file
     old = path.read_text(encoding="utf-8") if path.is_file() else None
     folder.mkdir(parents=True, exist_ok=True)
     path.write_text(render_template(name, target, body), encoding="utf-8")
-    if not changed_paths(home):
+    if not strategy_changes(conn, home, strategy_dir):
         return file, None
     verb = "編集" if old is not None else "追加"
     try:
@@ -570,7 +664,7 @@ def delete_template(
         raise NotFoundError("template_not_found", f"文面の型 {file} はありません")
     if len(list(folder.glob("*.md"))) <= 1:
         raise StateError("last_template", "文面の型は1つ以上必要なので、最後の1つは消せません")
-    _ensure_clean(home)
+    _ensure_clean(conn, home, strategy_dir)
     old = path.read_text(encoding="utf-8")
     name = parse_template(file, old).name
     path.unlink()
@@ -593,26 +687,25 @@ def rollback(
     code_home: Path | None = None,
 ) -> int:
     """指定バージョンの strategy/ に戻す。以後の下書きと送信には戻した先の番号が付く（T-12）。"""
+    import shutil
+
     row = conn.execute("SELECT * FROM strategy_versions WHERE version = ?", (version,)).fetchone()
     if row is None:
         raise NotFoundError("version_not_found", f"バージョン {version} はありません")
-    if not row["git_commit"]:
-        raise StateError("no_commit", f"バージョン {version} には git の記録がありません")
-    prefix = _strategy_rel(home, strategy_dir)
-    outside = [p for p in changed_paths(home) if not p.startswith(prefix)]
-    outside += [f"（コード）{p}" for p in code_changes(code_home)]
-    if outside:
+    ensure_baseline(conn, home, now)
+    snap = snapshot_dir(home, version)
+    if not snap.is_dir():
         raise StateError(
-            "changes_outside_strategy",
-            "strategy/ 以外に変更があるため戻せません",
-            hint=f"変更されたファイル: {', '.join(outside)}",
+            "no_snapshot",
+            f"バージョン {version} の控えがありません",
+            hint="以前の仕組みで記録した版で、控えを移せませんでした。ロジック履歴で内容を確かめ、"
+            "AI に直してもらってください",
         )
-    # 戻した先にないファイルが残らないよう、いったん消してから取り出す
-    _git(home, "rm", "-r", "-q", "--ignore-unmatch", "--", prefix)
-    _git(home, "checkout", row["git_commit"], "--", prefix)
-    if changed_paths(home):
-        _git(home, "add", "--all", "--", prefix)
-        _git(home, "commit", "-m", f"strategy: rollback to v{version}", "--", prefix)
+    _refuse_code_changes(code_home, "戻せません")
+    # 戻した先にないファイルが残らないよう、いったん空にしてから写す
+    if strategy_dir.exists():
+        shutil.rmtree(strategy_dir)
+    _write_snapshot(snap, strategy_dir)
     settings.set_value(conn, "strategy_version", str(version), actor=actor)
     audit(conn, actor, "strategy.rollback", f"v{version}", now=now)
     return version

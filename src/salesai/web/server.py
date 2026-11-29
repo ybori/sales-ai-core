@@ -1030,20 +1030,14 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 conn, by=("version",), labels=strategy.categories(paths.strategy)
             )["by"]["version"]
         }
+        strategy.ensure_baseline(conn, paths.profile)
         items = []
-        prev = None
+        prev: int | None = None
         for v in versions:
-            commit = str(v["git_commit"] or "")
-            diff = ""
-            if prev and commit:
-                try:
-                    diff = strategy._git(
-                        paths.profile, "diff", f"{prev}..{commit}", "--", "strategy/"
-                    )
-                except SalesAIError:
-                    diff = ""
-            items.append({**v, "stats": stats.get(f"v{v['version']}"), "diff": diff})
-            prev = commit or prev
+            number = int(str(v["version"]))
+            diff = strategy.diff_versions(paths.profile, prev, number) if prev else ""
+            items.append({**v, "stats": stats.get(f"v{number}"), "diff": diff})
+            prev = number
         return render(
             request,
             "history.html",
