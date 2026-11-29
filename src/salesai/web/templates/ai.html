@@ -1,15 +1,18 @@
 {% extends "base.html" %}
 {% block title %}AI ツールと接続{% endblock %}
 {% block main %}
+<p class="hint"><a href="/settings">← 設定に戻る</a></p>
 <div class="page-head"><h2>AI ツールと接続</h2>{% if selected %}<span class="tag ok">{{ 'Claude Code' if selected == 'claude' else 'Codex' }} を使っています</span>{% endif %}</div>
 <p class="lead">営業AI は、あなたが契約している AI ツール（Claude Code か Codex）を裏で動かして、リスト集めや文面作りを頼みます。料金は、それぞれのサブスクの範囲です。ログインは各社のページで行い、営業AI にパスワードを入力することはありません。</p>
 
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
+{% set connected = selected and (statuses|selectattr('tool', 'equalto', selected)|first).logged_in %}
 {% for st in statuses %}
-<div class="panel" {{ 'style="border-color:var(--ok)"'|safe if selected == st.tool }}>
+{% if connected and st.tool != selected %}<details class="panel"><summary>{{ st.label }} に切り替える</summary>{% endif %}
+<div class="{{ '' if connected and st.tool != selected else 'panel' }}" {{ 'style="border-color:var(--ok)"'|safe if selected == st.tool }}>
   <h3>{{ st.label }} {% if selected == st.tool %}<span class="tag ok">使用中</span>{% endif %}</h3>
   <ol class="guide-steps">
-    <li>導入：{% if st.installed %}<span class="tag ok">入っています</span> <span class="hint">{{ st.version }}</span>{% else %}<span class="tag">まだです</span>{% endif %}</li>
+    <li>導入：{% if st.installed %}<span class="tag ok">入っています</span>{% else %}<span class="tag">まだです</span>{% endif %}</li>
     <li>ログイン：{% if st.logged_in %}<span class="tag ok">ログインしています</span>{% elif st.installed %}<span class="tag">{{ st.detail }}</span>{% else %}<span class="hint">導入のあとに行います</span>{% endif %}</li>
     <li>確認：短い問い合わせをして、応答があるか確かめます</li>
   </ol>
@@ -30,17 +33,18 @@
     {% endif %}
   </div>
 </div>
+{% if connected and st.tool != selected %}</details>{% endif %}
 {% endfor %}
 </div>
 
 {% include "_ai_job.html" %}
 
-<div class="panel">
-  <h3>うまくいかないとき</h3>
+<details class="panel" {{ 'open' if not connected }}>
+  <summary>うまくいかないとき</summary>
   <ul>
     <li>「入れる」で止まったときは、公式の導入の案内の手順で入れてから、この画面を開き直してください。</li>
     <li>ログインのとき、ブラウザに表示されたコードを貼り付けるよう求められたら、上の欄に貼り付けて「送る」を押してください。</li>
     <li>利用枠の上限に達すると、AI への依頼は止まります。時間をおいてから、もう一度試してください。</li>
   </ul>
-</div>
+</details>
 {% endblock %}

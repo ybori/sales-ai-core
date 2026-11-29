@@ -1,0 +1,114 @@
+"""「営業の設定」の画面（#44、FR-18、T-27）。"""
+
+from __future__ import annotations
+
+import sqlite3
+
+from fastapi.testclient import TestClient
+
+from salesai import settings, strategy, strategy_form
+from salesai.paths import Paths
+from salesai.web.server import create_app
+
+
+def _form(values: dict[str, object]) -> dict[str, object]:
+    """画面が送る形（箇条書きは1行に1つ）。"""
+    out: dict[str, object] = {"csrf_token": "t"}
+    for f in strategy_form.FIELDS:
+        v = values[f.key]
+        if f.kind == "items":
+            out[f.key] = "\n".join(str(x) for x in v)  # type: ignore[attr-defined]
+        elif f.kind == "limits":
+            out["limits_subject"] = str(v["subject"])  # type: ignore[index]
+            out["limits_body"] = str(v["body"])  # type: ignore[index]
+        elif f.kind == "regions":
+            out["regions"] = v
+        else:
+            out[f.key] = str(v)
+    return out
+
+
+def test_reads_example_and_reports_blanks(home: Paths, conn: sqlite3.Connection) -> None:
+    values = strategy_form.read(home.strategy)
+    assert values["regions"] == [] and values["cap"] == 150
+    assert values["limits"] == {"subject": 40, "body": 500}
+    assert "school: スクール・養成講座の運営者" in values["categories"]  # type: ignore[operator]
+    blanks = strategy_form.blanks(values)
+    assert {"自社の事業内容", "提供サービス", "使える実績"} <= set(blanks)
+
+
+def test_t27_saved_settings_become_a_version_and_are_used(
+    home: Paths, conn: sqlite3.Connection
+) -> None:
+    """T-27：画面で保存した内容が版になり、収集と文面（地域・文字数・調べる上限）に反映される。"""
+    client = TestClient(create_app(home, token="t"))
+    assert "営業の設定" in client.get("/strategy").text
+    before = strategy.current_version(conn)
+    values = strategy_form.read(home.strategy)
+    values.update(
+        business="小さな会社のための、SNS 運用の代行と講座を行っています",
+        services=["SNS 運用代行（月額 5 万円〜）：投稿の企画から分析まで"],
+        results=["講座の受講者 300 名"],
+        regions=["神奈川県", "東京都"],
+        limits={"subject": 30, "body": 400},
+        cap=80,
+    )
+    r = client.post("/strategy", data=_form(values), follow_redirects=False)  # type: ignore[arg-type]
+    assert "msg=" in r.headers["location"], r.headers["location"]
+    assert strategy.current_version(conn) == before + 1
+    assert strategy.validate_dir(home.strategy) == []
+    # 収集と文面が読む値に反映される（都道府県は決まった順に並ぶ）
+    assert strategy.regions(home.strategy) == ("東京都", "神奈川県")
+    assert strategy.load_limits(home.strategy) == strategy.Limits(30, 400)
+    assert strategy.load_daily_target(home.strategy).max_candidates == 80
+    messaging = (home.strategy / "messaging.md").read_text("utf-8")
+    assert "## 自社の事業内容\n小さな会社のための" in messaging
+    assert (
+        "- SNS 運用代行（月額 5 万円〜）" in messaging
+        and "（ここに" not in messaging.split("## 訴求の軸")[0]
+    )
+    # 区分の説明の文は残る
+    targeting = (home.strategy / "targeting.md").read_text("utf-8")
+    assert "リストを分ける区分。" in targeting
+    assert strategy_form.blanks(strategy_form.read(home.strategy)) == []
+    # 同じ内容でもう一度保存しても、版は増えない
+    r = client.post(
+        "/strategy", data=_form(strategy_form.read(home.strategy)), follow_redirects=False
+    )  # type: ignore[arg-type]
+    assert (
+        "変更はありませんでした" in client.get(r.headers["location"]).text
+        or "msg=" in r.headers["location"]
+    )
+    assert strategy.current_version(conn) == before + 1
+
+
+def test_invalid_input_changes_nothing(home: Paths, conn: sqlite3.Connection) -> None:
+    client = TestClient(create_app(home, token="t"))
+    before = strategy.current_version(conn)
+    original = (home.strategy / "targeting.md").read_text("utf-8")
+    values = strategy_form.read(home.strategy)
+    values["categories"] = ["日本語の名前: だめ"]
+    r = client.post("/strategy", data=_form(values), follow_redirects=False)  # type: ignore[arg-type]
+    assert "error=" in r.headers["location"]
+    assert (home.strategy / "targeting.md").read_text("utf-8") == original
+    assert strategy.current_version(conn) == before
+    values = strategy_form.read(home.strategy)
+    values["cap"] = "たくさん"
+    r = client.post("/strategy", data=_form(values), follow_redirects=False)  # type: ignore[arg-type]
+    assert "error=" in r.headers["location"]
+
+
+def test_ai_draft_button_for_blanks(home: Paths, conn: sqlite3.Connection) -> None:
+    client = TestClient(create_app(home, token="t"))
+    assert "AI ツールと接続</a>すると" in client.get("/strategy").text
+    settings.set_value(conn, "ai_tool", "claude")
+    page = client.get("/strategy").text
+    assert "AI に下書きを頼む" in page and "improve-logic" in page
+
+
+def test_set_section_helpers() -> None:
+    text = "# t\n\n## A\n- a\n\n## B\nx\n"
+    assert strategy_form.set_section(text, "B", "y") == "# t\n\n## A\n- a\n\n## B\ny\n"
+    assert strategy_form.set_section(text, "C", "z").endswith("## C\nz\n")
+    body = "説明\n<!-- 例\n- 書き方\n-->\n- 古い"
+    assert strategy_form.with_items(body, ["新しい"]) == "説明\n<!-- 例\n- 書き方\n-->\n\n- 新しい"

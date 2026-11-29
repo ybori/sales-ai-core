@@ -11,26 +11,59 @@
 <div class="layout">
   <nav class="side">
     <h1>営業AI</h1>
-    <p class="ver">ロジック v{{ strategy_version }}</p>
     {% set here = request.url.path %}
     {% if not setup_done %}<a href="/setup" class="{{ 'on' if here.startswith('/setup') }}">初回セットアップ</a>{% endif %}
+    <a href="/home" class="{{ 'on' if here.startswith('/home') }}">ホーム</a>
     <a href="/queue" class="{{ 'on' if here.startswith('/queue') }}">承認待ち {% if counts.queue %}<span class="badge" title="承認待ちの下書き">{{ counts.queue }}</span>{% endif %}</a>
     <a href="/leads" class="{{ 'on' if here.startswith('/leads') }}">リスト</a>
     <a href="/report" class="{{ 'on' if here.startswith('/report') }}">レポート {% if counts.pending %}<span class="badge warn">要確認 {{ counts.pending }}</span>{% endif %}</a>
-    <a href="/templates" class="{{ 'on' if here.startswith('/templates') }}">文面の型</a>
-    <a href="/history" class="{{ 'on' if here.startswith('/history') }}">ロジック履歴</a>
-    <a href="/settings" class="{{ 'on' if here.startswith('/settings') }}">設定</a>
-    <a href="/ai" class="{{ 'on' if here.startswith('/ai') }}">AI ツールと接続</a>
-    {% if setup_done %}<span class="mode-pill mode {{ 'test' if test_mode else 'live' }}">{{ '試験モード（送信しません）' if test_mode else '本番モード' }}</span>
-    {% if auto_send %}<span class="mode-pill mode live" style="margin-top:6px">自動送信オン</span>{% endif %}{% endif %}
+    <a href="/strategy" class="{{ 'on' if here.startswith(('/strategy', '/templates', '/history')) }}">営業の設定</a>
+    <a href="/settings" class="{{ 'on' if here.startswith(('/settings', '/ai')) }}">設定</a>
   </nav>
   <main>
+    {% if setup_done %}
+    <div class="mode-band {{ 'test' if test_mode else 'live' }}" role="status">
+      {% if test_mode %}試験モード：送信の操作をしても、実際には送りません{% else %}本番モード：承認したメールは、実際に相手に送られます{% endif %}{% if auto_send %}（自動送信オン：自動チェックを通った文面は、人の承認なしで送られます）{% endif %}
+      <a href="/settings">切り替える</a>
+    </div>
+    {% endif %}
     {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
     {% if error %}<div class="flash ng" role="alert">{{ error }}</div>{% endif %}
-    {% if code_updated %}<div class="notice" role="status">営業AI が新しい版に更新されました。このブラウザのタブと「はじめる」の画面を閉じて、もう一度「はじめる」から管理画面を開いてください（データは消えていません）。</div>{% endif %}
+    {% if code_updated %}<div class="notice" role="status">営業AI が新しい版（v{{ code_new }}）に更新されました。{% if in_app %}アプリを終了して開き直すと、新しい版の画面になります{% else %}管理画面を閉じて、もう一度開いてください{% endif %}（データは消えていません）。</div>{% endif %}
     {% block main %}{% endblock %}
   </main>
 </div>
+{% if not request.url.path.startswith('/terms') %}
+<div class="ai-fab">
+  <button type="button" id="ai-fab-open" class="primary" aria-expanded="false" aria-controls="ai-fab-panel" title="AI に質問・依頼する">AI</button>
+  <div id="ai-fab-panel" class="panel" hidden>
+    <h3>AI に質問・依頼する</h3>
+    {% if ai_tool_selected %}
+    <form method="post" action="/ai/run">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="task" value="ask">
+      <input type="hidden" name="screen" value="{{ self.title() }}（{{ request.url.path }}{{ '?' ~ request.url.query if request.url.query }}）">
+      <input type="hidden" name="back" value="{{ request.url.path }}">
+      <p class="hint">今見ている画面（{{ self.title() }}）を AI に伝えます。承認・本番の送信・パスワードの扱いは頼めません。</p>
+      <textarea name="question" rows="4" required placeholder="例：この画面の見方を教えて / 件名をもっと短くして"></textarea>
+      <div class="actions"><button type="submit" class="primary">頼む</button><button type="button" id="ai-fab-close">閉じる</button></div>
+    </form>
+    {% else %}
+    <p>まだ AI ツールに接続していません。<a href="/ai">AI ツールと接続</a>の画面で選んでください。</p>
+    <div class="actions"><button type="button" id="ai-fab-close">閉じる</button></div>
+    {% endif %}
+  </div>
+</div>
+<script>
+(function () {
+  var open = document.getElementById('ai-fab-open'), panel = document.getElementById('ai-fab-panel');
+  function set(v) { panel.hidden = !v; open.setAttribute('aria-expanded', v ? 'true' : 'false'); if (v) { var t = panel.querySelector('textarea'); if (t) t.focus(); } }
+  open.addEventListener('click', function () { set(panel.hidden); });
+  panel.addEventListener('click', function (e) { if (e.target.id === 'ai-fab-close') set(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') set(false); });
+})();
+</script>
+{% endif %}
 {% if in_app %}<script>
 // アプリの窓の中では、新しいタブで開くリンクも、そのまま開く（アプリがいつものブラウザで開く）
 document.addEventListener('click', function (e) {

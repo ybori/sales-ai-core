@@ -47,22 +47,25 @@
 {% if rows %}
 <div class="table-wrap">
 <table class="leads">
-  <tr><th>会社</th><th>区分</th><th class="num">適合</th><th>適合の理由・規模</th><th>連絡先</th><th>送信可否</th><th>クライアント評価</th><th></th></tr>
+  <tr><th>会社</th><th class="num">適合</th><th>送信</th><th>クライアント評価</th><th></th></tr>
   {% for l in rows %}
   <tr>
-    <td style="min-width:170px;max-width:260px"><strong>{{ l.company }}</strong>{% if l.owner_name %}<br><span class="hint">{{ l.owner_name }}</span>{% endif %}<br>
+    <td style="min-width:220px;max-width:420px"><strong>{{ l.company }}</strong>{% if l.owner_name %} <span class="hint">{{ l.owner_name }}</span>{% endif %}<br>
       <a href="{{ l.url }}" target="_blank" rel="noopener noreferrer" class="hint">{{ l.domain }}</a>
-      {% if l.instagram_url and 'instagram.com' not in l.domain %}・<a href="{{ l.instagram_url }}" target="_blank" rel="noopener noreferrer" class="hint">Instagram</a>{% endif %}</td>
-    <td style="min-width:96px;max-width:140px">{{ categories.get(l.category, '') or '—' }}</td>
-    <td class="num"><strong style="font-size:15px">{{ l.fit_score if l.fit_score is not none else '—' }}</strong>{% if l.fit_score is none %}<br><span class="hint">未採点</span>{% endif %}{% if l.similarity_score is not none %}<br><span class="hint">類似 {{ l.similarity_score }}</span>{% endif %}</td>
-    <td class="hint" style="min-width:200px;max-width:340px"><div class="reason">{{ l.fit_reason or '' }}{% if l.similarity_reason %}
-類似: {{ l.similarity_reason }}{% endif %}</div>
-      {% set size = [] %}{% for label, v in [('年商', l.revenue), ('従業員', l.employees), ('店舗', l.stores)] %}{% if v %}{% set _ = size.append(v if v.startswith(label) else label ~ ' ' ~ v) %}{% endif %}{% endfor %}
-      <div style="margin-top:4px">{{ size|join(' / ') if size else '規模: 未確認' }}</div></td>
-    <td class="nowrap">{{ l.email or '' }}{% if l.form_url %}{% if l.email %}<br>{% endif %}<span class="tag muted">フォームあり</span>{% endif %}{% if not l.email and not l.form_url %}<span class="hint">—</span>{% endif %}</td>
-    <td style="min-width:96px"><span class="tag {{ 'ok' if l.eligibility == 'ok' else 'ng' }}">{{ elig_labels.get(l.eligibility, l.eligibility) }}</span>
-      {% if l.eligibility_evidence %}<br><span class="hint">{{ l.eligibility_evidence }}</span>{% endif %}
-      <br><a href="{{ l.source_url }}" target="_blank" rel="noopener noreferrer" class="hint">出典</a></td>
+      <details style="margin-top:4px"><summary class="hint">詳しく</summary>
+        {% set size = [] %}{% for label, v in [('年商', l.revenue), ('従業員', l.employees), ('店舗', l.stores)] %}{% if v %}{% set _ = size.append(v if v.startswith(label) else label ~ ' ' ~ v) %}{% endif %}{% endfor %}
+        <dl class="facts" style="margin-top:6px">
+          <dt>区分</dt><dd>{{ categories.get(l.category, '') or '—' }}</dd>
+          <dt>連絡先</dt><dd>{{ l.email or '' }}{% if l.form_url %}{% if l.email %}・{% endif %}フォームあり{% endif %}{% if not l.email and not l.form_url %}なし{% endif %}</dd>
+          <dt>規模</dt><dd>{{ size|join(' / ') if size else '未確認' }}</dd>
+          {% if l.fit_reason %}<dt>適合の理由</dt><dd class="reason">{{ l.fit_reason }}</dd>{% endif %}
+          {% if l.similarity_reason %}<dt>類似の理由</dt><dd class="reason">{{ l.similarity_reason }}</dd>{% endif %}
+          {% if l.eligibility_evidence %}<dt>送信可否の根拠</dt><dd>{{ l.eligibility_evidence }}</dd>{% endif %}
+          <dt>出典</dt><dd><a href="{{ l.source_url }}" target="_blank" rel="noopener noreferrer">ページを開く</a>{% if l.instagram_url and 'instagram.com' not in l.domain %}・<a href="{{ l.instagram_url }}" target="_blank" rel="noopener noreferrer">Instagram</a>{% endif %}</dd>
+        </dl>
+      </details></td>
+    <td class="num"><strong style="font-size:15px">{{ l.fit_score if l.fit_score is not none else '—' }}</strong>{% if l.fit_score is none %}<br><span class="hint">未採点</span>{% endif %}</td>
+    <td style="min-width:96px"><span class="tag {{ 'ok' if l.eligibility == 'ok' else 'ng' }}">{{ elig_labels.get(l.eligibility, l.eligibility) }}</span></td>
     <td><form method="post" action="/leads/{{ l.id }}/eval" class="cell-stack" hx-post="/leads/{{ l.id }}/eval" hx-trigger="change" hx-swap="none"
         hx-on::after-request="var s=this.querySelector('.saved'); s.textContent = event.detail.successful ? '保存しました' : '保存できませんでした'; s.hidden=false; setTimeout(function(){s.hidden=true}, 2000)">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -91,6 +94,6 @@
 </div>
 {% endif %}
 {% elif q or category or evaluation or eligibility %}<p class="empty">条件に合うリードがありません。<br><a class="btn" href="/leads">条件をクリア</a></p>
-{% else %}<p class="empty">リードがありません。AI に「専門家向けスクールの経営者を20件集めて」「参考アカウントに似た事業者を探して」のように指示してください。</p>{% endif %}
+{% else %}<p class="empty">リストはまだありません。ホームの「リストを集める」を押すと、AI が営業の設定に合う相手を探します。細かい条件は、右下の AI アイコンから「専門家向けスクールの経営者を20件集めて」のように頼めます。<br><a class="btn" href="/home">ホームへ</a></p>{% endif %}
 </div>
 {% endblock %}

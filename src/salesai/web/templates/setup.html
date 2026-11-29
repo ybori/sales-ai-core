@@ -5,9 +5,9 @@
 {% if setup_done %}
 <div class="panel" style="border-color: var(--ok)">
   <h3>セットアップが完了しました</h3>
-  <p>次は AI に「リストを集めて文面を作って」と伝えてください。作られた下書きは「承認待ち」に並びます。</p>
-  {% if not routine_registered %}<p class="hint">毎日の作業を自動にするには、AI に「セットアップして」と伝えて、定期実行を登録してください（設定の「定期実行」で状態を確かめられます）。</p>{% endif %}
-  <div class="actions"><a class="btn primary" href="/queue">承認待ちへ進む</a></div>
+  <p>次は「営業の設定」で狙う相手と伝える内容を入れてから、ホームの「リストを集める」を押してください。作られた文面は「承認待ち」に並びます。</p>
+  {% if not routine_registered and not in_app %}<p class="hint">毎日の作業を自動にするには、AI に「セットアップして」と伝えて、定期実行を登録してください。</p>{% endif %}
+  <div class="actions"><a class="btn primary" href="/strategy">営業の設定へ</a><a class="btn" href="/home">ホームへ</a></div>
 </div>
 {% else %}
 <p class="lead">上から順に登録してください。送信者情報と送信アドレスがそろうまで、他の画面には進めません。</p>
@@ -25,8 +25,8 @@
 <div class="panel">
   <h3>3. 送信アドレス {% if accounts %}<span class="tag ok">{{ accounts|length }} 件登録済み</span>{% endif %}</h3>
   {% if accounts %}
-  <div class="table-wrap"><table><tr><th>アドレス</th><th>種類</th><th>SMTP</th><th class="num">1日上限</th><th></th></tr>
-  {% for a in accounts %}<tr><td>{{ a.address }}</td><td>{{ 'Gmail' if a.kind == 'gmail' else 'SMTP' }}</td><td>{{ a.host }}:{{ a.port }}</td><td class="num">{{ a.daily_cap }} 通</td>
+  <div class="table-wrap"><table><tr><th>アドレス</th><th class="num">1日上限</th><th></th></tr>
+  {% for a in accounts %}<tr><td>{{ a.address }}</td><td class="num">{{ a.daily_cap }} 通</td>
     <td><div class="cell-row"><button class="small" hx-post="/setup/test" hx-vals='{"account_id": "{{ a.id }}"}' hx-target="next .test-out" hx-disabled-elt="this">接続テスト</button><div class="test-out" aria-live="polite"></div></div></td></tr>{% endfor %}
   </table></div>
   <h3 class="section-title">送信アドレスを追加</h3>

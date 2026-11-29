@@ -268,9 +268,10 @@ def test_release_update_replaces_program_and_keeps_user_data(installed: tuple[Pa
     assert au.update(root, fetch=gh.fetch, download=gh.download)["message"] == "最新版です"
 
 
-def test_release_update_rolls_back_when_sync_fails(
+def test_t22_release_update_rolls_back_when_sync_fails(
     installed: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """T-22：更新に失敗したら元の版に戻り、データと営業ロジックが残る（公開リリースからの更新）。"""
     root, _ = installed
     monkeypatch.setenv("FAKE_UV_FAIL", "sync")
     gh = FakeGitHub("0.2.0", NEW)

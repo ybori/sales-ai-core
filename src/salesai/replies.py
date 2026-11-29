@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from salesai import accounts as accounts_mod
 from salesai import credentials, inbox, rules, settings
-from salesai.clock import iso, system_clock
+from salesai.clock import iso, parse_iso, system_clock
 from salesai.db import audit
 
 
@@ -126,11 +126,20 @@ def sync(
             continue
         key = f"imap_last_uid:{acc.id}"
         last = int(_get_raw(conn, key) or 0)
+        # 営業の送信への返信だけを取り込むので、送るまでは受信箱を読まない。
+        # 初めてのときは、最初に送った日の前日より前のメールは読まない（受信箱の全部を読まない）
+        first = conn.execute(
+            "SELECT MIN(sent_at) FROM sends WHERE account_id = ? AND result = 'sent'",
+            (acc.id,),
+        ).fetchone()[0]
+        if not first:
+            continue
+        since = (parse_iso(str(first)) - timedelta(days=1)).date()
         config = inbox.ImapConfig(
             acc.imap_host, acc.imap_port, acc.imap_security, acc.address, password
         )
         try:
-            messages = inbox.fetch_since(config, last, factory=factory)
+            messages = inbox.fetch_since(config, last, factory=factory, since=since)
         except Exception as e:
             result.errors.append(f"{acc.address}: {type(e).__name__}: {str(e)[:200]}")
             continue

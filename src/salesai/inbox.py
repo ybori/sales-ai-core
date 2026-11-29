@@ -14,6 +14,7 @@ import re
 import ssl
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 from email.message import EmailMessage
 from email.utils import parseaddr
 
@@ -74,20 +75,40 @@ def check_connection(config: ImapConfig, factory: ImapFactory | None = None) -> 
             client.logout()
 
 
+#: 1回に取り込む上限（受信箱が大きくても、新しい順にここまで）
+MAX_FETCH = 500
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def imap_date(day: date) -> str:
+    """IMAP の SINCE に使う日付（例 29-Nov-2026）。"""
+    return f"{day.day}-{_MONTHS[day.month - 1]}-{day.year}"
+
+
 def fetch_since(
-    config: ImapConfig, last_uid: int, factory: ImapFactory | None = None
+    config: ImapConfig,
+    last_uid: int,
+    factory: ImapFactory | None = None,
+    since: date | None = None,
 ) -> list[tuple[int, bytes]]:
-    """UID が last_uid より大きいメールを (UID, 生データ) で返す。既読にはしない。"""
+    """UID が last_uid より大きいメールを (UID, 生データ) で返す。既読にはしない。
+
+    初めて（last_uid が 0）のときは、since の日より前のメールを読まない（受信箱の全部を読まない）。
+    多すぎるときは、新しい順に MAX_FETCH 通まで。
+    """
     client = (factory or _connect)(config)
     out: list[tuple[int, bytes]] = []
     try:
         client.login(config.username, config.password)
         client.select(config.mailbox, readonly=True)
-        typ, data = client.uid("SEARCH", f"UID {last_uid + 1}:*")
+        if last_uid == 0 and since is not None:
+            typ, data = client.uid("SEARCH", f"SINCE {imap_date(since)}")
+        else:
+            typ, data = client.uid("SEARCH", f"UID {last_uid + 1}:*")
         if typ != "OK":
             raise imaplib.IMAP4.error(f"UID SEARCH failed: {typ}")
         uids = sorted(int(u) for u in (data[0] or b"").split() if int(u) > last_uid)
-        for uid in uids:
+        for uid in uids[-MAX_FETCH:]:
             typ, parts = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
             if typ != "OK":
                 continue

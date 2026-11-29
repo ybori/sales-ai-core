@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}{{ run.label }}{% endblock %}
+{% block main %}
+<div class="page-head"><h2>{{ run.label }}</h2><span class="tag ai">{{ 'Claude Code' if run.tool == 'claude' else 'Codex' }}</span></div>
+{% include "_ai_run.html" %}
+<p><a href="/home">ホームに戻る</a></p>
+{% endblock %}

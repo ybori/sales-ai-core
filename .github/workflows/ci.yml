@@ -148,11 +148,11 @@ jobs:
       - name: "#14 アプリのビルド（macOS：Apple シリコンと Intel）"
         if: runner.os == 'macOS'
         run: |
-          npx tauri build --target universal-apple-darwin --bundles app
+          npx tauri build --target universal-apple-darwin --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
           python ../scripts/check_app_size.py src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app
       - name: "#14 アプリのビルド（Windows）"
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          npx tauri build --bundles nsis
+          npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
           python ../scripts/check_app_size.py src-tauri/target/release/bundle/nsis/*.exe

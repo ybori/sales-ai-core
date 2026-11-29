@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% block title %}ロジック履歴{% endblock %}
+{% block title %}変更の履歴{% endblock %}
 {% block main %}
-<div class="page-head"><h2>ロジック履歴</h2><span class="tag ok">使用中 v{{ current }}</span></div>
-<p class="lead">営業ロジック（狙う相手・採点・文面の方針）を変えるたびに、バージョンが1つ増えます。以前のバージョンに戻すには、AI に「営業ロジックをバージョン N に戻して」と伝えてください（コマンドでは <code>salesai strategy rollback N</code>）。戻した後の下書きと送信には、戻した先の番号が付きます。</p>
+<div class="page-head"><h2>営業の設定</h2></div>
+{% include "_strategy_tabs.html" %}
+<p class="lead">営業の設定（狙う相手・採点・文面の方針・文面の型）を変えるたびに、番号が1つ増えます。前の内容に戻したいときは、右下の AI アイコンから「営業の設定を v2 に戻して」のように頼んでください。</p>
 {% for v in items %}
 <div class="panel" {{ 'style="border-color:var(--ok)"'|safe if v.version == current }}>
-  <h3>v{{ v.version }} {% if v.version == current %}<span class="tag ok">使用中</span>{% endif %}<span class="hint">{{ v.created_at|localtime }}{% if v.git_commit %} ・ {{ v.git_commit[:8] }}{% endif %}</span></h3>
+  <h3>v{{ v.version }} {% if v.version == current %}<span class="tag ok">使用中</span>{% endif %}<span class="hint">{{ v.created_at|localtime }}</span></h3>
   <p>{{ v.note }}</p>
   {% if v.stats %}
   <div class="stats" style="margin-top:12px">
@@ -15,7 +16,7 @@
     <div class="stat"><span>不達</span><strong>{{ v.stats.bounces|int }}</strong></div>
   </div>
   {% else %}<p class="hint">このバージョンでの送信はまだありません。</p>{% endif %}
-  {% if v.diff %}<details><summary>前のバージョンからの変更内容</summary><pre class="diff-text">{% for line in v.diff.splitlines() if not line.startswith('diff --git') and not line.startswith('index ') %}{% if line.startswith('+') and not line.startswith('+++') %}<ins>{{ line }}</ins>{% elif line.startswith('-') and not line.startswith('---') %}<del>{{ line }}</del>{% elif line.startswith('@@') %}<span class="hint">{{ line }}</span>{% else %}{{ line }}{% endif %}
+  {% if v.diff %}<details><summary>前のバージョンからの変更内容</summary><pre class="diff-text">{% for line in v.diff.splitlines() if not line.startswith(('diff --git', 'index ', '+++', '---', '@@')) %}{% if line.startswith('+') %}<ins>{{ line[1:] }}</ins>{% elif line.startswith('-') %}<del>{{ line[1:] }}</del>{% elif line.strip() %}<span class="hint">{{ line[1:] if line.startswith(' ') else line }}</span>{% endif %}
 {% endfor %}</pre></details>{% endif %}
 </div>
 {% endfor %}

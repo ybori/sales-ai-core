@@ -698,7 +698,7 @@ def rollback(
         raise StateError(
             "no_snapshot",
             f"バージョン {version} の控えがありません",
-            hint="以前の仕組みで記録した版で、控えを移せませんでした。ロジック履歴で内容を確かめ、"
+            hint="以前の仕組みで記録した版で、控えを移せませんでした。「営業の設定」の「変更の履歴」で内容を確かめ、"
             "AI に直してもらってください",
         )
     _refuse_code_changes(code_home, "戻せません")

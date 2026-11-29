@@ -10,6 +10,12 @@ function boot(title, message, isError) {
   $("setup").hidden = true;
   $("boot").hidden = false;
   $("title").textContent = title;
+  if (!isError) {
+    const sp = document.createElement("span");
+    sp.className = "spinner";
+    sp.setAttribute("aria-hidden", "true");
+    $("title").prepend(sp);
+  }
   $("message").textContent = message;
   $("message").className = isError ? "error" : "muted";
   $("boot-actions").hidden = !isError;
@@ -100,6 +106,7 @@ listen("setup", ({ payload }) => {
 async function start() {
   const st = await invoke("app_status");
   $("version").textContent = "v" + st.version;
+  $("where").textContent = st.workspace || "（ホームのフォルダが見つかりません）";
   if (st.ready) {
     await openAdmin();
   } else {

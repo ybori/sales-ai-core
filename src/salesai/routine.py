@@ -21,8 +21,14 @@ from salesai.clock import iso, parse_iso, system_clock
 from salesai.db import audit
 from salesai.errors import NotFoundError, StateError, ValidationError
 
-KINDS = ("daily", "weekly", "monthly")
-KIND_LABELS = {"daily": "毎日", "weekly": "毎週", "monthly": "毎月"}
+KINDS = ("daily", "night", "morning", "weekly", "monthly")
+KIND_LABELS = {
+    "daily": "毎日",
+    "night": "夜の作業",
+    "morning": "朝の送信",
+    "weekly": "毎週",
+    "monthly": "毎月",
+}
 STATUS_LABELS = {
     "running": "実行中",
     "done": "完了",
@@ -163,7 +169,7 @@ def status(
         )
     ]
     last_daily = conn.execute(
-        "SELECT finished_at FROM routine_runs WHERE kind = 'daily' AND status = 'done'"
+        "SELECT finished_at FROM routine_runs WHERE kind IN ('daily', 'night') AND status = 'done'"
         " ORDER BY finished_at DESC LIMIT 1"
     ).fetchone()
     last_done = last_daily["finished_at"] if last_daily else None

@@ -1,30 +1,59 @@
-:root { --bg: #F5F6F8; --fg: #1B2230; --muted: #5F6B7C; --card: #FFFFFF; --line: #E2E6EC; --accent: #2E56C7; --bad: #B42318; }
+/* 営業AI アプリの同梱画面。管理画面（src/salesai/web/static/app.css）と同じ決まり：
+ * 下地と文字は白・グレー・墨色だけ。色は状態にだけ使う（緑＝済んだ、赤＝止まった、墨＝進行中）。
+ * 状態は色だけでなく ✓ × の記号と言葉も添える。書体は OS の日本語ゴシックだけを使う。 */
+:root {
+  --bg: #f4f5f7; --card: #ffffff; --sunken: #f1f2f4; --text: #15171c; --muted: #5b626e; --line: #e1e4e9; --line-strong: #c4cad3;
+  --ink: #15171c; --on-ink: #ffffff; --ok: #1d7444; --ok-weak: #e5f3ea; --bad: #c4271f; --bad-weak: #fdeceb;
+  --font: "BIZ UDPGothic", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Meiryo", sans-serif;
+  color-scheme: light;
+}
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #11151D; --fg: #E6E9EF; --muted: #9AA4B5; --card: #1A202B; --line: #2A3345; --accent: #6E8FF0; --bad: #F97066; }
+  :root { --bg: #111317; --card: #1a1d23; --sunken: #15171c; --text: #e8eaee; --muted: #a0a7b3; --line: #2b3039; --line-strong: #444b57;
+    --ink: #e8eaee; --on-ink: #111317; --ok: #6fcf97; --ok-weak: #16291e; --bad: #ff6b61; --bad-weak: #3a1c1a; color-scheme: dark; }
 }
 * { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--fg);
-  font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; font-size: 15px; line-height: 1.7; padding: 16px; }
-.card { width: min(640px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 28px 32px; }
-.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.logo { width: 32px; height: 32px; border-radius: 8px; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; }
-h1 { font-size: 22px; margin: 0 0 8px; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; display: flex; align-items: flex-start; justify-content: center; padding: 48px 16px;
+  background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 1.75; -webkit-font-smoothing: antialiased; }
+.card { width: min(680px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 28px 32px 32px; }
+.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+.brand strong { font-size: 16px; }
+.logo { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: var(--ink); color: var(--on-ink); font-size: 15px; }
+h1 { display: flex; align-items: center; gap: 10px; font-size: 22px; margin: 0 0 6px; }
+h2 { font-size: 14px; margin: 0 0 4px; }
 .muted { color: var(--muted); }
-.small { font-size: 13px; }
-.error { color: var(--bad); }
-button { font: inherit; min-height: 44px; padding: 10px 18px; border-radius: 10px; border: 0; background: var(--accent); color: #fff; font-weight: 700; cursor: pointer; }
-button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); font-weight: 400; }
-ol.steps { padding-left: 1.2em; }
-ol.steps li { margin: 4px 0; }
+.small { font-size: 12.5px; }
+p { margin: 0 0 6px; }
+.error { display: flex; gap: 8px; color: var(--bad); background: var(--bad-weak); border-radius: 8px; padding: 10px 14px; margin: 10px 0; }
+.error::before { content: "×"; font-weight: 700; }
+
+/* 手順：番号 → 進行中（墨のくるくる）→ 済んだ（緑の ✓）／止まった（赤の ×） */
+ol.steps { list-style: none; counter-reset: step; margin: 20px 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+ol.steps li { counter-increment: step; display: flex; align-items: center; gap: 12px; padding: 11px 16px; border-top: 1px solid var(--line); }
+ol.steps li:first-child { border-top: 0; }
+ol.steps li::before { content: counter(step); flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%;
+  font-size: 12px; font-weight: 700; color: var(--muted); border: 1px solid var(--line-strong); }
 ol.steps li.done { color: var(--muted); }
-ol.steps li.now { font-weight: 700; }
-pre.log { max-height: 220px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; white-space: pre-wrap; }
-h2 { font-size: 15px; margin: 0 0 6px; }
-.box { border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin: 16px 0; }
-.box p { margin: 4px 0; }
-.row { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
-ol.steps li::marker { color: var(--muted); }
-ol.steps li.done::after { content: "　完了"; color: var(--muted); font-size: 13px; }
-ol.steps li.now::after { content: "　進行中…"; color: var(--accent); font-size: 13px; }
-ol.steps li.failed::after { content: "　止まりました"; color: var(--bad); font-size: 13px; }
-details { margin-top: 8px; }
+ol.steps li.done::before { content: "✓"; color: #fff; background: var(--ok); border-color: var(--ok); }
+ol.steps li.done::after { content: "済み"; margin-left: auto; font-size: 12px; color: var(--ok); font-weight: 700; }
+ol.steps li.now { font-weight: 700; background: var(--sunken); }
+ol.steps li.now::before { content: ""; border: 2px solid var(--line-strong); border-top-color: var(--ink); animation: spin .8s linear infinite; }
+ol.steps li.now::after { content: "進行中"; margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }
+ol.steps li.failed { background: var(--bad-weak); }
+ol.steps li.failed::before { content: "×"; color: #fff; background: var(--bad); border-color: var(--bad); }
+ol.steps li.failed::after { content: "止まりました"; margin-left: auto; font-size: 12px; font-weight: 700; color: var(--bad); }
+
+.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--ink); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.row { display: flex; gap: 10px; flex-wrap: wrap; margin: 4px 0 10px; }
+button { font: inherit; font-weight: 700; min-height: 42px; padding: 9px 22px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line-strong); background: var(--card); color: var(--text); }
+button.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+button:disabled { opacity: .5; cursor: progress; }
+details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+pre.log { max-height: 220px; overflow: auto; background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  font-size: 12px; line-height: 1.6; white-space: pre-wrap; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.box { margin-top: 16px; padding: 14px 16px; background: var(--sunken); border-radius: 10px; }
+.box strong { word-break: break-all; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+@media (max-width: 560px) { body { padding: 16px; } .card { padding: 20px; } }

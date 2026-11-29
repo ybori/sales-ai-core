@@ -17,8 +17,8 @@ pub fn url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/")
 }
 
-/// `salesai ui` を動かすコマンド。作業フォルダの入口を使う（Git も PATH の変更も要らない）。
-pub fn command(ws: &Path, port: u16) -> Command {
+/// 作業フォルダの入口（salesai / salesai.cmd）で salesai コマンドを動かす（Git も PATH の変更も要らない）。
+pub fn salesai(ws: &Path) -> Command {
     let entry = crate::workspace::entry(ws);
     let mut cmd = if cfg!(windows) {
         let mut c = Command::new("cmd");
@@ -29,6 +29,21 @@ pub fn command(ws: &Path, port: u16) -> Command {
         c.arg(entry);
         c
     };
+    cmd.current_dir(ws)
+        .env("SALESAI_HOME", ws)
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// `salesai ui` を動かすコマンド。
+pub fn command(ws: &Path, port: u16) -> Command {
+    let mut cmd = salesai(ws);
     cmd.args(["ui", "--no-browser", "--port", &port.to_string()])
         .current_dir(ws)
         .env("SALESAI_HOME", ws)
@@ -66,12 +81,6 @@ impl Server {
         {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
         }
         let child = cmd.spawn()?;
         Ok(Server { child, port })
