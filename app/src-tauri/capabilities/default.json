@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "アプリに同梱した画面（ui/）だけが使える操作。管理画面（127.0.0.1）からは呼べない。",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

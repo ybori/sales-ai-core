@@ -1,0 +1,21 @@
+:root { --bg: #F5F6F8; --fg: #1B2230; --muted: #5F6B7C; --card: #FFFFFF; --line: #E2E6EC; --accent: #2E56C7; --bad: #B42318; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #11151D; --fg: #E6E9EF; --muted: #9AA4B5; --card: #1A202B; --line: #2A3345; --accent: #6E8FF0; --bad: #F97066; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--fg);
+  font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; font-size: 15px; line-height: 1.7; padding: 16px; }
+.card { width: min(640px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 28px 32px; }
+.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.logo { width: 32px; height: 32px; border-radius: 8px; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; }
+h1 { font-size: 22px; margin: 0 0 8px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.error { color: var(--bad); }
+button { font: inherit; min-height: 44px; padding: 10px 18px; border-radius: 10px; border: 0; background: var(--accent); color: #fff; font-weight: 700; cursor: pointer; }
+button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); font-weight: 400; }
+ol.steps { padding-left: 1.2em; }
+ol.steps li { margin: 4px 0; }
+ol.steps li.done { color: var(--muted); }
+ol.steps li.now { font-weight: 700; }
+pre.log { max-height: 220px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; white-space: pre-wrap; }
