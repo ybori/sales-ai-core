@@ -20,7 +20,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from salesai import accounts as accounts_mod
-from salesai import connectivity, credentials, formfill, formmap, linktag, mailer, rules
+from salesai import connectivity, credentials, formfill, formmap, linktag, mailer, rules, terms
 from salesai import settings as settings_mod
 from salesai.clock import Clock, iso, parse_iso, system_clock
 from salesai.db import audit
@@ -317,6 +317,9 @@ def run(
     """
     cfg = settings_mod.load_send_settings(conn)
     dry_run = dry_run or cfg.test_mode
+    if not dry_run and not preview:
+        # 利用条件に同意するまで、本番の送信はしない（FR-27）
+        terms.require(conn)
     supp_emails, supp_domains = _suppressions(conn)
     accs = accounts_mod.list_accounts(conn, enabled_only=True)
     domains = tracked_domains(conn, accs)

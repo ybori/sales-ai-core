@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from salesai import accounts as accounts_mod
-from salesai import db, drafts, formmap, leads, report, rules, sender, sheets, strategy
+from salesai import db, drafts, formmap, leads, report, rules, sender, sheets, strategy, terms
 from salesai import routine as routine_mod
 from salesai import settings as settings_mod
 from salesai.clock import Clock, system_clock
@@ -307,6 +307,43 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         return RedirectResponse(
             f"{url}{'&' if '?' in url else '?'}{q}" if q else url, status_code=303
         )
+
+    # ---- 利用条件への同意（FR-27）-----------------------------------------------------
+
+    @app.middleware("http")
+    async def require_terms(request: Request, call_next: Any) -> Response:
+        """同意するまでは、どの画面を開いても利用条件の画面を出す。"""
+        path = request.url.path
+        if (
+            request.method == "GET"
+            and not path.startswith(("/terms", "/static"))
+            and "hx-request" not in request.headers
+        ):
+            conn = db.open_db(paths.db)
+            try:
+                ok = terms.agreed(conn)
+            finally:
+                conn.close()
+            if not ok:
+                return RedirectResponse("/terms", status_code=303)
+        response: Response = await call_next(request)
+        return response
+
+    @app.get("/terms", response_class=HTMLResponse)
+    def terms_page(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        return render(
+            request,
+            "terms.html",
+            conn,
+            agreed_at=terms.agreed_at(conn),
+            terms_version=terms.VERSION,
+            daily_max=rules.HARD_MAX_PER_ACCOUNT,
+        )
+
+    @app.post("/terms")
+    def terms_agree(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        terms.agree(conn, clock)
+        return RedirectResponse("/", status_code=303)
 
     # ---- 初回セットアップ -------------------------------------------------------------
 

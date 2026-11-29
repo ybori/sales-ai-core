@@ -62,6 +62,16 @@ def chromium_path() -> None:
 
 
 @pytest.fixture(autouse=True)
+def terms_agreed(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """テストでは利用条件に同意済みとする（同意そのものは tests/test_terms.py で確かめる）。"""
+    if request.node.get_closest_marker("real_terms"):
+        return
+    from salesai import terms
+
+    monkeypatch.setattr(terms, "agreed", lambda conn: True)
+
+
+@pytest.fixture(autouse=True)
 def published_pages(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """テストでは、メールの掲載ページの確認（外部への通信）を「確認できた」に差し替える。
 
