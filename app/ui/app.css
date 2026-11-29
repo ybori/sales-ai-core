@@ -19,3 +19,12 @@ ol.steps li { margin: 4px 0; }
 ol.steps li.done { color: var(--muted); }
 ol.steps li.now { font-weight: 700; }
 pre.log { max-height: 220px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; white-space: pre-wrap; }
+h2 { font-size: 15px; margin: 0 0 6px; }
+.box { border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin: 16px 0; }
+.box p { margin: 4px 0; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+ol.steps li::marker { color: var(--muted); }
+ol.steps li.done::after { content: "　完了"; color: var(--muted); font-size: 13px; }
+ol.steps li.now::after { content: "　進行中…"; color: var(--accent); font-size: 13px; }
+ol.steps li.failed::after { content: "　止まりました"; color: var(--bad); font-size: 13px; }
+details { margin-top: 8px; }

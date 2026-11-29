@@ -6,6 +6,8 @@ Set-Location (Join-Path $PSScriptRoot "..")
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 . (Join-Path $PSScriptRoot "env.ps1")
 
+# [[step:…]] の行は、アプリの「初回の準備」の画面が進み具合を表示するための目印
+Write-Host "[[step:uv]]"
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
   Write-Host "uv を導入します（このフォルダの .tools\bin に入れます）…"
   New-Item -ItemType Directory -Force -Path (Join-Path $env:SALESAI_TOOLS "bin") | Out-Null
@@ -14,9 +16,14 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
   Remove-Item Env:UV_UNMANAGED_INSTALL
 }
+Write-Host "[[step:deps]]"
 uv sync --frozen --no-dev
 if ($LASTEXITCODE -ne 0) { uv sync --no-dev }
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Write-Host "[[step:browser]]"
 uv run salesai browser install
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Write-Host "[[step:init]]"
 uv run salesai init
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # 導入に使った一時保存を整理する（.venv はそのまま動く）
