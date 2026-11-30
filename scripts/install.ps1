@@ -26,7 +26,12 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host "[[step:init]]"
 uv run salesai init
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-# 導入に使った一時保存を整理する（.venv はそのまま動く）
-uv cache prune --ci *> $null
+# 導入に使った一時保存を整理する（.venv はそのまま動く）。失敗しても導入は終わっているので止めない。
+# Windows PowerShell 5.1 では、"Stop" のままコマンドのエラー出力を捨てると、ただのメッセージでも
+# エラーとして止まるため、この1行だけ "Continue" にする
+$ErrorActionPreference = "Continue"
+uv cache prune --ci 2>&1 | Out-Null
+$ErrorActionPreference = "Stop"
 Write-Host ""
 Write-Host "導入が終わりました。次のコマンドで診断します: .\salesai.cmd doctor"
+exit 0

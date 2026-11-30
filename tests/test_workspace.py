@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -88,6 +89,23 @@ def test_scripts_stay_inside_the_folder() -> None:
     ):
         assert var in env_sh and var in env_ps
         assert var in (ROOT / "salesai.cmd").read_text("utf-8")
+    # 利用者の PC では開発用の道具を入れず、uv が .tools に入れた Python だけを使う
+    # （Windows の実機で、
+    # 元からある Python が使われ、検査・テストの道具まで入ったため）
+    for var in ("UV_NO_DEV", "UV_MANAGED_PYTHON", "UV_PYTHON"):
+        assert var in env_sh and var in env_ps, var
+        assert var in (ROOT / "salesai.cmd").read_text("utf-8"), var
+        assert var in (ROOT / "scripts" / "auto_update.py").read_text("utf-8"), var
+    # Windows PowerShell 5.1 では、"Stop" のままコマンドのエラー出力を捨てると止まる（実機で起きた）
+    for name in ("install.ps1", "update.ps1"):
+        text = (ROOT / "scripts" / name).read_text("utf-8-sig")
+        stop = True
+        for line in text.splitlines():
+            code = line.split("#", 1)[0]
+            if "$ErrorActionPreference" in code:
+                stop = '"Stop"' in code
+            if stop and re.search(r"(\*|2)>\s*\$null|2>&1", code):
+                raise AssertionError(f"{name}: {line.strip()}")
     assert "HOME" not in env_sh.replace("SALESAI_TOOLS", "")
     assert 'cache-dir = ".tools/uv-cache"' in (ROOT / "pyproject.toml").read_text("utf-8")
 

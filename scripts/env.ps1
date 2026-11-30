@@ -11,3 +11,9 @@ $env:UV_PYTHON_BIN_DIR = Join-Path $env:SALESAI_TOOLS "python-bin"
 $env:UV_TOOL_DIR = Join-Path $env:SALESAI_TOOLS "uv-tools"
 $env:UV_TOOL_BIN_DIR = Join-Path $env:SALESAI_TOOLS "bin"
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:SALESAI_TOOLS "browsers"
+# 利用者の PC では、開発用の道具（検査・テスト）を入れず、PC に元からある Python も使わない
+# （uv が .tools\python に入れた Python だけを使う。PC の Python を消したり上げたりしても壊れない）
+$env:UV_NO_DEV = "1"
+$env:UV_MANAGED_PYTHON = "1"
+# CI で確かめている版（.github/workflows）。新しすぎる版は、部品の用意が追いつかないことがある
+$env:UV_PYTHON = "3.12"

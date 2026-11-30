@@ -12,5 +12,9 @@ set "UV_PYTHON_BIN_DIR=%SALESAI_TOOLS%\python-bin"
 set "UV_TOOL_DIR=%SALESAI_TOOLS%\uv-tools"
 set "UV_TOOL_BIN_DIR=%SALESAI_TOOLS%\bin"
 set "PLAYWRIGHT_BROWSERS_PATH=%SALESAI_TOOLS%\browsers"
+rem No dev tools, and only the Python that uv put in .tools\python
+set "UV_NO_DEV=1"
+set "UV_MANAGED_PYTHON=1"
+set "UV_PYTHON=3.12"
 uv run --project "%SALESAI_ROOT%" salesai %*
 exit /b %ERRORLEVEL%
