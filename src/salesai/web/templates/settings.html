@@ -1,17 +1,26 @@
 {% extends "base.html" %}
 {% block title %}設定{% endblock %}
 {% block main %}
-<h2>設定</h2>
-<form method="post" action="/setup/sender" class="panel">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <input type="hidden" name="back" value="/settings">
-  <h3>動作モード</h3>
-  {% include "_mode_field.html" %}
-  <div class="actions"><button type="submit">モードを保存</button></div>
-</form>
-<div class="panel" id="auto-send">
-  <h3>自動送信モード <span class="tag {{ 'warn' if auto_send else 'muted' }}">{{ 'オン' if auto_send else 'オフ' }}</span></h3>
-  <p class="hint">オンにすると、自動チェックを通った文面は人の承認なしで、朝の送信で送られます。止まったものは「承認待ち」に残ります。上限・時間帯・停止リストなどの決まりは、オンでもそのまま効きます。</p>
+<div class="page-head"><h2>設定</h2></div>
+<nav class="toc" aria-label="設定の目次">
+  <a href="#send-mode">送り方</a><a href="#routine">毎晩の準備</a><a href="#ai-tool">AI ツール</a><a href="#sender">送信者情報</a><a href="#accounts">送信アドレス</a><a href="#suppression">送らない相手</a><a href="#other">その他</a>
+</nav>
+<div class="panel" id="send-mode">
+  {% set test_mode = test_mode or not setup_done %}
+  <h3>送り方</h3>
+  <form method="post" action="/setup/sender" class="seg-row"
+    onsubmit="return event.submitter.value !== '0' || confirm('本番にします。承認したメールが、実際に相手に送られます。よろしいですか？')">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="back" value="/settings">
+    <input type="hidden" name="test_mode_present" value="1">
+    <span class="seg" role="group" aria-label="送り方">
+      <button type="submit" name="test_mode" value="1" class="{{ 'on' if test_mode }}" {% if test_mode %}aria-pressed="true"{% else %}aria-pressed="false"{% endif %}>試験</button>
+      <button type="submit" name="test_mode" value="0" class="{{ 'on live' if not test_mode }}" {% if not test_mode %}aria-pressed="true"{% else %}aria-pressed="false"{% endif %}>本番</button>
+    </span>
+    <span class="hint">{{ '試験：送信の操作をしても実際には送りません。記録とレポートは本番と同じように動きます' if test_mode else '本番：承認したメールは、実際に相手に送られます' }}</span>
+  </form>
+  <h3 class="section-title" id="auto-send">自動送信 <span class="tag {{ 'warn' if auto_send else 'muted' }}">{{ 'オン' if auto_send else 'オフ' }}</span></h3>
+  <p class="hint">オンにすると、自動チェックを通った文面は人の承認なしで、朝に送られます。止まったものは「承認待ち」に残ります。上限・時間帯・送らない相手などの決まりは、オンでもそのまま効きます。</p>
   <details><summary>自動チェックの中身</summary>
     <ul class="hint" style="margin:6px 0 0 1.2em;padding:0">
       <li>書きかけの印（「確認中」など）が残っていない</li>
@@ -20,32 +29,32 @@
     </ul>
   </details>
   <form method="post" action="/settings/auto_send" class="actions"
-    {% if not auto_send %}onsubmit="return confirm('自動送信モードをオンにします。人が文面を確認せずに送られるようになります（{{ '試験モードのため実際には送られません' if test_mode else '本番モードのため実際に送られます' }}）。よろしいですか？')"{% endif %}>
+    {% if not auto_send %}onsubmit="return confirm('自動送信をオンにします。人が文面を確認せずに送られるようになります（{{ '試験のため実際には送られません' if test_mode else '本番のため実際に送られます' }}）。よろしいですか？')"{% endif %}>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    {% if auto_send %}<input type="hidden" name="action" value="disable"><button type="submit" class="primary">自動送信モードをオフにする</button>
-    {% else %}<input type="hidden" name="action" value="enable"><button type="submit" class="danger">自動送信モードをオンにする</button>{% endif %}
+    {% if auto_send %}<input type="hidden" name="action" value="disable"><button type="submit" class="primary">自動送信をオフにする</button>
+    {% else %}<input type="hidden" name="action" value="enable"><button type="submit" class="danger">自動送信をオンにする</button>{% endif %}
   </form>
 </div>
 <div class="panel" id="routine">
-  <h3>定期実行 <span class="tag {{ 'ok' if routine.enabled else 'muted' }}">{{ 'オン' if routine.enabled else 'オフ' }}</span></h3>
-  <p class="hint">アプリが動いている間、夜にリスト集めと文面作りを AI に頼み、自動送信モードなら朝に送ります。</p>
+  <h3>毎晩の準備 <span class="tag {{ 'ok' if routine.enabled else 'muted' }}">{{ 'オン' if routine.enabled else 'オフ' }}</span></h3>
+  <p class="hint">アプリが動いている間、毎晩 AI がリストを集めて文面を作ります（夜は送りません）。自動送信がオンなら、朝に送ります。</p>
   <form method="post" action="/schedule" class="row" style="margin-top:10px">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>夜の作業の時刻 <input type="time" name="schedule_night" value="{{ s.schedule_night }}" required></label>
+    <label>毎晩の準備の時刻 <input type="time" name="schedule_night" value="{{ s.schedule_night }}" required></label>
     <label>朝の送信の時刻 <input type="time" name="schedule_morning" value="{{ s.schedule_morning }}" required></label>
     <div class="end"><button type="submit" class="small">時刻を保存</button></div>
   </form>
   <dl class="facts" style="margin-top:12px">
-    <dt>前回の夜の作業</dt><dd>{% if sched_logs.night %}{{ sched_logs.night.at|localtime }}　{{ sched_logs.night.message }}{% else %}まだ動いていません{% endif %}</dd>
-    <dt>自動更新</dt><dd>{{ 'オン（夜の作業の最初に、新しい版があれば更新します）' if routine.auto_update else 'オフ' }}{% if sched_logs.night and sched_logs.night['update'] %}　<span class="hint">{{ sched_logs.night['update'] }}</span>{% endif %}</dd>
+    <dt>前回</dt><dd>{% if sched_logs.night %}{{ sched_logs.night.at|localtime }}　{{ sched_logs.night.message }}{% else %}まだ動いていません{% endif %}</dd>
+    <dt>自動更新</dt><dd>{{ 'オン（毎晩の準備の最初に、新しい版があれば更新します）' if routine.auto_update else 'オフ' }}{% if sched_logs.night and sched_logs.night['update'] %}　<span class="hint">{{ sched_logs.night['update'] }}</span>{% endif %}</dd>
     <dt>今の版</dt><dd>v{{ code_version or app_version }}</dd>
   </dl>
-  {% if routine.overdue %}<p class="notice" style="margin-top:12px">夜の作業が2日以上完了していません。PC とアプリが夜も動いているかを確かめてください。</p>{% endif %}
+  {% if routine.overdue %}<p class="notice" style="margin-top:12px">毎晩の準備が2日以上済んでいません。夜も PC の電源を入れたまま（スリープしない設定）で、アプリを開いておいてください。</p>{% endif %}
   <div class="actions">
     <form method="post" action="/settings/routine">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      {% if routine.enabled %}<input type="hidden" name="action" value="disable"><button type="submit">定期実行を止める</button>
-      {% else %}<input type="hidden" name="action" value="enable"><button type="submit" class="primary">定期実行を始める</button>{% endif %}
+      {% if routine.enabled %}<input type="hidden" name="action" value="disable"><button type="submit">オフにする</button>
+      {% else %}<input type="hidden" name="action" value="enable"><button type="submit" class="primary">オンにする</button>{% endif %}
     </form>
     <form method="post" action="/settings/auto_update">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -55,11 +64,11 @@
   </div>
 </div>
 <div class="panel" id="ai-tool">
-  <h3>AI ツール {% if ai_label %}<span class="tag ai">{{ ai_label }}</span>{% else %}<span class="tag warn">未接続</span>{% endif %}</h3>
+  <h3>AI ツール {% if ai_label %}<span class="tag ai">{{ ai_label }}</span>{% else %}<span class="tag warn">つないでいません</span>{% endif %}</h3>
   <p class="hint">リスト集めと文面作りに使う AI ツールです。</p>
-  <div class="actions"><a class="btn" href="/ai">{{ '接続を確かめる・変える' if ai_label else '接続する' }}</a></div>
+  <div class="actions"><a class="btn" href="/ai">{{ '確かめる・変える' if ai_label else 'つなぐ' }}</a></div>
 </div>
-<form method="post" action="/setup/sender" class="panel">
+<form method="post" action="/setup/sender" class="panel" id="sender">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="back" value="/settings">
   <h3>送信者情報</h3>
@@ -91,7 +100,7 @@
   </details>
   <div class="actions"><button type="submit">保存する</button></div>
 </form>
-<div class="panel">
+<div class="panel" id="accounts">
   <h3>送信アドレス</h3>
   {% if accounts %}
   <div class="table-wrap"><table>
@@ -115,12 +124,12 @@
   {% else %}<p class="hint">送信アドレスがありません。</p>{% endif %}
   <details><summary>送信アドレスを追加</summary>{% set back = "/settings" %}{% include "_account_form.html" %}</details>
 </div>
-<div class="panel">
-  <h3>停止リスト・除外ドメイン</h3>
-  <p class="help" style="margin:-6px 0 8px">ここに載ったアドレスとドメインには送りません。配信停止の返信は自動で追加されます。</p>
+<div class="panel" id="suppression">
+  <h3>送らない相手</h3>
+  <p class="help" style="margin:-6px 0 8px">ここに載ったアドレスとドメインには送りません（取引先・同業など）。配信停止の返信は自動で追加されます。</p>
   <form method="post" action="/settings/suppression" class="row">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div><label for="supp_kind">種類</label><select id="supp_kind" name="kind"><option value="domain">ドメイン（除外ドメイン）</option><option value="email">メールアドレス</option></select></div>
+    <div><label for="supp_kind">種類</label><select id="supp_kind" name="kind"><option value="domain">ドメイン（会社ごと）</option><option value="email">メールアドレス</option></select></div>
     <div><label for="supp_value">値</label><input type="text" id="supp_value" name="value" placeholder="example.co.jp" required></div>
     <div><label for="supp_reason">理由</label><input type="text" id="supp_reason" name="reason" placeholder="取引先のため"></div>
     <div class="end"><button type="submit">追加</button></div>
@@ -128,12 +137,12 @@
   {% if suppressions %}
   <div class="table-wrap" style="margin-top:16px"><table><tr><th>値</th><th>種類</th><th>理由</th><th>登録日時</th><th></th></tr>
   {% for x in suppressions %}<tr><td>{{ x.value }}</td><td>{{ {'domain': 'ドメイン', 'email': 'アドレス'}.get(x.kind, x.kind) }}</td><td>{{ x.reason }}</td><td class="hint nowrap">{{ x.created_at|localtime }}</td>
-    <td><form method="post" action="/settings/suppression" onsubmit="return confirm('停止リストから外すと、再び送信対象になります。よろしいですか？')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ x.id }}"><button class="danger small" type="submit">外す</button></form></td></tr>{% endfor %}
+    <td><form method="post" action="/settings/suppression" onsubmit="return confirm('外すと、また送る相手になります。よろしいですか？')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ x.id }}"><button class="danger small" type="submit">外す</button></form></td></tr>{% endfor %}
   </table></div>
-  {% else %}<p class="hint" style="margin-top:12px">停止リストは空です。</p>{% endif %}
+  {% else %}<p class="hint" style="margin-top:12px">まだありません。</p>{% endif %}
 </div>
-<div class="panel">
-  <h3>ログ書き出し</h3>
+<div class="panel" id="other">
+  <h3>その他</h3>
   <p class="hint">不具合を報告するときの診断ファイルを書き出します。宛先・本文・パスワードは含まれません。</p>
   <form method="post" action="/settings/export" class="actions"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">診断ファイルを書き出す</button></form>
 </div>

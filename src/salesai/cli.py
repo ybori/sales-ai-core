@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from salesai import __version__, db, drafts, leads, sender, settings, strategy
+from salesai import __version__, db, drafts, leads, mailguide, sender, settings, strategy
 from salesai import accounts as accounts_mod
 from salesai.errors import SalesAIError, StateError, ValidationError
 from salesai.paths import Paths, get_paths
@@ -606,10 +606,18 @@ def cmd_draft_put(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
         d = drafts.put_draft(conn, obj, limits)
         # 自動送信モードなら、自動チェックを通った下書きはスクリプトが承認する
         result = autosend.try_approve(conn, int(d["id"]), paths.strategy)
-        saved.append({**drafts.get_draft(conn, int(d["id"])), **result})
+        got = drafts.get_draft(conn, int(d["id"]))
+        # 送る前の自動の点検（直したほうがよい点。保存は止めない）
+        advice = mailguide.check(str(got.get("subject", "")), str(got.get("body_final", "")))
+        saved.append({**got, **result, "advice": advice})
     return {"drafts": saved}, _table(
         saved, ["id", "lead_id", "status", "subject", "strategy_version", "auto_check"]
     )
+
+
+def cmd_draft_guide(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    text = mailguide.guide(for_template=False)
+    return {"guide": text}, text
 
 
 def cmd_draft_list(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
@@ -875,6 +883,7 @@ def build_parser() -> argparse.ArgumentParser:
     draft = sub.add_parser("draft", help="下書き").add_subparsers(dest="sub", required=True)
     p = add("put", cmd_draft_put, "下書きを保存（再作成依頼には draft_id を付ける）", draft)
     json_input(p)
+    add("guide", cmd_draft_guide, "新規開拓メールの決まりと、出す前の点検", draft)
     p = add("list", cmd_draft_list, "状態で下書きを取り出す", draft)
     p.add_argument("--status", choices=drafts.STATUSES)
     p.add_argument("--channel", choices=("email", "form"))

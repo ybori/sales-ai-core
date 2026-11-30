@@ -228,7 +228,7 @@ def test_schedule_times_on_home(home: Paths, conn: sqlite3.Connection) -> None:
     )
     client = TestClient(create_app(home, token="t"))
     page = client.get("/home")
-    assert "定期実行" in page.text and "02:00" in page.text
+    assert "毎晩の準備" in page.text and "02:00" in page.text
     ok = client.post(
         "/schedule",
         data={"schedule_night": "01:30", "schedule_morning": "10:00", "csrf_token": "t"},

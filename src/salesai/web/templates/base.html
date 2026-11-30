@@ -12,13 +12,14 @@
   <nav class="side">
     <h1>営業AI</h1>
     {% set here = request.url.path %}
-    {% if not setup_done %}<a href="/setup" class="{{ 'on' if here.startswith('/setup') }}">初回セットアップ</a>{% endif %}
+    {% if not onboard[2] %}<a href="/start" class="{{ 'on' if here.startswith('/start') }}">はじめの準備 <span class="badge ai" title="済んだ手順">{{ onboard[0] }}/{{ onboard[1] }}</span></a>{% endif %}
     <a href="/home" class="{{ 'on' if here.startswith('/home') }}">ホーム</a>
-    <a href="/queue" class="{{ 'on' if here.startswith('/queue') }}">承認待ち {% if counts.queue %}<span class="badge" title="承認待ちの下書き">{{ counts.queue }}</span>{% endif %}</a>
+    <a href="/queue" class="{{ 'on' if here.startswith('/queue') }}">承認・送信 {% if counts.queue %}<span class="badge" title="確かめていない文面">{{ counts.queue }}</span>{% endif %}</a>
     <a href="/leads" class="{{ 'on' if here.startswith('/leads') }}">リスト</a>
     <a href="/report" class="{{ 'on' if here.startswith('/report') }}">レポート {% if counts.pending %}<span class="badge warn">要確認 {{ counts.pending }}</span>{% endif %}</a>
+    <hr>
     <a href="/strategy/ai" class="{{ 'on' if here.startswith(('/strategy', '/templates', '/history')) }}">営業の設定</a>
-    <a href="/settings" class="{{ 'on' if here.startswith(('/settings', '/ai')) }}">設定</a>
+    <a href="/settings" class="{{ 'on' if here.startswith(('/settings', '/ai', '/setup')) }}">設定</a>
   </nav>
   <main>
     {% if setup_done %}
@@ -27,7 +28,8 @@
       <a href="/settings">切り替える</a>
     </div>
     {% endif %}
-    {% if not setup_done and not request.url.path.startswith(('/setup', '/terms')) %}<div class="notice" role="status">送るには、送信者情報と送信アドレスの登録が要ります。リスト集めと営業の設定は、このままできます。<a href="/setup">送信の準備をする</a></div>{% endif %}
+    {% if not onboard[2] and not request.url.path.startswith(('/start', '/terms')) %}<div class="back-start" role="status">はじめの準備 {{ onboard[0] }}/{{ onboard[1] }} <a href="/start">続きへ戻る</a></div>
+    {% elif onboard[2] and not setup_done and not request.url.path.startswith(('/setup', '/terms', '/start')) %}<div class="notice" role="status">送るには、送信者情報と送信アドレスの登録が要ります。<a href="/setup">登録する</a></div>{% endif %}
     {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
     {% if error %}<div class="flash ng" role="alert">{{ error }}</div>{% endif %}
     {% if code_updated %}<div class="notice" role="status">営業AI が新しい版（v{{ code_new }}）に更新されました。{% if in_app %}アプリを終了して開き直すと、新しい版の画面になります{% else %}管理画面を閉じて、もう一度開いてください{% endif %}（データは消えていません）。</div>{% endif %}

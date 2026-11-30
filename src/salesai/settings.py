@@ -47,6 +47,10 @@ DEFAULTS: dict[str, str] = {
     #: アプリの定期実行の時刻（FR-17）。夜はリスト集めと文面作り、朝は自動送信モードのときの送信
     "schedule_night": "02:00",
     "schedule_morning": "09:30",
+    #: はじめの準備（onboarding.py）：あとでにした手順・メールの文面を決めた・毎晩の準備を決めた
+    "onboard_skipped": "",
+    "onboard_mail": "",
+    "onboard_nightly": "",
 }
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")

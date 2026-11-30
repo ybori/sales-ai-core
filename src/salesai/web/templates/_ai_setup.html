@@ -26,7 +26,7 @@
           {% if c %}
           <div class="sum">
             <div class="sum-head"><strong>{{ c.title }}</strong><span class="hint">AI のまとめ・まだ保存していません</span></div>
-            {% if c.mail and preview %}<div class="sum-mail"><p class="hint">送られるメールの見本（相手は架空の会社。1社ずつ AI が書き分けます）。下の「文面の型」で直すと、見本も変わります</p><pre>{{ preview }}</pre></div>{% endif %}
+            {% if c.mail and preview %}<div class="sum-mail"><p class="hint">送られるメールの見本（相手は架空の会社。1社ずつ AI が書き分けます）。文面の型を「直す」と、見本も変わります</p><pre>{{ preview }}</pre></div>{% endif %}
             {% for r in c.rows %}
             <form class="sum-row" hx-post="/strategy/ai/{{ chat.id }}/field" hx-target="#aiset" hx-swap="outerHTML">
               <input type="hidden" name="key" value="{{ r.key }}">

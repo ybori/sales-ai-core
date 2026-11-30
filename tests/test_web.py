@@ -84,18 +84,16 @@ def test_screens_open_before_sending_is_set_up(
 ) -> None:
     """送信アドレスを登録する前でも、リスト集めや営業の設定の画面は開ける（送るときだけ要る）。"""
     r = client.get("/", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/setup"  # 最初は準備へ
+    assert r.status_code == 303 and r.headers["location"] == "/start"  # 最初は、はじめの準備へ
     for path in ("/home", "/queue", "/leads", "/report", "/history"):
         page = client.get(path, follow_redirects=False)
         assert page.status_code == 200, path
-        assert "送るには、送信者情報と送信アドレスの登録が要ります" in page.text, path
-    setup_done(conn)
-    assert "送るには、送信者情報と送信アドレスの登録が要ります" not in client.get("/queue").text
+        assert "はじめの準備" in page.text and "続きへ戻る" in page.text, path
 
 
 def test_setup_screen_flow(client: TestClient, conn: sqlite3.Connection) -> None:
     page = client.get("/setup")
-    assert page.status_code == 200 and "初回セットアップ" in page.text
+    assert page.status_code == 200 and "送信の準備" in page.text
     r = post(
         client,
         "/setup/sender",
@@ -238,7 +236,7 @@ def test_m3_register_edit_approve_and_dry_run_send(
     # 送信アドレスは慣らし期間（1日10通）だが、1通なら送れる
     d = make_draft(conn)
     page = client.get(f"/queue?id={d['id']}")
-    assert "AIの本文です。" in page.text and "固定フッター" in page.text
+    assert "AIの本文です。" in page.text and "末尾に付く送信者情報" in page.text
     post(client, f"/drafts/{d['id']}/save", {"subject": "人の件名", "body": "人の本文です。"})
     page = client.get(f"/queue?id={d['id']}")
     assert "<ins>" in page.text  # AI案との差分
@@ -281,8 +279,8 @@ def test_reject_and_redo(client: TestClient, conn: sqlite3.Connection) -> None:
     assert post(client, f"/drafts/{d1['id']}/bogus").status_code == 404
     page = client.get("/queue?status=redo_requested")
     assert "短く" in page.text
-    assert "<title>再作成依頼中 — 営業AI</title>" in page.text  # 見出しは開いているタブの名前
-    assert "<h2>却下</h2>" in client.get("/queue?status=rejected").text
+    assert 'class="on" aria-current="page">作り直し中' in page.text  # 開いているタブが分かる
+    assert 'aria-current="page">却下' in client.get("/queue?status=rejected").text
 
 
 def test_body_over_limit_cannot_be_saved(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -335,7 +333,7 @@ def test_report_and_history_pages(
     p.write_text(p.read_text("utf-8").replace("件名: 40", "件名: 30"), "utf-8")
     strategy.commit(conn, home.profile, home.strategy, "件名を短く")
     page = client.get("/history")
-    assert "件名: 30" in page.text and "前のバージョンからの変更内容" in page.text
+    assert "件名: 30" in page.text and "前の版からの変更内容" in page.text
 
 
 def test_pages_render_quickly_with_many_rows(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -514,7 +512,7 @@ def test_queue_badge_counts_only_drafts_waiting_for_approval(
     make_draft(conn, 2)
     post(client, f"/drafts/{d1['id']}/approve")
     page = client.get("/queue")
-    assert re.search(r'title="承認待ちの下書き">1<', page.text)
+    assert re.search(r'title="確かめていない文面">1<', page.text)
     assert ">承認待ち<" in page.text  # 状態は日本語で表示する（draft ではなく）
     assert "ロジック v" not in page.text  # 版の番号は利用者に見せない
 
@@ -597,11 +595,11 @@ def test_routine_switch_on_settings_page(client: TestClient, conn: sqlite3.Conne
     setup_done(conn)
     page = client.get("/settings")
     # アプリの定期実行（オン・オフ・時刻・自動更新）だけを出す。AI ツールの定期タスクは出さない
-    assert "定期実行" in page.text and "夜の作業の時刻" in page.text
+    assert "毎晩の準備" in page.text and "毎晩の準備の時刻" in page.text
     assert "未登録" not in page.text
     r = post(client, "/settings/routine", {"action": "disable"})
     assert "/settings" in r.headers["location"] and routine.enabled(conn) is False
-    assert "定期実行を始める" in client.get("/settings").text
+    assert "オンにする</button>" in client.get("/settings").text
     post(client, "/settings/routine", {"action": "enable"})
     assert routine.enabled(conn) is True
     r = post(client, "/schedule", {"schedule_night": "01:30", "schedule_morning": "10:00"})
@@ -615,7 +613,7 @@ def test_auto_send_switch_and_sent_tab(client: TestClient, conn: sqlite3.Connect
 
     setup_done(conn)
     page = client.get("/settings")
-    assert "自動送信モード" in page.text and "自動送信モードをオンにする" in page.text
+    assert "自動送信" in page.text and "自動送信をオンにする" in page.text
     post(client, "/settings/auto_send", {"action": "enable"})
     assert autosend.enabled(conn) is True
     assert "自動送信オン" in client.get("/queue").text
@@ -643,15 +641,6 @@ def test_auto_send_switch_and_sent_tab(client: TestClient, conn: sqlite3.Connect
     assert "自動チェックで止まりました" in client.get(f"/queue?id={d3['id']}").text
     post(client, "/settings/auto_send", {"action": "disable"})
     assert autosend.enabled(conn) is False
-
-
-def test_queue_reminds_to_register_routine(client: TestClient, conn: sqlite3.Connection) -> None:
-    from salesai import routine
-
-    setup_done(conn)
-    assert "「セットアップして」と伝えると登録されます" in client.get("/queue").text
-    routine.register(conn, "毎日 9:00 に毎日の営業作業")
-    assert "「セットアップして」と伝えると登録されます" not in client.get("/queue").text
 
 
 def test_sender_info_placeholders_are_rejected(

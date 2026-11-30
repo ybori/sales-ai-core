@@ -243,7 +243,7 @@ def test_mail_is_drafted_from_target_and_improved_by_talking(
     client = TestClient(create_app(home, token="t"))
     runner = client.app.state.ai_runner  # type: ignore[attr-defined]
     h = {"X-CSRF-Token": "t"}
-    # 文面の型の画面から「AI と相談して直す」→ 文面の段階で、AI に案を頼む（頼んだ言葉は出さない）
+    # 文面の型の画面から「AI と話して直す」→ 文面の段階で、AI に案を頼む（頼んだ言葉は出さない）
     assert "/strategy/ai?focus=mail" in client.get("/templates").text
     r = client.get("/strategy/ai?focus=mail", follow_redirects=False)
     assert r.headers["location"] == "/strategy/ai"

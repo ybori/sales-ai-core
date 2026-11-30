@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block title %}文面の型{% endblock %}
 {% block main %}
-<div class="page-head"><h2>営業の設定</h2><div class="actions"><a class="btn small primary" href="/strategy/ai?focus=mail">AI と相談して直す</a><a class="btn small" href="/templates?new=1">新しい型を追加</a></div></div>
+<div class="page-head"><h2>営業の設定</h2><div class="actions"><a class="btn small primary" href="/strategy/ai?focus=mail">AI と話して直す</a><a class="btn small" href="/templates?new=1">新しい型を追加</a></div></div>
 {% include "_strategy_tabs.html" %}
-<p class="lead">AI が下書きを作るときに沿う、メール本文の型です。AI は型に沿いながら、相手ごとに内容を書き分けます。保存すると、前の内容は「変更の履歴」に残ります。</p>
+<p class="lead">AI が文面を作るときに沿う、メール本文の型です。AI は型に沿いながら、相手ごとに内容を書き分けます。保存すると、前の内容は「変更の履歴」に残ります。</p>
 <div class="templates-layout">
   <nav class="template-list" aria-label="文面の型の一覧">
     {% for t in items %}
@@ -32,7 +32,7 @@
           {% for key, label in fields.items() %}<code>{{ '{{' ~ key ~ '}}' }}</code> {{ label }}{{ '、' if not loop.last }}{% endfor %}</li>
         <li>（ ）で書いた部分は、AI が相手に合わせて文章にします（例「（相手の事業に触れる1〜2文）」）。</li>
         <li>署名・住所・配信停止の案内は書かないでください。送るときに、設定の送信者情報から自動で付きます。</li>
-        <li>件名の方針や文字数の上限は、「狙う相手と伝える内容」で変えられます。</li>
+        <li>件名の方針や文字数の上限は、<a href="/strategy">営業の設定</a>の「文面の方針」で変えられます。</li>
       </ul>
     </details>
     <div class="actions">

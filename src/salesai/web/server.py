@@ -40,6 +40,8 @@ from salesai import (
     drafts,
     formmap,
     leads,
+    mailguide,
+    onboarding,
     procjob,
     profile_io,
     progress,
@@ -70,8 +72,8 @@ DAY_NAMES = ["月", "火", "水", "木", "金", "土", "日"]
 #: 下書きの状態（画面に出す名前）
 DRAFT_STATUS_LABELS = {
     "draft": "承認待ち",
-    "approved": "承認済み",
-    "redo_requested": "再作成依頼中",
+    "approved": "送信待ち",
+    "redo_requested": "作り直し中",
     "rejected": "却下",
     "sending": "送信中",
     "sent": "送信済み",
@@ -278,27 +280,20 @@ def _today_label(now: datetime, tz: str) -> str:
 
 #: ホームの「AI に頼む」に出す作業と、その説明
 HOME_TASKS = {
-    "collect": "送れる枠に届くまで探す",
-    "draft": "文面の型に沿って1社ずつ",
-    "sheet": "7つのタブを1つのファイルに",
+    "collect": "今日の上限に届くまで探す。10〜30分",
+    "draft": "送れる相手に1社ずつ。数分〜20分",
 }
 #: 押したときの確かめ（何が起きるか・どのくらいかかるか）
 HOME_TASK_CONFIRM = {
     "collect": (
         "AI がリストを集めます。\n\n"
-        "営業の設定に合う相手を公開の Web で探し、今日の送れる枠に届くまでリストに登録します。"
+        "営業の設定に合う相手を公開の Web で探し、今日送れる上限に届くまでリストに登録します。"
         "10〜30分ほどかかり、AI のサブスクの利用量を使います。メールは送りません。\n\n始めますか？"
     ),
     "draft": (
-        "AI が文面（下書き）を作ります。\n\n"
-        "送信対象のリードに、文面の型に沿って1社ずつ下書きを作ります。"
+        "AI が文面を作ります。\n\n"
+        "送れる相手に、文面の型に沿って1社ずつ文面を作ります。"
         "数分〜20分ほどかかり、AI のサブスクの利用量を使います。承認するまで送られません。"
-        "\n\n始めますか？"
-    ),
-    "sheet": (
-        "AI がスプレッドシート用のファイル（.xlsx）を作ります。\n\n数分かかります。"
-        "すぐに欲しいときは、「リスト」の「書き出す・取り込む」からも取り出せます"
-        "（AI を使いません）。"
         "\n\n始めますか？"
     ),
 }
@@ -386,14 +381,10 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             "code_updated": code.updated(),
             "code_new": code.current(),
             "ai_tool_selected": bool(settings_mod.get(conn, "ai_tool")),
+            "onboard": onboarding.progress(conn, paths.strategy),
         }
         base.update(ctx)
         return templates.TemplateResponse(request, name, base)
-
-    def needs_setup(conn: sqlite3.Connection) -> RedirectResponse | None:
-        if not settings_mod.setup_complete(conn):
-            return RedirectResponse("/setup", status_code=303)
-        return None
 
     def flash_redirect(url: str, msg: str = "", error: str = "") -> RedirectResponse:
         from urllib.parse import urlencode
@@ -484,6 +475,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         if tool is None:
             return flash_redirect("/ai", error=bad_tool)
         settings_mod.set_value(conn, "ai_tool", tool)
+        if not onboarding.progress(conn, paths.strategy)[2]:
+            return flash_redirect("/start", f"{aitools.LABELS[tool]} を使います")
         return flash_redirect("/ai", f"{aitools.LABELS[tool]} を使います")
 
     @app.post("/ai/install")
@@ -561,7 +554,75 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
 
     @app.get("/", response_class=HTMLResponse)
     def index(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
-        return needs_setup(conn) or RedirectResponse("/home", status_code=303)
+        _d, _n, complete = onboarding.progress(conn, paths.strategy)
+        return RedirectResponse("/home" if complete else "/start", status_code=303)
+
+    # ---- はじめの準備 ------------------------------------------------------------------
+
+    @app.get("/start", response_class=HTMLResponse)
+    def start_page(
+        request: Request,
+        msg: str = "",
+        error: str = "",
+        conn: sqlite3.Connection = Depends(get_conn),
+    ) -> Response:
+        tool = settings_mod.get(conn, "ai_tool")
+        chat = aichat.latest_chat(conn)
+        current = aichat.current_values(conn, paths.strategy)
+        return render(
+            request,
+            "start.html",
+            conn,
+            steps=onboarding.steps(conn, paths.strategy),
+            ai_label=aitools.LABELS.get(tool, ""),
+            sections=aichat.sections(chat) if chat is not None else [],
+            preview=aichat.preview_from(conn, current["template"], current["signature"]),
+            mail_is_example=_is_example_template(current["template"]),
+            mail_chips=aichat.MAIL_CHIPS,
+            lead_count=conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0],
+            routine_on=routine_mod.enabled(conn),
+            schedule_night=settings_mod.get(conn, "schedule_night"),
+            collect_confirm=HOME_TASK_CONFIRM["collect"],
+            running=runner.running,
+            msg=msg,
+            error=error,
+        )
+
+    def _is_example_template(body: str) -> bool:
+        """文面の型が、見本のまま（まだ AI も人も作っていない）か。"""
+        example = paths.profile_example / "strategy"
+        try:
+            got = strategy.list_templates(example)
+        except (OSError, SalesAIError):
+            return False
+        return any(t.body.strip() == body.strip() for t in got)
+
+    @app.post("/start/skip")
+    async def start_skip(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        onboarding.skip(conn, str(form.get("key", "")))
+        return RedirectResponse("/start", status_code=303)
+
+    @app.post("/start/mail")
+    def start_mail(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        onboarding.mark(conn, onboarding.MAIL_KEY)
+        return flash_redirect("/start", "メールの文面を決めました")
+
+    @app.post("/start/nightly")
+    async def start_nightly(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        on = form.get("action") == "on"
+        routine_mod.set_enabled(conn, on)
+        onboarding.mark(conn, onboarding.NIGHTLY_KEY)
+        _d, _n, complete = onboarding.progress(conn, paths.strategy)
+        text = "毎晩の準備をオンにしました" if on else "毎晩の準備はオフのままにしました"
+        if complete:
+            return flash_redirect("/home", "準備ができました。" + text)
+        return flash_redirect("/start", text)
 
     # ---- ホームと AI への依頼（FR-16）-------------------------------------------------
 
@@ -701,7 +762,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             except SalesAIError as e:
                 return flash_redirect("/settings#ai-tool", error=_error_text(e))
         if focus == "mail":
-            # 「文面の型」の画面から：今の文面を AI と相談して直す
+            # 「文面の型」の画面から：今の文面を AI と話して直す
             try:
                 aichat.revise_mail(conn, runner, chat, paths.strategy, clock)
             except SalesAIError as e:
@@ -886,7 +947,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 settings_mod.set_value(conn, key, str(form.get(key, "")))
         except SalesAIError as e:
             return flash_redirect("/settings", error=_error_text(e))
-        return flash_redirect("/settings", "定期実行の時刻を変えました")
+        return flash_redirect("/settings", "毎晩の準備の時刻を変えました")
 
     @app.post("/replies/sync")
     async def replies_sync(
@@ -1116,7 +1177,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                     return flash_redirect(back, error="送信する曜日を1つ以上選んでください")
                 values["window_days"] = settings_mod.validate("window_days", days)
             if "test_mode_present" in form:
-                values["test_mode"] = "1" if form.get("test_mode") else "0"
+                values["test_mode"] = "1" if form.get("test_mode") == "1" else "0"
             if "link_tracking_present" in form:
                 values["link_tracking"] = "1" if form.get("link_tracking") else "0"
             for key, value in values.items():
@@ -1346,6 +1407,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             error=error,
             diff_body=_diff(current["body_ai"], current["body_final"]) if current else "",
             diff_subject=_diff(current["subject_ai"], current["subject"]) if current else "",
+            advice=mailguide.check(current["subject"], current["body_final"]) if current else [],
             job=job,
             edits=edits if current and edits else None,
             only_auto=only_auto,
@@ -1924,9 +1986,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         routine_mod.set_enabled(conn, on)
         return flash_redirect(
             "/settings",
-            msg="定期実行をオンにしました"
-            if on
-            else "定期実行をオフにしました（次の定期実行は、何もせずに終わります）",
+            msg="毎晩の準備をオンにしました" if on else "毎晩の準備をオフにしました",
         )
 
     @app.post("/settings/auto_update")
@@ -1938,7 +1998,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         settings_mod.set_value(conn, "auto_update", "1" if on else "0")
         return flash_redirect(
             "/settings",
-            msg="自動更新をオンにしました（毎日の定期実行の最初に、最新版を確かめます）"
+            msg="自動更新をオンにしました（毎晩の準備の最初に、最新版を確かめます）"
             if on
             else "自動更新をオフにしました（更新は「はじめる」のメニュー 3 で行います）",
         )

@@ -100,10 +100,10 @@ def test_invalid_input_changes_nothing(home: Paths, conn: sqlite3.Connection) ->
 
 def test_ai_draft_button_for_blanks(home: Paths, conn: sqlite3.Connection) -> None:
     client = TestClient(create_app(home, token="t"))
-    assert "AI ツールと接続</a>すると" in client.get("/strategy").text
+    assert "AI ツールをつなぐ</a>と" in client.get("/strategy").text
     settings.set_value(conn, "ai_tool", "claude")
     page = client.get("/strategy").text
-    assert "AI と会話して決める" in page and 'href="/strategy/ai"' in page
+    assert "AI と話して決める" in page and 'href="/strategy/ai"' in page
 
 
 def test_set_section_helpers() -> None:

@@ -463,3 +463,49 @@ button.link { background: none; border: 0; padding: 0 4px; min-height: 0; color:
 .talk-item-form { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .talk-item-form textarea { width: 100%; font-size: 13px; }
 .talk-item-form button { align-self: flex-end; }
+
+/* ---- はじめの準備：上から順に。今の手順だけ開く ---- */
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
+.step { background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.step-head { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 16px; }
+.step .num { width: 28px; height: 28px; border-radius: 50%; border: 1.5px solid var(--line-strong); display: grid; place-items: center;
+  font-size: 13px; font-weight: 700; color: var(--muted); }
+.step.done .num { background: var(--ok); border-color: var(--ok); color: var(--card); }
+.step.now { border-color: var(--ai-line); box-shadow: 0 0 0 3px var(--ai-weak); }
+.step.now .num { border-color: var(--ai); color: var(--ai); }
+.step.done .step-title { color: var(--muted); }
+.step-title { font-weight: 700; }
+.step-sub { font-size: 12px; color: var(--muted); }
+.step-body { padding: 0 16px 16px 56px; }
+.step-body > p { margin: 0 0 4px; }
+.step-body .actions { margin-top: 10px; }
+.step-body form { margin: 0; }
+.mail { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-bottom: 8px; }
+.mail-head { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mail-body { margin: 0; padding: 12px 14px; white-space: pre-wrap; font-family: var(--font); font-size: 13px; background: var(--sunken); }
+.mail-foot { padding: 10px 14px; border-top: 1px solid var(--line); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+@media (max-width: 640px) { .step-body { padding-left: 16px; } }
+.badge.ai { background: var(--ai-weak); color: var(--ai); }
+.side hr { border: 0; border-top: 1px solid var(--line); margin: 10px 8px; }
+.back-start { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--ai); background: var(--ai-weak);
+  border: 1px solid var(--ai-line); border-radius: 8px; padding: 6px 12px; margin-bottom: var(--gap); width: fit-content; }
+.back-start a { font-weight: 700; color: var(--ai); }
+.sendbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--card);
+  border: 1px solid var(--line); border-radius: 10px; padding: 8px 8px 8px 16px; margin-bottom: 12px; }
+.sendbar .actions { margin: 0; }
+.sendbar form { margin: 0; }
+.send-result:empty { display: none; }
+.advice { margin-top: 10px; font-size: 13px; background: var(--warn-weak); color: var(--warn); border-radius: 8px; padding: 8px 12px; }
+.advice ul { margin: 4px 0 0; padding-left: 18px; }
+.toc { display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 var(--gap); }
+.toc a { font-size: 12px; text-decoration: none; padding: 2px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--card); }
+.toc a:hover { color: var(--text); border-color: var(--line-strong); }
+.seg-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: var(--card); padding: 6px 20px; min-height: 34px; }
+.seg button + button { border-left: 1px solid var(--line-strong); }
+.seg button.on { background: var(--ink); color: var(--on-ink); }
+.seg button.on.live { background: var(--live); color: #fff; }
+.seg button.on::before { content: "✓ "; }
+html { scroll-behavior: smooth; }
+.panel[id] { scroll-margin-top: 12px; }
