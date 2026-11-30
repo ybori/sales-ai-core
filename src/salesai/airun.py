@@ -47,6 +47,7 @@ TASKS: dict[str, tuple[str, str]] = {
     ),
     "monthly": ("月次の集計", "routine スキルの「毎月」の手順で、その月の実績を集計してください。"),
     "ask": ("AI に質問", ""),
+    "ask_do": ("AI の窓で頼んだ作業", ""),
     "chat": ("営業の設定を AI と決める", ""),
 }
 
@@ -323,9 +324,9 @@ class Runner:
             )
         if task not in TASKS:
             raise StateError("unknown_task", "頼めない作業です")
-        if task == "chat" and not prompt.strip():
+        if task in ("chat", "ask_do") and not prompt.strip():
             raise StateError("empty_question", "AI に伝えることを書いてください")
-        if task == "ask" and not question.strip():
+        if task == "ask" and not question.strip() and not prompt.strip():
             raise StateError("empty_question", "質問・依頼を書いてください")
         cmd = self.find(tool)
         if cmd is None:

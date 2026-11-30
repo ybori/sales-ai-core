@@ -33,6 +33,7 @@ from markupsafe import Markup
 from salesai import (
     __version__,
     aichat,
+    aihelp,
     airun,
     aitools,
     db,
@@ -319,6 +320,9 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     templates.env.filters["linkify"] = _linkify
     # アプリの窓の中で開いているか（外部のページは、アプリがいつものブラウザで開く）
     templates.env.globals["in_app"] = os.environ.get("SALESAI_APP") == "1"
+    # 更新のあとに古い見た目（CSS）や動き（JS）が残らないよう、版と更新時刻を付けて読み込ませる
+    stamp = max(int((HERE / "static" / n).stat().st_mtime) for n in ("app.css", "htmx.min.js"))
+    templates.env.globals["asset_v"] = f"{__version__}-{stamp}"
     ai_job = procjob.ProcJob()
     app.state.ai_job = ai_job
     runner = airun.Runner(paths.db, paths.home, clock)
@@ -509,7 +513,9 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             else ["exec", "--skip-git-repo-check", "--sandbox", "read-only", CHECK_PROMPT]
         )
         label = f"{aitools.LABELS[tool]} の接続を確かめています"
-        if not ai_job.start(label, [*cmd, *args], env=aitools.tool_env(cmd), cwd=paths.home):
+        if not ai_job.start(
+            label, [*cmd, *args], env=aitools.tool_env(cmd), cwd=paths.home, close_stdin=True
+        ):
             return flash_redirect(
                 "/ai", error="ほかの作業が動いています。終わってから試してください"
             )
@@ -831,11 +837,94 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         back = str(form.get("back", "/home"))
         if not back.startswith("/") or back.startswith("//"):
             back = "/home"
+        if task == "ask":
+            # 質問は右下の AI の会話で、読むだけで答える（作業は確かめてから）
+            try:
+                aihelp.say(conn, runner, paths.strategy, question, screen, clock)
+            except SalesAIError as e:
+                return flash_redirect(back, error=_error_text(e))
+            sep = "&" if "?" in back else "?"
+            return RedirectResponse(f"{back}{sep}ai=open", status_code=303)
         try:
             run_id = runner.start(settings_mod.get(conn, "ai_tool"), task, screen, question)
         except SalesAIError as e:
             return flash_redirect(back, error=_error_text(e))
         return RedirectResponse(f"/ai/runs/{run_id}", status_code=303)
+
+    # ---- 右下の AI（その場で続けて話せる会話）---------------------------------------------
+
+    def aihelp_view(request: Request, conn: sqlite3.Connection, error: str = "") -> HTMLResponse:
+        tool = settings_mod.get(conn, "ai_tool")
+        thread = aihelp.latest_thread(conn)
+        msgs: list[dict[str, Any]] = []
+        pending = False
+        if thread is not None and thread["tool"] == tool:
+            aihelp.refresh(conn, thread["id"], clock)
+            msgs = aihelp.messages(conn, thread["id"])
+            pending = aihelp.pending(conn, thread["id"])
+        do_runs = {m["done_run_id"] for m in msgs if m.get("done_run_id")}
+        last_id = aihelp.last_turn_id(conn, thread["id"]) if thread is not None else 0
+        return templates.TemplateResponse(
+            request,
+            "_ai_help.html",
+            {
+                "request": request,
+                "msgs": msgs,
+                "pending": pending,
+                "do_runs": do_runs,
+                "last_id": last_id,
+                "error": error,
+                "screen_title": "この画面",
+            },
+        )
+
+    @app.get("/ai/help/part", response_class=HTMLResponse)
+    def aihelp_part(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        return aihelp_view(request, conn)
+
+    @app.post("/ai/help/say", response_class=HTMLResponse)
+    async def aihelp_say(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        try:
+            aihelp.say(
+                conn,
+                runner,
+                paths.strategy,
+                str(form.get("text", "")),
+                str(form.get("screen", ""))[:100],
+                clock,
+            )
+        except SalesAIError as e:
+            return aihelp_view(request, conn, error=_error_text(e))
+        return aihelp_view(request, conn)
+
+    @app.post("/ai/help/do", response_class=HTMLResponse)
+    async def aihelp_do(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        form = await request.form()
+        try:
+            aihelp.do_action(conn, runner, int(str(form.get("message_id", "0")) or 0), clock)
+        except (SalesAIError, ValueError) as e:
+            text = _error_text(e) if isinstance(e, SalesAIError) else "実行できる作業がありません"
+            return aihelp_view(request, conn, error=text)
+        return aihelp_view(request, conn)
+
+    @app.post("/ai/help/stop", response_class=HTMLResponse)
+    def aihelp_stop(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        thread = aihelp.latest_thread(conn)
+        if thread is not None and aihelp.pending(conn, thread["id"]):
+            runner.stop()
+            runner.wait(10)
+        return aihelp_view(request, conn)
+
+    @app.post("/ai/help/new", response_class=HTMLResponse)
+    def aihelp_new(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        thread = aihelp.latest_thread(conn)
+        if thread is not None and aihelp.pending(conn, thread["id"]):
+            return aihelp_view(request, conn, error="AI が答えています。終わってから押してください")
+        aihelp.new_thread(conn, settings_mod.get(conn, "ai_tool"), clock)
+        return aihelp_view(request, conn)
 
     def run_or_404(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
         run = airun.get_run(conn, run_id)
@@ -1575,8 +1664,36 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             return flash_redirect(f"/templates?file={quote(file)}", error=_error_text(e))
         return flash_redirect("/templates", msg=f"削除しました（営業ロジック v{version}）")
 
+    @app.post("/history/rollback")
+    async def history_rollback(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        try:
+            version = int(str(form.get("version", "")))
+        except ValueError:
+            return flash_redirect("/history", error="戻す版の番号がおかしいです")
+        try:
+            strategy.rollback(
+                conn,
+                paths.profile,
+                paths.strategy,
+                version,
+                now=clock(),
+                actor="user",
+                code_home=paths.home,
+            )
+        except SalesAIError as e:
+            return flash_redirect("/history", error=_error_text(e))
+        return flash_redirect("/history", f"営業の設定を v{version} の内容に戻しました")
+
     @app.get("/history", response_class=HTMLResponse)
-    def history(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+    def history(
+        request: Request,
+        msg: str = "",
+        error: str = "",
+        conn: sqlite3.Connection = Depends(get_conn),
+    ) -> Response:
         if (r := needs_setup(conn)) is not None:
             return r
         versions = strategy.list_versions(conn)
@@ -1600,6 +1717,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             conn,
             items=list(reversed(items)),
             current=strategy.current_version(conn),
+            msg=msg,
+            error=error,
         )
 
     # ---- 設定 --------------------------------------------------------------------------

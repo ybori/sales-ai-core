@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}営業AI{% endblock %} — 営業AI</title>
-<link rel="stylesheet" href="/static/app.css">
-<script src="/static/htmx.min.js"></script>
+<link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
+<script src="/static/htmx.min.js?v={{ asset_v }}"></script>
 </head>
 <body hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
 <div class="layout">
@@ -36,31 +36,45 @@
 {% if not request.url.path.startswith('/terms') %}
 <div class="ai-fab">
   <button type="button" id="ai-fab-open" class="primary" aria-expanded="false" aria-controls="ai-fab-panel" title="AI に質問・依頼する">AI</button>
-  <div id="ai-fab-panel" class="panel" hidden>
-    <h3>AI に質問・依頼する</h3>
+  <div id="ai-fab-panel" class="panel" hidden data-screen="{{ self.title() }}（{{ request.url.path }}）">
+    <h3>AI に質問・相談する</h3>
     {% if ai_tool_selected %}
-    <form method="post" action="/ai/run">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="task" value="ask">
-      <input type="hidden" name="screen" value="{{ self.title() }}（{{ request.url.path }}{{ '?' ~ request.url.query if request.url.query }}）">
-      <input type="hidden" name="back" value="{{ request.url.path }}">
-      <p class="hint">今見ている画面（{{ self.title() }}）を AI に伝えます。承認・本番の送信・パスワードの扱いは頼めません。</p>
-      <textarea name="question" rows="4" required placeholder="例：この画面の見方を教えて / 件名をもっと短くして"></textarea>
-      <div class="actions"><button type="submit" class="primary">頼む</button><button type="button" id="ai-fab-close">閉じる</button></div>
-    </form>
+    <div id="aihelp"><p class="hint">読み込んでいます…</p></div>
     {% else %}
     <p>まだ AI ツールに接続していません。<a href="/ai">AI ツールと接続</a>の画面で選んでください。</p>
-    <div class="actions"><button type="button" id="ai-fab-close">閉じる</button></div>
+    <div class="actions"><button type="button" class="ai-fab-close">閉じる</button></div>
     {% endif %}
   </div>
 </div>
 <script>
 (function () {
   var open = document.getElementById('ai-fab-open'), panel = document.getElementById('ai-fab-panel');
-  function set(v) { panel.hidden = !v; open.setAttribute('aria-expanded', v ? 'true' : 'false'); if (v) { var t = panel.querySelector('textarea'); if (t) t.focus(); } }
+  var screen = panel.dataset.screen || '';
+  function focusText() { var t = panel.querySelector('textarea:not([disabled])'); if (t) t.focus(); }
+  function fill() {
+    panel.querySelectorAll('.aihelp-screen').forEach(function (i) { i.value = screen; });
+    var log = document.getElementById('aihelp-log'); if (log) log.scrollTop = log.scrollHeight;
+  }
+  function set(v) {
+    panel.hidden = !v; open.setAttribute('aria-expanded', v ? 'true' : 'false');
+    if (v && document.getElementById('aihelp')) {
+      // 開くたびに会話を読み直す（答えが出ていれば、それも入る）
+      htmx.ajax('GET', '/ai/help/part', { target: '#aihelp', swap: 'outerHTML' });
+    }
+    if (v) { fill(); focusText(); }
+  }
   open.addEventListener('click', function () { set(panel.hidden); });
-  panel.addEventListener('click', function (e) { if (e.target.id === 'ai-fab-close') set(false); });
+  panel.addEventListener('click', function (e) { if (e.target.classList && e.target.classList.contains('ai-fab-close')) set(false); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') set(false); });
+  document.body.addEventListener('htmx:afterSwap', function (e) { if (panel.contains(e.target) || e.target.id === 'aihelp') { fill(); focusText(); } });
+  // 送る：Enter で改行、Ctrl/⌘+Enter で送る
+  panel.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.target.tagName === 'TEXTAREA') { e.preventDefault(); htmx.trigger(e.target.form, 'submit'); }
+  });
+  if (new URLSearchParams(location.search).get('ai') === 'open') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { set(true); });
+    else set(true);
+  }
 })();
 </script>
 {% endif %}

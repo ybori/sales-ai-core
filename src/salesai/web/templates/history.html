@@ -3,11 +3,18 @@
 {% block main %}
 <div class="page-head"><h2>営業の設定</h2></div>
 {% include "_strategy_tabs.html" %}
-<p class="lead">営業の設定（狙う相手・採点・文面の方針・文面の型）を変えるたびに、番号が1つ増えます。前の内容に戻したいときは、右下の AI アイコンから「営業の設定を v2 に戻して」のように頼んでください。</p>
+<p class="lead">営業の設定（狙う相手・採点・文面の方針・文面の型）を変えるたびに、番号が1つ増えます。前の内容に戻したいときは、その版の「この版に戻す」を押してください。今の内容も履歴に残るので、あとでまた戻せます。文面の型を1つだけ消したいときは、「文面の型」の画面の「この型を削除する」で消せます。</p>
 {% for v in items %}
 <div class="panel" {{ 'style="border-color:var(--ok)"'|safe if v.version == current }}>
   <h3>v{{ v.version }} {% if v.version == current %}<span class="tag ok">使用中</span>{% endif %}<span class="hint">{{ v.created_at|localtime }}</span></h3>
   <p>{{ v.note }}</p>
+  {% if v.version != current %}
+  <form method="post" action="/history/rollback" onsubmit="return confirm('営業の設定を v{{ v.version }} の内容に戻します。今の内容（v{{ current }}）は履歴に残るので、あとでまた戻せます。よろしいですか？')">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="version" value="{{ v.version }}">
+    <button type="submit" class="small">この版に戻す</button>
+  </form>
+  {% endif %}
   {% if v.stats %}
   <div class="stats" style="margin-top:12px">
     <div class="stat"><span>送信</span><strong>{{ v.stats.sent|int }}</strong></div>

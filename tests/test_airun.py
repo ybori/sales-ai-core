@@ -193,8 +193,9 @@ def test_ai_icon_on_every_page_sends_screen_context(
     settings.set_value(conn, "ai_tool", "claude")
     for path in ("/home", "/queue", "/leads", "/report", "/settings", "/templates", "/history"):
         body = client.get(path).text
-        assert 'name="task" value="ask"' in body, path
-        assert f"（{path}" in body, path
+        assert 'id="aihelp"' in body and "/ai/help/part" in body, path  # その場で話せる会話
+        assert f"（{path}" in body, path  # 今の画面を添える
+    # 前の形（/ai/run の ask）で送っても、読むだけの会話になり、元の画面に戻る
     r = client.post(
         "/ai/run",
         data={
@@ -206,12 +207,12 @@ def test_ai_icon_on_every_page_sends_screen_context(
         },
         follow_redirects=False,
     )
+    assert r.headers["location"] == "/leads?ai=open"
     client.app.state.ai_runner.wait(20)  # type: ignore[attr-defined]
-    body = client.get(r.headers["location"]).text
-    assert "AI の答え" in body and '<details class="panel" open' in body
+    part = client.get("/ai/help/part").text
+    assert "この画面の見方を教えて" in part and "案は3つです" in part
     prompt = [json.loads(x) for x in fake.read_text("utf-8").splitlines() if '"prompt"' in x][-1]
     assert "「リスト（/leads）」の画面" in prompt["prompt"]
-    assert "この画面の見方を教えて" in prompt["prompt"]
     empty = client.post(
         "/ai/run",
         data={"task": "ask", "question": " ", "back": "/leads", "csrf_token": "t"},

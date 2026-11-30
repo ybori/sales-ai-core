@@ -33,6 +33,32 @@ elif "stream-json" in args or (args[:1] == ["exec"] and "--json" in args):
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps({"prompt": prompt}, ensure_ascii=False) + "\n")
     mode = os.environ.get("FAKE_AI_MODE", "ok")
+
+    def reply(text: str) -> None:
+        if "stream-json" in args:
+            out = [
+                {"type": "system", "subtype": "init", "session_id": "fake-help-1"},
+                {"type": "result", "subtype": "success", "is_error": False, "result": text},
+            ]
+        else:
+            out = [
+                {"type": "thread.started", "thread_id": "fake-help-1"},
+                {"type": "item.completed", "item": {"type": "agent_message", "text": text}},
+            ]
+        for e in out:
+            print(json.dumps(e, ensure_ascii=False), flush=True)
+        sys.exit(0)
+
+    if "「実行する」と決めました" in prompt:
+        reply("文面の型を3つ保存しました（営業ロジック v2）。")
+    if "右下にある「AI」の窓" in prompt:
+        # 右下の AI：読むだけで答える。保存を頼まれたら、確かめる
+        if "保存して" in prompt.rsplit("利用者の言葉：", 1)[-1]:
+            reply(
+                "次の作業をします。よろしければ「この内容で実行する」を押してください。\n"
+                '<<<実行\n{"do": "さきほどの3案を、文面の型として保存する"}\n実行>>>'
+            )
+        reply("案は3つです。\n1. 短く挨拶する案\n2. 実績から入る案\n3. 質問で始める案")
     if "一緒に決める係" in prompt:
         # 営業の設定を会話で決める：段階に合わせた案を返す。人が直した欄を受け取ったら、そう答える
         if "今の段階：自社のこと" in prompt:
@@ -166,6 +192,10 @@ elif "stream-json" in args or (args[:1] == ["exec"] and "--json" in args):
             time.sleep(30)
     sys.exit(1 if mode == "limit" else 0)
 elif "-p" in args or args[:1] == ["exec"]:
+    if args[:1] == ["exec"]:
+        # Codex 0.172 以降：端末につながっていないと、入力の終わりまで読んでから動く
+        print("Reading additional input from stdin...", flush=True)
+        sys.stdin.read()
     print("OK")
 else:
     print("unknown", args)
