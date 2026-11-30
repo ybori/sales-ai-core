@@ -99,3 +99,25 @@ def test_home_tasks_ask_before_starting(home: Paths, conn: sqlite3.Connection) -
     page = TestClient(create_app(home, token="t")).get("/home").text
     assert page.count('onsubmit="return !this.dataset.confirm || confirm(') >= 2
     assert "AI がリストを集めます" in page and "承認するまで送られません" in page
+
+
+def test_home_recent_work_leaves_out_conversation_turns(
+    home: Paths, conn: sqlite3.Connection
+) -> None:
+    """営業の設定の会話や、右下の AI への質問の1回ごとは、ホームの最近の作業に出さない。"""
+    _ready(conn)
+    for task, label in (
+        ("chat", "営業の設定を AI と決める"),
+        ("ask", "AI に質問"),
+        ("collect", "リストを集める"),
+    ):
+        conn.execute(
+            "INSERT INTO ai_runs(tool, task, label, status, started_at)"
+            " VALUES ('claude', ?, ?, 'done', '2026-11-30T00:00:00Z')",
+            (task, label),
+        )
+    page = TestClient(create_app(home, token="t")).get("/home").text
+    start = page.index("最近の AI の作業")
+    recent = page[start : page.index("</table>", start)]
+    assert "リストを集める" in recent
+    assert "営業の設定を AI と決める" not in recent and "AI に質問" not in recent

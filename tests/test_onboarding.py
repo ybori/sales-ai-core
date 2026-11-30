@@ -114,6 +114,23 @@ def test_people_already_sending_are_not_sent_back(
     assert onboarding.progress(conn, home.strategy)[2]
 
 
+def test_nightly_buttons_match_the_current_state(
+    client: TestClient, home: Paths, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """毎晩の準備は既定でオン。今の状態に合わせて「オンのまま使う／オフにする」と出す。"""
+    for key in ("collect", "sending"):
+        onboarding.skip(conn, key)
+    settings.set_value(conn, "ai_tool", "claude")
+    settings.set_value(conn, onboarding.MAIL_KEY, "1")
+    monkeypatch.setattr(onboarding, "_strategy_done", lambda conn, d: True)
+    assert now_key(conn, home) == "nightly"
+    page = client.get("/start").text
+    assert "今はオンです" in page and "オンのまま使う" in page and "オフにする" in page
+    settings.set_value(conn, "routine_enabled", "0")
+    page = client.get("/start").text
+    assert "今はオフです" in page and "オンにする" in page and "オフのまま" in page
+
+
 def test_nightly_on(client: TestClient, home: Paths, conn: sqlite3.Connection) -> None:
     settings.set_value(conn, "routine_enabled", "0")
     r = post(client, "/start/nightly", {"action": "on"})
