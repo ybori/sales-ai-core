@@ -648,6 +648,32 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
 
     # ---- AI と会話して営業の設定を決める -----------------------------------------------------
 
+    def aiset_context(conn: sqlite3.Connection, chat: aichat.Chat) -> dict[str, Any]:
+        chat = aichat.refresh(conn, chat, clock)
+        msgs = aichat.with_cards(chat, aichat.messages(conn, chat.id))
+        pending = aichat.pending_run(conn, chat.id)
+        thinking = ""
+        if pending:
+            row = conn.execute(
+                "SELECT e.text FROM ai_run_events e JOIN ai_chat_messages m ON m.run_id = e.run_id"
+                " WHERE m.chat_id = ? ORDER BY e.id DESC LIMIT 1",
+                (chat.id,),
+            ).fetchone()
+            thinking = progress.activity(str(row[0])) if row else ""
+            if thinking in ("作業しています", "準備しています"):
+                thinking = ""
+        return {
+            "chat": chat,
+            "msgs": msgs,
+            "pending": pending,
+            "thinking": thinking,
+            "sections": aichat.sections(chat),
+            "done": aichat.chat_done(chat),
+            "preview": aichat.mail_preview(conn, chat),
+            "status_labels": aichat.STATUS_LABELS,
+            "ai_label": aitools.LABELS.get(chat.tool, ""),
+        }
+
     def aiset_view(
         request: Request,
         conn: sqlite3.Connection,
@@ -655,25 +681,10 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         msg: str = "",
         error: str = "",
     ) -> HTMLResponse:
-        chat = aichat.refresh(conn, chat, clock)
         return templates.TemplateResponse(
             request,
             "_ai_setup.html",
-            {
-                "request": request,
-                "chat": chat,
-                "msgs": aichat.messages(conn, chat.id),
-                "pending": aichat.pending_run(conn, chat.id),
-                "stages": aichat.STAGES,
-                "fields": aichat.FIELDS,
-                "status_labels": aichat.STATUS_LABELS,
-                "preview": aichat.mail_preview(conn, chat)
-                if chat.stage == aichat.MAIL_STAGE
-                else "",
-                "unsaved_keys": aichat.unsaved(chat),
-                "msg": msg,
-                "error": error,
-            },
+            {"request": request, **aiset_context(conn, chat), "msg": msg, "error": error},
         )
 
     @app.get("/strategy/ai", response_class=HTMLResponse)
@@ -688,21 +699,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 )
             except SalesAIError as e:
                 return flash_redirect("/settings#ai-tool", error=_error_text(e))
-        chat = aichat.refresh(conn, chat, clock)
-        return render(
-            request,
-            "ai_setup.html",
-            conn,
-            chat=chat,
-            msgs=aichat.messages(conn, chat.id),
-            pending=aichat.pending_run(conn, chat.id),
-            stages=aichat.STAGES,
-            fields=aichat.FIELDS,
-            status_labels=aichat.STATUS_LABELS,
-            preview=aichat.mail_preview(conn, chat) if chat.stage == aichat.MAIL_STAGE else "",
-            unsaved_keys=aichat.unsaved(chat),
-            ai_label=aitools.LABELS.get(chat.tool, ""),
-        )
+        return render(request, "ai_setup.html", conn, **aiset_context(conn, chat))
 
     def chat_or_404(conn: sqlite3.Connection, chat_id: int) -> aichat.Chat:
         try:
@@ -741,6 +738,45 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         except SalesAIError as e:
             return aiset_view(request, conn, chat, error=_error_text(e))
         return aiset_view(request, conn, chat)
+
+    @app.post("/strategy/ai/{chat_id}/save", response_class=HTMLResponse)
+    async def aiset_save(
+        request: Request, chat_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        chat = chat_or_404(conn, chat_id)
+        try:
+            mid = int(str(form.get("message_id", "0")) or 0)
+            version = aichat.save_card(
+                conn, runner, chat, mid, paths.profile, paths.strategy, clock
+            )
+        except ValueError:
+            return aiset_view(request, conn, chat, error="保存できるまとめがありません")
+        except SalesAIError as e:
+            return aiset_view(request, conn, chat, error=_error_text(e))
+        done = f"保存しました（営業の設定 v{version}）" if version else "保存しました"
+        return aiset_view(request, conn, chat, msg=done)
+
+    @app.post("/strategy/ai/{chat_id}/fix", response_class=HTMLResponse)
+    async def aiset_fix(
+        request: Request, chat_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        chat = chat_or_404(conn, chat_id)
+        try:
+            version = aichat.fix_field(
+                conn,
+                chat,
+                str(form.get("key", "")),
+                str(form.get("value", "")),
+                paths.profile,
+                paths.strategy,
+                clock,
+            )
+        except SalesAIError as e:
+            return aiset_view(request, conn, chat, error=_error_text(e))
+        done = f"直して保存しました（営業の設定 v{version}）" if version else "変わっていません"
+        return aiset_view(request, conn, chat, msg=done)
 
     @app.post("/strategy/ai/{chat_id}/apply", response_class=HTMLResponse)
     def aiset_apply(

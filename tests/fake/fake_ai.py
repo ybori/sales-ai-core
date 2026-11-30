@@ -63,8 +63,13 @@ elif "stream-json" in args or (args[:1] == ["exec"] and "--json" in args):
         # 営業の設定を会話で決める：段階に合わせた案を返す。人が直した欄を受け取ったら、そう答える
         if "今の段階：自社のこと" in prompt:
             proposal = {
-                "business": "中小企業向けの研修をしています。",
-                "services": ["新人研修（1日 3万円〜）"],
+                "business": {
+                    "value": "中小企業向けの研修をしています。",
+                    "from": "ai",
+                    "why": "ひとことを文章にしました",
+                },
+                "services": {"value": ["新人研修（1日 3万円〜）"], "from": "you"},
+                "results": {"value": "", "from": "ask", "why": "実績は言われたものだけ"},
                 "choices": ["実績はない", "年間120社"],
             }
         elif "今の段階：狙う相手" in prompt:
