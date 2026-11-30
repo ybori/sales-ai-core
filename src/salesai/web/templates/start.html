@@ -74,10 +74,10 @@
         </div>
 
       {% elif s.key == 'nightly' %}
-        <p>毎晩 {{ schedule_night }} に、AI がリストを集めて文面を作ります。夜は送りません。朝は確かめて送るだけです。アプリが開いていて、PC がスリープしていないときに動きます。</p>
+        <p>{{ '今はオンです。' if routine_on else '今はオフです。' }}毎晩 {{ schedule_night }} に、AI がリストを集めて文面を作ります。夜は送りません。朝は確かめて送るだけです。アプリが開いていて、PC がスリープしていないときに動きます。</p>
         <div class="actions">
-          <form method="post" action="/start/nightly"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="on"><button type="submit" class="primary">オンにする</button></form>
-          <form method="post" action="/start/nightly"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="off"><button type="submit">オフのまま</button></form>
+          <form method="post" action="/start/nightly"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="on"><button type="submit" class="primary">{{ 'オンのまま使う' if routine_on else 'オンにする' }}</button></form>
+          <form method="post" action="/start/nightly"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="off"><button type="submit">{{ 'オフにする' if routine_on else 'オフのまま' }}</button></form>
         </div>
       {% endif %}
     </div>

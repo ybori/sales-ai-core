@@ -529,15 +529,16 @@ def outcome(conn: sqlite3.Connection, run: dict[str, Any], now: str = "") -> dic
     }
 
 
-def recent_runs(conn: sqlite3.Connection, limit: int = 10) -> list[dict[str, Any]]:
-    return [
-        dict(r)
-        for r in conn.execute(
-            "SELECT id, tool, task, label, status, started_at, finished_at, error FROM ai_runs"
-            " ORDER BY id DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
-    ]
+def recent_runs(
+    conn: sqlite3.Connection, limit: int = 10, conversations: bool = True
+) -> list[dict[str, Any]]:
+    """最近の依頼。conversations=False なら、会話の1回ごと（営業の設定の会話・質問）を除く。"""
+    rows = conn.execute(
+        "SELECT id, tool, task, label, status, started_at, finished_at, error FROM ai_runs"
+        " WHERE ? OR task NOT IN ('chat', 'ask') ORDER BY id DESC LIMIT ?",
+        (1 if conversations else 0, limit),
+    ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def mark_interrupted(conn: sqlite3.Connection, clock: Clock = system_clock) -> None:

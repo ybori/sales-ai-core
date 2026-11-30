@@ -667,7 +667,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             ai_label=aitools.LABELS.get(tool, ""),
             runs=[
                 {**r, "outcome": airun.outcome(conn, r, iso(clock()))}
-                for r in airun.recent_runs(conn, 5)
+                for r in airun.recent_runs(conn, 5, conversations=False)
             ],
             running=runner.running,
             routine_on=settings_mod.get(conn, "routine_enabled") == "1",
