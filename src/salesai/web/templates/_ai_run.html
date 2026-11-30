@@ -1,34 +1,37 @@
 <div id="ai-run" {% if run.status == 'running' %}hx-get="/ai/runs/{{ run.id }}/part" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
-  <div class="panel">
-    <h3>
-      {% if run.status == 'running' %}<span class="spinner"></span>作業しています…
-      {% elif run.status == 'done' %}<span class="tag ok">終わりました</span>
-      {% elif run.status == 'stopped' %}<span class="tag muted">止めました</span>
-      {% else %}<span class="tag ng">止まりました</span>{% endif %}
-    </h3>
-    {% if run.error %}<p class="flash ng" role="alert">{{ run.error }}</p>{% endif %}
-    <p class="hint">始めた時刻 {{ run.started_at|localtime }}{% if run.finished_at %} ・ 終わった時刻 {{ run.finished_at|localtime }}{% endif %}</p>
-    {% if run.status == 'running' %}
-    <button type="button" class="danger" hx-post="/ai/runs/{{ run.id }}/stop" hx-target="#ai-run" hx-swap="outerHTML">止める</button>
-    {% elif run.status not in ('done', 'stopped') %}
-    <div class="actions"><a class="btn" href="/ai">AI ツールの接続を確かめる</a></div>
-    {% endif %}
-  </div>
-  {% if outcome and (outcome.links or outcome.summary) %}
-  <div class="panel">
-    <h3>{{ '今のところの結果' if run.status == 'running' else '結果' }}</h3>
-    {% if outcome.summary %}<p>{{ outcome.summary }}</p>{% endif %}
-    {% if outcome.links %}<div class="actions">{% for href, label in outcome.links %}<a class="btn {{ 'primary' if loop.first and run.status != 'running' }}" href="{{ href }}">{{ label }}</a>{% endfor %}</div>{% endif %}
-  </div>
-  {% elif outcome and run.status == 'done' %}
-  <div class="panel"><h3>結果</h3><p class="hint">リスト・下書き・営業の設定に、増えたものや変わったものはありませんでした。下の「AI の報告」を確かめてください。</p></div>
-  {% endif %}
-  <div class="panel">
-    <h3>作業の記録</h3>
-    <p class="hint">会社名・宛先・本文は表示しません。中身は、リスト・承認待ちの画面で確かめてください。</p>
-    <ol>
-    {% for e in run.events %}<li>{{ e.text }} <span class="hint">{{ e.at|localtime }}</span></li>{% else %}<li class="hint">まだ記録はありません</li>{% endfor %}
-    </ol>
+  <div class="panel run-progress">
+    <div class="bar-top">
+      <strong>{% if run.status == 'running' %}作業しています
+        {% elif run.status == 'done' %}<span class="tag ok">終わりました</span>
+        {% elif run.status == 'stopped' %}<span class="tag muted">止めました</span>
+        {% else %}<span class="tag ng">止まりました</span>{% endif %}</strong>
+      {% if prog.counted %}<span class="run-count">{{ prog.value }} <small>/ {{ prog.goal }} 件</small></span>{% endif %}
+    </div>
+    <div class="run-track {{ 'indet' if run.status == 'running' and not prog.counted }}" role="progressbar" aria-label="進み具合"
+      {% if prog.counted %}aria-valuemin="0" aria-valuemax="{{ prog.goal }}" aria-valuenow="{{ [prog.value, prog.goal]|min }}"{% endif %}>
+      <div class="run-fill {{ 'done' if run.status == 'done' }}{{ 'stopped' if run.status not in ('running', 'done') }}"
+        style="width: {{ prog.percent if (prog.counted or run.status == 'done') else (100 if run.status not in ('running', 'done') else 30) }}%"></div>
+    </div>
+    {% if prog.note %}<p class="hint">{{ prog.note }}</p>{% endif %}
+    <p class="run-now"><span class="run-dot {{ 'off' if run.status != 'running' }}"></span><span>{{ prog.now }}</span></p>
+    <p class="run-sub">
+      {% if prog.show_counts %}<span>調べた <b>{{ prog.checked }}</b> 社</span><span>外した <b>{{ prog.rejected }}</b> 社</span>{% endif %}
+      {% if outcome.drafts and run.task != 'draft' %}<span>下書き <b>{{ outcome.drafts }}</b> 件</span>{% endif %}
+      {% if prog.elapsed %}<span>{{ '経過' if run.status == 'running' else 'かかった時間' }} <b>{{ prog.elapsed }}</b></span>{% endif %}
+    </p>
+    <div class="actions">
+      {% if run.status == 'running' %}
+      <button type="button" class="danger" hx-post="/ai/runs/{{ run.id }}/stop" hx-target="#ai-run" hx-swap="outerHTML">止める</button>
+      {% else %}
+        {% for href, label in outcome.links %}<a class="btn {{ 'primary' if loop.first and run.status == 'done' }}" href="{{ href }}">{{ label }}</a>{% endfor %}
+        {% if run.status not in ('done', 'stopped') %}<a class="btn {{ 'primary' if not outcome.links }}" href="/ai">AI ツールの接続を確かめる</a>{% endif %}
+      {% endif %}
+    </div>
+    {% if run.status == 'done' and not outcome.links %}<p class="hint">リスト・下書き・営業の設定に、増えたものや変わったものはありませんでした。下の「AI の報告」を確かめてください。</p>{% endif %}
+    <details class="run-log"><summary>詳しい記録（うまくいかなかったときに）</summary>
+      <p class="hint">始めた時刻 {{ run.started_at|localtime }}{% if run.finished_at %} ・ 終わった時刻 {{ run.finished_at|localtime }}{% endif %}。会社名・宛先・本文は表示しません。</p>
+      <ol>{% for e in run.events %}<li>{{ e.text }} <span class="hint">{{ e.at|localtime }}</span></li>{% else %}<li class="hint">まだ記録はありません</li>{% endfor %}</ol>
+    </details>
   </div>
   {% if run.result %}
   <details class="panel" {{ 'open' if run.task in ('ask', 'ask_do') }}><summary>{{ 'AI の答え' if run.task == 'ask' else 'AI の報告を見る' }}</summary><pre class="diff-text" style="white-space:pre-wrap">{{ run.result }}</pre></details>

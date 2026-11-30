@@ -42,6 +42,7 @@ from salesai import (
     leads,
     procjob,
     profile_io,
+    progress,
     report,
     rules,
     scheduler,
@@ -873,6 +874,13 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             run_id = runner.start(settings_mod.get(conn, "ai_tool"), task, screen, question)
         except SalesAIError as e:
             return flash_redirect(back, error=_error_text(e))
+        # 進み具合のバーのために、始めたときの今日の目標を残す
+        goal, note = progress.goal_for(conn, task, clock())
+        if goal or note:
+            with conn:
+                conn.execute(
+                    "UPDATE ai_runs SET goal = ?, goal_note = ? WHERE id = ?", (goal, note, run_id)
+                )
         return RedirectResponse(f"/ai/runs/{run_id}", status_code=303)
 
     # ---- 右下の AI（その場で続けて話せる会話）---------------------------------------------
@@ -956,6 +964,11 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         aihelp.new_thread(conn, settings_mod.get(conn, "ai_tool"), clock)
         return aihelp_view(request, conn)
 
+    def run_context(conn: sqlite3.Connection, run: dict[str, Any]) -> dict[str, Any]:
+        now = iso(clock())
+        outcome = airun.outcome(conn, run, now)
+        return {"run": run, "outcome": outcome, "prog": progress.view(run, outcome, now)}
+
     def run_or_404(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
         run = airun.get_run(conn, run_id)
         if run is None:
@@ -968,9 +981,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         request: Request, run_id: int, conn: sqlite3.Connection = Depends(get_conn)
     ) -> Response:
         run = run_or_404(conn, run_id)
-        return render(
-            request, "ai_run.html", conn, run=run, outcome=airun.outcome(conn, run, iso(clock()))
-        )
+        return render(request, "ai_run.html", conn, **run_context(conn, run))
 
     @app.get("/ai/runs/{run_id}/part", response_class=HTMLResponse)
     def ai_run_part(
@@ -978,9 +989,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     ) -> Response:
         run = run_or_404(conn, run_id)
         return templates.TemplateResponse(
-            request,
-            "_ai_run.html",
-            {"request": request, "run": run, "outcome": airun.outcome(conn, run, iso(clock()))},
+            request, "_ai_run.html", {"request": request, **run_context(conn, run)}
         )
 
     @app.post("/ai/runs/{run_id}/stop", response_class=HTMLResponse)
@@ -993,9 +1002,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             runner.wait(10)
         run = run_or_404(conn, run_id)
         return templates.TemplateResponse(
-            request,
-            "_ai_run.html",
-            {"request": request, "run": run, "outcome": airun.outcome(conn, run, iso(clock()))},
+            request, "_ai_run.html", {"request": request, **run_context(conn, run)}
         )
 
     @app.get("/setup", response_class=HTMLResponse)
