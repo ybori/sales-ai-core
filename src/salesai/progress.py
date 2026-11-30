@@ -59,20 +59,22 @@ def goal_for(conn: sqlite3.Connection, task: str, now: datetime) -> tuple[int, s
         return 0, ""
     from salesai import leads, sender
 
-    capacity = sender.daily_capacity(conn, now)
+    capacity, planned = sender.planning_capacity(conn, now)
     cap = capacity["email"] + capacity["form"]
+    # 送信アドレスを登録する前は、1つ登録したときの枠で数える
+    cap_text = f"送信アドレスを1つ登録したときの枠 {cap} 件" if planned else f"送れる枠 {cap} 件"
     if task == "collect":
         stock = leads.sendable_stock(conn)
         have = stock["email"] + stock["form"]
         need = sum(max(capacity[k] - stock[k], 0) for k in ("email", "form"))
         return (
             need,
-            f"今日の目標：送信対象を {need} 件（送れる枠 {cap} 件 − まだ送っていない {have} 件）",
+            f"今日の目標：送信対象を {need} 件（{cap_text} − まだ送っていない {have} 件）",
         )
     pending = leads.pending_drafts(conn)
     waiting = pending["email"] + pending["form"]
     todo = sum(max(capacity[k] - pending[k], 0) for k in ("email", "form"))
-    return todo, f"今日作る数：{todo} 件（送れる枠 {cap} 件 − まだ送っていない下書き {waiting} 件）"
+    return todo, f"今日作る数：{todo} 件（{cap_text} − まだ送っていない下書き {waiting} 件）"
 
 
 def _elapsed(start: str, end: str) -> str:

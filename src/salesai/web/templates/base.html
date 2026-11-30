@@ -27,6 +27,7 @@
       <a href="/settings">切り替える</a>
     </div>
     {% endif %}
+    {% if not setup_done and not request.url.path.startswith(('/setup', '/terms')) %}<div class="notice" role="status">送るには、送信者情報と送信アドレスの登録が要ります。リスト集めと営業の設定は、このままできます。<a href="/setup">送信の準備をする</a></div>{% endif %}
     {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
     {% if error %}<div class="flash ng" role="alert">{{ error }}</div>{% endif %}
     {% if code_updated %}<div class="notice" role="status">営業AI が新しい版（v{{ code_new }}）に更新されました。{% if in_app %}アプリを終了して開き直すと、新しい版の画面になります{% else %}管理画面を閉じて、もう一度開いてください{% endif %}（データは消えていません）。</div>{% endif %}

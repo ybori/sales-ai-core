@@ -192,6 +192,24 @@ def daily_capacity(conn: sqlite3.Connection, now: datetime) -> dict[str, int]:
     return {"email": min(per_account, total), "form": form}
 
 
+#: 送信アドレスを登録する前に、リスト集めの目標に使う1アドレスの上限
+#: （新しいアドレスの慣らしの最初の段階で抑えられる）
+PLANNED_DEFAULT_CAP = 50
+
+
+def planning_capacity(conn: sqlite3.Connection, now: datetime) -> tuple[dict[str, int], bool]:
+    """リスト集めの目標に使う枠。送信アドレスがまだなければ、1つ登録したときの枠で数える。
+
+    送れる枠そのもの（daily_capacity）は変えない（送信は、登録したアドレスがあるときだけ）。
+    2つ目は、仮の枠かどうか。
+    """
+    cap = daily_capacity(conn, now)
+    if accounts_mod.list_accounts(conn, enabled_only=True):
+        return cap, False
+    planned = rules.effective_account_cap(PLANNED_DEFAULT_CAP, 0)
+    return {"email": planned, "form": cap["form"]}, True
+
+
 def _pick_account(
     accs: list[accounts_mod.Account], state: _State, now: datetime
 ) -> accounts_mod.Account | None:

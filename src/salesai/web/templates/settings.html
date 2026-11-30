@@ -37,7 +37,7 @@
   </form>
   <dl class="facts" style="margin-top:12px">
     <dt>前回の夜の作業</dt><dd>{% if sched_logs.night %}{{ sched_logs.night.at|localtime }}　{{ sched_logs.night.message }}{% else %}まだ動いていません{% endif %}</dd>
-    <dt>自動更新</dt><dd>{{ 'オン（夜の作業の最初に、新しい版があれば更新します）' if routine.auto_update else 'オフ' }}{% if sched_logs.night and sched_logs.night.update %}　<span class="hint">{{ sched_logs.night.update }}</span>{% endif %}</dd>
+    <dt>自動更新</dt><dd>{{ 'オン（夜の作業の最初に、新しい版があれば更新します）' if routine.auto_update else 'オフ' }}{% if sched_logs.night and sched_logs.night['update'] %}　<span class="hint">{{ sched_logs.night['update'] }}</span>{% endif %}</dd>
     <dt>今の版</dt><dd>v{{ code_version or app_version }}</dd>
   </dl>
   {% if routine.overdue %}<p class="notice" style="margin-top:12px">夜の作業が2日以上完了していません。PC とアプリが夜も動いているかを確かめてください。</p>{% endif %}

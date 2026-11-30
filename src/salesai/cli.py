@@ -485,7 +485,7 @@ def cmd_lead_today(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     now = system_clock()
     local = now.astimezone(ZoneInfo(settings.get(conn, "timezone")))
     start = local.replace(hour=0, minute=0, second=0, microsecond=0)
-    capacity = sender.daily_capacity(conn, now)
+    capacity, planned = sender.planning_capacity(conn, now)
     stock = leads.sendable_stock(conn)
     need = {k: max(capacity[k] - stock[k], 0) for k in ("email", "form")}
     pending = leads.pending_drafts(conn)
@@ -512,6 +512,8 @@ def cmd_lead_today(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
         "to_draft": to_draft,
         "min_score": leads.MIN_SEND_SCORE,
         "regions": list(strategy.regions(paths.strategy)),
+        # 送信アドレスを登録する前は、1つ登録したときの枠で目標を数える
+        "planned_capacity": planned,
         "added_today": added,
         "sendable_today": counts.get("ok", 0),
         "by_eligibility_today": counts,
@@ -521,7 +523,8 @@ def cmd_lead_today(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
         "reason": reason,
     }
     text = (
-        f"{data['date']}: 1日に送れる枠はメール {capacity['email']} 通"
+        ("（送信アドレスを登録する前なので、1つ登録したときの枠で数えています）" if planned else "")
+        + f"{data['date']}: 1日に送れる枠はメール {capacity['email']} 通"
         f"・フォーム {capacity['form']} 件。"
         f"まだ送っていない送信対象はメール {stock['email']} 件・フォーム {stock['form']} 件。"
         f"今日の登録 {added} 件（上限 {cap} 件）。{reason}"

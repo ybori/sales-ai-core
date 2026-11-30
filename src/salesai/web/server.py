@@ -592,8 +592,6 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         error: str = "",
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
-        if redirect := needs_setup(conn):
-            return redirect
         tool = settings_mod.get(conn, "ai_tool")
         return render(
             request,
@@ -722,6 +720,20 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         request: Request, chat_id: int, conn: sqlite3.Connection = Depends(get_conn)
     ) -> Response:
         return aiset_view(request, conn, chat_or_404(conn, chat_id))
+
+    @app.get("/strategy/ai/{chat_id}/thinking", response_class=HTMLResponse)
+    def aiset_thinking(
+        request: Request, chat_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        """考えている間は、この1行だけを書き換える（会話の全体を描き直すと、ちらつくため）。
+        答えが出たら、会話の全体を1回だけ読み直させる。"""
+        chat = chat_or_404(conn, chat_id)
+        ctx = aiset_context(conn, chat)
+        if not ctx["pending"]:
+            return HTMLResponse("", headers={"HX-Trigger": "aiset-refresh"})
+        return templates.TemplateResponse(
+            request, "_ai_setup_thinking.html", {"request": request, **ctx}
+        )
 
     @app.post("/strategy/ai/{chat_id}/say", response_class=HTMLResponse)
     async def aiset_say(
@@ -955,6 +967,21 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 "screen_title": "この画面",
             },
         )
+
+    @app.get("/ai/help/thinking", response_class=HTMLResponse)
+    def aihelp_thinking(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        """待っている間は「考えています…」の1行だけを書き換え、答えが出たら全体を読み直させる。"""
+        thread = aihelp.latest_thread(conn)
+        if thread is None or not aihelp.pending(conn, thread["id"]):
+            return HTMLResponse("", headers={"HX-Trigger": "aihelp-refresh"})
+        msgs = aihelp.messages(conn, thread["id"])
+        running = [m for m in msgs if m.get("run_status") == "running"]
+        m = running[-1] if running else {}
+        doing = any(x.get("done_run_id") == m.get("run_id") for x in msgs)
+        text = ("作業しています…" if doing else "考えています…") + (
+            f"（{m['run_last']}）" if m.get("run_last") else ""
+        )
+        return HTMLResponse(html.escape(text))
 
     @app.get("/ai/help/part", response_class=HTMLResponse)
     def aihelp_part(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
@@ -1251,8 +1278,6 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         error: str = "",
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
-        if (r := needs_setup(conn)) is not None:
-            return r
         return _queue_page(request, conn, id, status, msg, error, only_auto=bool(auto))
 
     def _queue_page(
@@ -1472,8 +1497,6 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         error: str = "",
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
-        if (r := needs_setup(conn)) is not None:
-            return r
         page = max(page, 1)
         try:
             rows = leads.list_leads(
@@ -1579,8 +1602,6 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         dry: int | None = None,
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
-        if (r := needs_setup(conn)) is not None:
-            return r
         tz = ZoneInfo(settings_mod.get(conn, "timezone"))
 
         def parse(v: str) -> datetime | None:
@@ -1696,8 +1717,6 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         error: str = "",
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
-        if (r := needs_setup(conn)) is not None:
-            return r
         items = strategy.list_templates(paths.strategy)
         current = None
         if not new:
@@ -1783,8 +1802,6 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         error: str = "",
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
-        if (r := needs_setup(conn)) is not None:
-            return r
         versions = strategy.list_versions(conn)
         stats = {
             row["key"]: row

@@ -79,12 +79,18 @@ def test_rejects_foreign_host_and_missing_token(client: TestClient) -> None:
     assert r.status_code == 403
 
 
-def test_redirects_to_setup_until_complete(client: TestClient, conn: sqlite3.Connection) -> None:
-    for path in ("/", "/queue", "/leads", "/report", "/history"):
-        r = client.get(path, follow_redirects=False)
-        assert r.status_code == 303 and r.headers["location"] == "/setup", path
+def test_screens_open_before_sending_is_set_up(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    """送信アドレスを登録する前でも、リスト集めや営業の設定の画面は開ける（送るときだけ要る）。"""
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/setup"  # 最初は準備へ
+    for path in ("/home", "/queue", "/leads", "/report", "/history"):
+        page = client.get(path, follow_redirects=False)
+        assert page.status_code == 200, path
+        assert "送るには、送信者情報と送信アドレスの登録が要ります" in page.text, path
     setup_done(conn)
-    assert client.get("/queue").status_code == 200
+    assert "送るには、送信者情報と送信アドレスの登録が要ります" not in client.get("/queue").text
 
 
 def test_setup_screen_flow(client: TestClient, conn: sqlite3.Connection) -> None:
