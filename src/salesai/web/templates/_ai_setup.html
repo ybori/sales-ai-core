@@ -1,73 +1,121 @@
-<div id="aiset" {% if pending %}hx-get="/strategy/ai/{{ chat.id }}/part" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
-  {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
-  {% if error %}<div class="flash ng" role="alert">{{ error }}</div>{% endif %}
-  <ol class="aiset-steps">
-    {% for name, keys in stages %}
-    {% set state = 'done' if loop.index0 < chat.stage else ('now' if loop.index0 == chat.stage else '') %}
-    <li class="{{ state }}">
-      <form hx-post="/strategy/ai/{{ chat.id }}/stage" hx-target="#aiset" hx-swap="outerHTML">
-        <input type="hidden" name="stage" value="{{ loop.index0 }}">
-        <button type="submit" class="step-btn" {{ 'disabled' if pending }} {{ 'aria-current="step"'|safe if state == 'now' }}><span class="n">{{ loop.index }}</span>{{ name }}</button>
-      </form>
-    </li>
-    {% endfor %}
-  </ol>
-  <div class="aiset-grid">
-    <section class="panel aiset-chat" aria-label="AI との会話">
-      <div class="aiset-log" id="aiset-log">
-        {% for m in msgs %}
-          {% if m.role == 'note' %}<p class="aiset-note">{{ m.text }}</p>
-          {% elif m.role == 'user' %}<div class="bubble me"><span class="who">あなた</span>{{ m.text }}</div>
-          {% elif m.text %}<div class="bubble ai"><span class="who">AI</span>{{ m.text }}
-            {% if m.choices and loop.last and not pending %}<div class="aiset-choices">
-              {% for c in m.choices %}<form hx-post="/strategy/ai/{{ chat.id }}/say" hx-target="#aiset" hx-swap="outerHTML"><input type="hidden" name="text" value="{{ c }}"><button type="submit" class="chip">{{ c }}</button></form>{% endfor %}
-            </div>{% endif %}</div>
-          {% elif m.run_status == 'running' %}<div class="bubble ai"><span class="who">AI</span><span class="send-status"><span class="spinner"></span>考えています…（サイトを読むときは1〜2分かかります）</span></div>
+<div id="aiset" class="talk" {% if pending %}hx-get="/strategy/ai/{{ chat.id }}/part" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
+  <section class="talk-main" aria-label="AI との会話">
+    <div class="talk-topics" aria-label="AI が聞いていること">
+      {% for s in sections %}<span class="topic {{ 'now' if s.now }} {{ 'done' if s.state == 'saved' }}">{{ s.name }}</span>{% endfor %}
+    </div>
+    <div class="talk-log" id="aiset-log">
+      <div class="talk-thread">
+      {% for m in msgs %}
+        {% if m.role == 'hidden' %}
+        {% elif m.role == 'note' %}<p class="talk-note">{{ m.text }}</p>
+        {% elif m.role == 'saved' %}<p class="talk-saved">✓ {{ m.text }}</p>
+        {% elif m.role == 'user' %}<div class="talk-msg me"><div class="talk-text">{{ m.text }}</div></div>
+        {% elif m.role == 'done' %}
+        <div class="talk-msg ai"><div class="talk-who"><span class="talk-mark">AI</span>営業AI</div>
+          <div class="talk-text">{{ m.text }}</div>
+          <div class="talk-chips"><a class="btn primary" href="/home">ホームで、リストを集めてもらう</a><a class="btn" href="/strategy">一覧で確かめる</a></div>
+          {% if loop.last and not pending %}<p class="hint">文面は、このまま話しかけて直せます。</p><div class="talk-chips">
+            {% for ch in mail_chips %}<form hx-post="/strategy/ai/{{ chat.id }}/say" hx-target="#aiset" hx-swap="outerHTML"><input type="hidden" name="text" value="{{ ch }}"><button type="submit" class="chip">{{ ch }}</button></form>{% endfor %}
+          </div>{% endif %}
+        </div>
+        {% elif m.text %}
+        <div class="talk-msg ai">
+          <div class="talk-who"><span class="talk-mark">AI</span>営業AI</div>
+          <div class="talk-text">{{ m.text }}</div>
+          {% set c = m.card %}
+          {% if c %}
+          <div class="sum">
+            <div class="sum-head"><strong>{{ c.title }}</strong><span class="hint">AI のまとめ・まだ保存していません</span></div>
+            {% if c.mail and preview %}<div class="sum-mail"><p class="hint">送られるメールの見本（相手は架空の会社。1社ずつ AI が書き分けます）。下の「文面の型」で直すと、見本も変わります</p><pre>{{ preview }}</pre></div>{% endif %}
+            {% for r in c.rows %}
+            <form class="sum-row" hx-post="/strategy/ai/{{ chat.id }}/field" hx-target="#aiset" hx-swap="outerHTML">
+              <input type="hidden" name="key" value="{{ r.key }}">
+              <div class="sum-label">{{ r.name }}</div>
+              <div class="sum-val">
+                <div class="sum-v">{{ r.shown or '（空）' }}</div>
+                <textarea name="value" class="sum-edit" rows="{{ [r.value.count('\n') + 2, 2]|max }}" hidden>{{ r.value }}</textarea>
+                <div class="sum-meta">
+                  {% if r.status == 'edited' %}<span class="src edit">あなたが直した</span>
+                  {% elif r.from == 'you' %}<span class="src you">あなたの言葉</span>
+                  {% elif r.from == 'ask' %}<span class="src ask">確かめてほしい</span>
+                  {% else %}<span class="src ai">AI が補った</span>{% endif %}
+                  {% if r.why and r.status != 'edited' %}<span class="hint">{{ r.why }}</span>{% endif %}
+                  <button type="button" class="linkish sum-fix" {{ 'disabled' if pending }}>直す</button>
+                  <button type="submit" class="linkish sum-done" hidden>直し終わった</button>
+                </div>
+              </div>
+            </form>
+            {% endfor %}
+            <div class="sum-foot">
+              <form hx-post="/strategy/ai/{{ chat.id }}/save" hx-target="#aiset" hx-swap="outerHTML">
+                <button type="submit" class="primary" {{ 'disabled' if pending }}>これでいい（保存する）</button>
+              </form>
+              <button type="button" class="talk-fixby" {{ 'disabled' if pending }}>言葉で直してもらう</button>
+            </div>
+          </div>
           {% endif %}
-        {% endfor %}
-      </div>
-      <form class="aiset-compose" hx-post="/strategy/ai/{{ chat.id }}/say" hx-target="#aiset" hx-swap="outerHTML">
-        <textarea name="text" id="aiset-text" rows="2" placeholder="{{ 'AI の答えを待っています…' if pending else '答えや、直してほしいことを書く（サイトの URL や、会社案内の文章を貼ってもかまいません）' }}" {{ 'disabled' if pending }} required></textarea>
-        <button type="submit" class="primary" {{ 'disabled' if pending }}>送る</button>
-      </form>
-    </section>
-
-    <aside class="panel aiset-side" aria-label="決まった内容">
-      <h3>決まった内容 <span class="hint">{{ stages[chat.stage][0] }}</span></h3>
-      {% for key in stages[chat.stage][1] %}
-      {% set st = chat.status.get(key, 'saved') %}
-      <form class="aiset-field {{ st }}" hx-post="/strategy/ai/{{ chat.id }}/field" hx-trigger="change" hx-target="#aiset" hx-swap="outerHTML">
-        <input type="hidden" name="key" value="{{ key }}">
-        <label for="f-{{ key }}">{{ fields[key][0] }}
-          {% if st == 'ai' %}<span class="tag ai">AI の案</span>{% elif st == 'edited' %}<span class="tag human">あなたが直した</span>{% elif chat.draft.get(key) %}<span class="tag ok">反映済み</span>{% else %}<span class="tag muted">未入力</span>{% endif %}</label>
-        <textarea id="f-{{ key }}" name="value" rows="{{ [chat.draft.get(key, '').count('\n') + 2, 2]|max }}" class="signature">{{ chat.draft.get(key, '') }}</textarea>
-        <p class="help">{{ fields[key][1] }}</p>
-      </form>
+          {% set chips = m.choices or (mail_chips if c and c.mail else []) %}
+          {% if chips and loop.last and not pending %}<div class="talk-chips">
+            {% for ch in chips %}<form hx-post="/strategy/ai/{{ chat.id }}/say" hx-target="#aiset" hx-swap="outerHTML"><input type="hidden" name="text" value="{{ ch }}"><button type="submit" class="chip">{{ ch }}</button></form>{% endfor %}
+          </div>{% endif %}
+        </div>
+        {% elif m.run_status == 'running' %}
+        <div class="talk-msg ai"><div class="talk-who"><span class="talk-mark">AI</span>営業AI</div>
+          <div class="talk-thinking"><span class="talk-dots"><span></span><span></span><span></span></span>考えています…{% if thinking %}（{{ thinking }}）{% endif %}</div></div>
+        {% endif %}
       {% endfor %}
-      {% if preview %}
-      <div class="aiset-preview"><p class="hint">送られるメールの見本（相手は架空の会社）</p><pre class="footer-preview">{{ preview }}</pre></div>
-      {% endif %}
-      {% set unsaved = unsaved_keys %}
-      <div class="actions">
-        <form hx-post="/strategy/ai/{{ chat.id }}/apply" hx-target="#aiset" hx-swap="outerHTML">
-          <button type="submit" class="primary" {{ 'disabled' if pending or not unsaved }}>この内容で反映する</button>
-        </form>
-        {% if chat.stage < stages|length - 1 %}
-        <form hx-post="/strategy/ai/{{ chat.id }}/stage" hx-target="#aiset" hx-swap="outerHTML">
-          <input type="hidden" name="stage" value="{{ chat.stage + 1 }}">
-          <button type="submit" {{ 'disabled' if pending }}>次の段階へ</button>
-        </form>
-        {% else %}<a class="btn" href="/strategy">営業の設定を見る</a>
-        {% if not unsaved_keys %}<a class="btn primary" href="/home">ホームで、リストを集めてもらう</a>{% endif %}{% endif %}
       </div>
-      {% if unsaved %}<p class="hint">まだ反映していない欄があります。「この内容で反映する」で保存すると、変更の履歴に残ります。</p>{% endif %}
-    </aside>
-  </div>
+    </div>
+    {% if msg %}<p class="flash ok talk-flash" role="status">{{ msg }}</p>{% endif %}
+    {% if error %}<p class="flash ng talk-flash" role="alert">{{ error }}</p>{% endif %}
+    <form class="talk-compose" hx-post="/strategy/ai/{{ chat.id }}/say" hx-target="#aiset" hx-swap="outerHTML">
+      <label for="aiset-text" class="visually-hidden">AI に伝えること</label>
+      <textarea name="text" id="aiset-text" rows="2" {{ 'disabled' if pending }} required
+        placeholder="{{ 'AI の答えを待っています…' if pending else '思いつくままに書いてください。ひとことでも、箇条書きでも大丈夫です（サイトの URL や会社案内の文章を貼ってもかまいません）' }}"></textarea>
+      <div class="talk-compose-bar"><span class="hint">⌘ / Ctrl + Enter で送る</span><button type="submit" class="primary" {{ 'disabled' if pending }}>送る</button></div>
+    </form>
+  </section>
+
+  <aside class="talk-side" aria-label="決まったこと">
+    <h3>決まったこと</h3>
+    <p class="hint">決まった内容をすべて見られます。押すと開いて、その場で直して保存できます（変更の履歴に残り、AI にも伝わります）。</p>
+    {% for s in sections %}
+    <section class="talk-sec">
+      <div class="talk-sec-title">{{ s.name }}
+        {% if s.state == 'saved' %}<span class="tag ok">決まった</span>{% elif s.state == 'draft' %}<span class="tag ai">AI の案</span>{% else %}<span class="tag muted">まだ</span>{% endif %}</div>
+      {% for f in s.fields %}
+      <details class="talk-item {{ 'empty' if not f.value }}">
+        <summary><span class="talk-item-name">{{ f.name }}</span>
+          <span class="talk-item-val">{% if f.status in ('ai', 'edited') %}<span class="src ai">保存前の案</span> {% endif %}{{ f.shown or '未定' }}</span></summary>
+        <form hx-post="/strategy/ai/{{ chat.id }}/fix" hx-target="#aiset" hx-swap="outerHTML" class="talk-item-form">
+          <input type="hidden" name="key" value="{{ f.key }}">
+          <label class="visually-hidden" for="fix-{{ f.key }}">{{ f.name }}</label>
+          <textarea id="fix-{{ f.key }}" name="value" rows="{{ [f.value.count('\n') + 2, 3]|max }}">{{ f.value }}</textarea>
+          <button type="submit" class="small" {{ 'disabled' if pending }}>直して保存する</button>
+        </form>
+      </details>
+      {% endfor %}
+    </section>
+    {% endfor %}
+    <div class="actions"><a class="btn small" href="/strategy">一覧で直す</a><a class="btn small" href="/strategy/ai?new=1">最初から話す</a></div>
+  </aside>
   <script>
   (function () {
+    var root = document.getElementById('aiset');
     var log = document.getElementById('aiset-log'); if (log) log.scrollTop = log.scrollHeight;
     var t = document.getElementById('aiset-text');
     if (t) t.addEventListener('keydown', function (e) { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); t.form.requestSubmit(); } });
+    root.querySelectorAll('.sum-fix').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var row = b.closest('.sum-row');
+        row.querySelector('.sum-v').hidden = true;
+        var ta = row.querySelector('.sum-edit'); ta.hidden = false; ta.focus();
+        b.hidden = true; row.querySelector('.sum-done').hidden = false;
+      });
+    });
+    root.querySelectorAll('.talk-fixby').forEach(function (b) {
+      b.addEventListener('click', function () { if (t) { t.value = ''; t.placeholder = '直してほしいことを書いてください（例：区分に「カフェ」も足して）'; t.focus(); } });
+    });
   })();
   </script>
 </div>

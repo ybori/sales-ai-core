@@ -69,8 +69,10 @@ MAIL_STAGE = len(STAGES) - 1
 #: 段階ごとの、最初のあいさつ（AI を呼ばずに出す）
 OPENERS: dict[int, tuple[str, list[str]]] = {
     0: (
-        "はじめに、会社のことを教えてください。サイトがあれば URL を貼ってください。"
-        "サイトがなければ「サイトがない」と送ってください。会社案内やチラシの文章を貼り付けてもかまいません。",
+        "はじめまして。営業の設定を、一緒に決めていきます。\n\n"
+        "まず、どんなお仕事をしているか、思いつくままに教えてください。ひとことでも、箇条書きでも大丈夫です。"
+        "足りないところは私が補って、確かめてもらいます。\n"
+        "サイトや会社案内があれば、URL や文章を貼ってもらうと早いです。",
         ["サイトがない"],
     ),
     1: (
@@ -90,7 +92,18 @@ OPENERS: dict[int, tuple[str, list[str]]] = {
     ),
 }
 #: 文面と署名の段階は、AI から案を出す
-DRAFT_REQUEST = "ここまでの内容で、文面の型と署名の案を作ってください。"
+DRAFT_REQUEST = (
+    "ここまでに決めた狙う相手（区分・優先する条件・今声をかけたい合図）に合わせて、"
+    "最初の文面の型と署名の案を作ってください。どこを相手に合わせたかを短く説明し、"
+    "直したいところがないか聞いてください。"
+)
+#: 文面を良くするために、会話から頼める言葉（文面のまとめの下に出す）
+MAIL_CHIPS = ["もっと短く", "もう少し丁寧に", "売り込み感を減らす", "相手に合わせる一文を増やす"]
+#: 「文面の型」の画面から、AI と相談して直すときに頼む言葉（画面には出さない）
+REVISE_REQUEST = (
+    "（今の文面の型を、もっと良くしたいと相談されました。良いところと直したいところを短く言ってから、"
+    "直した文面の型の案を出してください）"
+)
 
 STAGE_GUIDES = {
     0: (
@@ -120,6 +133,9 @@ STAGE_GUIDES = {
     3: (
         "ここまでの内容（自社のこと・狙う相手・探し方）をもとに、"
         "メール本文の型と署名に足す内容の案を出す。"
+        "最初の案は、狙う相手の区分・優先する条件・今声をかけたい合図から考える。"
+        "そのあとは、利用者の言葉（もっと短く・丁寧に など）や、利用者が直した文面をもとに、"
+        "文面の型を直した案を出し直す。出し直すたびに、何を変えたかを1行で書く。"
         "本文は短く、売り込みすぎない。次の一歩は1つだけ提案する。"
         "文面の型には本文だけを書き、件名や「件名の例」は書かない。"
         "使える実績に書いていない数字や成果は書かない。"
@@ -326,7 +342,9 @@ def build_prompt(chat: Chat, user_text: str, edited_since: list[str]) -> str:
             "あなたは営業AI の「営業の設定」を、利用者と会話しながら一緒に決める係です。"
             "AGENTS.md の決まりを守ってください。",
             "決まり：会話だけをします（ファイルを書かない・コマンドで保存しない。保存は利用者が画面の"
-            "「反映する」で行います）。確かめられないことは書かない。"
+            "まとめの「これでいい」で行います）。確かめられないことは書かない。"
+            "利用者の言葉は短く、整っていないことが多い。足りないところは、利用者の言葉から考えて補い、"
+            "補ったことと理由を示して確かめてもらう（推測で事実を作らない）。"
             "使える実績は、利用者が言ったことだけを書く。住所・電話番号などの送信者情報とパスワードは扱わない。一度に聞くのは1つか2つ。"
             "短く、話しことばで。この依頼はアプリの画面から送られていて、途中で質問に答えられないので、"
             "聞きたいことは返事の中で利用者に聞いてください。",
@@ -336,19 +354,33 @@ def build_prompt(chat: Chat, user_text: str, edited_since: list[str]) -> str:
             + json.dumps(state, ensure_ascii=False, indent=1)
             + edited,
             f"利用者の言葉：\n{user_text.strip()}",
-            "答え方：まず利用者への返事を書く。欄の案を出すときは、返事の最後に次の形で書く"
-            "（案がなければ書かない）。値は文字列。複数行は改行で区切る。\n"
-            '<<<提案\n{"欄の名前": "値", "choices": ["答えの候補", "…"]}\n提案>>>\n'
-            f"この段階で使える欄の名前：\n{fields}\n"
-            "choices は、利用者が選びやすい答えの候補（4つまで。なければ入れない）。"
+            "答え方：まず利用者への返事を書く（短く。まとめの中身は返事に繰り返さない。"
+            "画面は飾りを表示しないので、マークダウンの記号（** や #、[文字](URL)）は使わず、"
+            "URL はそのまま書く）。"
+            "欄の案を出すときは、返事の最後に次の形で書く（案がなければ書かない）。"
+            "value は文字列で、複数行は改行で区切る。"
+            "from は出どころ：you＝利用者の言葉をほぼそのまま / ai＝あなたが補った・言い換えた / "
+            "ask＝仮に置いたので確かめてほしい。why は ai と ask のときの短い理由（30字まで）。\n"
+            '<<<提案\n{"欄の名前": {"value": "値", "from": "ai", "why": "理由"}, '
+            '"choices": ["答えの候補", "…"]}\n提案>>>\n'
+            f"今の段階で決める欄：\n{fields}\n"
+            "ほかの段階の欄も、利用者の言葉から分かるものは案に入れてよい"
+            f"（使える欄：{'、'.join(FIELDS)}）。"
+            "choices は、あなたが聞いた質問への答えの候補（4つまで。なければ入れない）。"
             f"文面の型で使える差し込み項目：{placeholders}",
         ]
     )
 
 
-def parse_reply(text: str) -> tuple[str, dict[str, str], list[str]]:
-    """AI の答えを（返事, 欄の案, 答えの候補）に分ける。"""
+SOURCES = ("you", "ai", "ask")
+
+
+def parse_reply_meta(
+    text: str,
+) -> tuple[str, dict[str, str], list[str], dict[str, dict[str, str]]]:
+    """AI の答えを（返事, 欄の案, 答えの候補, 欄ごとの出どころと理由）に分ける。"""
     proposal: dict[str, str] = {}
+    meta: dict[str, dict[str, str]] = {}
     choices: list[str] = []
     m = _PROPOSAL_RE.search(text)
     if m:
@@ -360,11 +392,26 @@ def parse_reply(text: str) -> tuple[str, dict[str, str], list[str]]:
             for k, v in raw.items():
                 if k == "choices" and isinstance(v, list):
                     choices = [str(c)[:40] for c in v if str(c).strip()][:4]
-                elif k in FIELDS and isinstance(v, (str, list)):
+                    continue
+                if k not in FIELDS:
+                    continue
+                source, why = "ai", ""
+                if isinstance(v, dict):
+                    source = str(v.get("from") or "ai")
+                    why = str(v.get("why") or "").strip()[:60]
+                    v = v.get("value", "")
+                if isinstance(v, (str, list)):
                     value = "\n".join(str(x) for x in v) if isinstance(v, list) else v
                     proposal[k] = value.strip()[:5000]
+                    meta[k] = {"from": source if source in SOURCES else "ai", "why": why}
         text = _PROPOSAL_RE.sub("", text)
-    return text.strip(), proposal, choices
+    return text.strip(), proposal, choices, meta
+
+
+def parse_reply(text: str) -> tuple[str, dict[str, str], list[str]]:
+    """AI の答えを（返事, 欄の案, 答えの候補）に分ける。"""
+    reply, proposal, choices, _meta = parse_reply_meta(text)
+    return reply, proposal, choices
 
 
 # ---- 会話を進める --------------------------------------------------------------------------
@@ -373,7 +420,8 @@ def parse_reply(text: str) -> tuple[str, dict[str, str], list[str]]:
 def _edited_since_last_turn(conn: sqlite3.Connection, chat_id: int) -> list[str]:
     """前に AI に話しかけたあとで、人が直した欄。"""
     last_user = conn.execute(
-        "SELECT MAX(id) FROM ai_chat_messages WHERE chat_id = ? AND role = 'user'", (chat_id,)
+        "SELECT MAX(id) FROM ai_chat_messages WHERE chat_id = ? AND role IN ('user', 'hidden')",
+        (chat_id,),
     ).fetchone()[0]
     rows = conn.execute(
         "SELECT text FROM ai_chat_messages WHERE chat_id = ? AND role = 'note' AND id > ?",
@@ -404,7 +452,8 @@ def say(
         raise StateError("ai_busy", "AI が考えています。答えが出てから送ってください")
     edited = _edited_since_last_turn(conn, chat.id)
     prompt = build_prompt(chat, text[:4000], edited)
-    add_message(conn, chat.id, "user" if show else "note", text[:4000], clock=clock)
+    # 画面から自動で頼んだ言葉（次の段階へ など）は、会話に出さない
+    add_message(conn, chat.id, "user" if show else "hidden", text[:4000], clock=clock)
     run_id = runner.start(
         chat.tool,
         "chat",
@@ -435,12 +484,17 @@ def refresh(conn: sqlite3.Connection, chat: Chat, clock: Clock = system_clock) -
         (chat.id,),
     ).fetchall()
     for mid, status, result, error, session in rows:
+        meta: dict[str, dict[str, str]] = {}
         if status == "done":
-            reply, proposal, choices = parse_reply(str(result or ""))
+            reply, proposal, choices, meta = parse_reply_meta(str(result or ""))
             for k, v in proposal.items():
+                if not v.strip() and str(chat.draft.get(k, "")).strip():
+                    # 空の案で、入っている内容（人が直したものなど）を消さない
+                    meta.pop(k, None)
+                    continue
                 chat.draft[k] = v
                 chat.status[k] = "ai"
-            reply = reply or "案を右に入れました。"
+            reply = reply or "まとめました。"
         else:
             reply, choices = (
                 str(error or "AI の答えを受け取れませんでした。もう一度送ってください"),
@@ -448,8 +502,13 @@ def refresh(conn: sqlite3.Connection, chat: Chat, clock: Clock = system_clock) -
             )
         with conn:
             conn.execute(
-                "UPDATE ai_chat_messages SET text = ?, choices = ? WHERE id = ?",
-                (reply, json.dumps(choices, ensure_ascii=False), mid),
+                "UPDATE ai_chat_messages SET text = ?, choices = ?, proposal = ? WHERE id = ?",
+                (
+                    reply,
+                    json.dumps(choices, ensure_ascii=False),
+                    json.dumps(meta, ensure_ascii=False) if meta else "",
+                    mid,
+                ),
             )
         if session and not chat.session_ref:
             chat.session_ref = str(session)
@@ -519,6 +578,18 @@ def apply_stage(
 ) -> int | None:
     """今の段階の欄を保存する（営業の設定は版として残る）。新しい版の番号を返す。"""
     keys = STAGES[min(chat.stage, len(STAGES) - 1)][1]
+    return apply_fields(conn, chat, keys, profile_dir, strategy_dir, clock)
+
+
+def apply_fields(
+    conn: sqlite3.Connection,
+    chat: Chat,
+    keys: tuple[str, ...] | list[str],
+    profile_dir: Path,
+    strategy_dir: Path,
+    clock: Clock = system_clock,
+) -> int | None:
+    """指定した欄を保存する（営業の設定は版として残る）。新しい版の番号を返す。"""
     version: int | None = None
     strategy_keys = [k for k in keys if k not in ("template", "signature")]
     if strategy_keys:
@@ -537,8 +608,12 @@ def apply_stage(
                 form[f.key] = str(v or "")
         for k in strategy_keys:
             value = chat.draft.get(k, "")
+            if not str(value).strip() and k != "regions":
+                continue  # 空のときは、今の内容のまま（実績がまだない、など）
             if k == "regions":
                 form[k] = _regions(value)
+            elif k == "categories":
+                form[k] = normalize_categories(value)
             elif k == "instagram":
                 form[k] = _instagram_rule(value)
             else:
@@ -563,6 +638,256 @@ def apply_stage(
     for k in keys:
         chat.status[k] = "saved"
     _save(conn, chat, clock)
+    return version
+
+
+# ---- まとめ（AI の案を、会話の中で確かめて保存する）------------------------------------------
+
+#: 段階を進めたときに、AI に続きを頼む言葉（画面には出さない）
+NEXT_REQUEST = (
+    "（「{done}」を保存しました。続けて「{next}」について、"
+    "さきほどまでの話から分かることで案を出し、足りないことを聞いてください）"
+)
+DONE_NOTE = "営業の設定がそろいました。変更の履歴に残っているので、いつでも戻せます。"
+
+
+def normalize_categories(value: str) -> str:
+    """区分を「名前: 表示名」の形にそろえる。
+
+    名前がない行には c1・c2… を付ける（利用者には見せない）。「A / B」は2つに分ける。
+    """
+    used: set[str] = set()
+    rows: list[tuple[str | None, str]] = []
+    for line in re.split(r"\s*[/／]\s*|\n", value):
+        line = line.strip().lstrip("-・*").strip()
+        if not line:
+            continue
+        name, sep, label = line.partition(":")
+        if not sep:
+            name, sep, label = line.partition("：")
+        if sep and re.fullmatch(r"[a-z][a-z0-9_]{0,30}", name.strip()) and name.strip() != "unset":
+            used.add(name.strip())
+            rows.append((name.strip(), label.strip()))
+        else:
+            rows.append((None, line))
+    out, n = [], 0
+    for name, label in rows:
+        if name is None:
+            n += 1
+            while f"c{n}" in used:
+                n += 1
+            name = f"c{n}"
+            used.add(name)
+        out.append(f"{name}: {label}")
+    return "\n".join(out)
+
+
+def display_value(key: str, value: str) -> str:
+    """画面に出す形。区分は「school: 表示名」の内部の名前を隠して、表示名だけにする。"""
+    if key != "categories":
+        return value
+    lines = []
+    for line in value.splitlines():
+        name, sep, label = line.partition(":")
+        if not sep:
+            name, sep, label = line.partition("：")
+        lines.append(
+            label.strip() if sep and re.fullmatch(r"\s*[a-z][a-z0-9_]*\s*", name) else line
+        )
+    return "\n".join(lines)
+
+
+def _meta(m: dict[str, Any]) -> dict[str, dict[str, str]]:
+    raw = m.get("proposal") or ""
+    try:
+        meta = json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def pending_keys(chat: Chat) -> list[str]:
+    """まだ保存していない欄（AI の案と、人が直したもの）。段階の順。"""
+    return [k for _name, keys in STAGES for k in keys if chat.status.get(k) in ("ai", "edited")]
+
+
+def with_cards(chat: Chat, msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """会話に、まとめ（card）を付ける。
+
+    まとめは1つだけで、いちばん新しい AI の返事に付く。中身は、まだ保存していない欄すべて
+    （どの返事で出た案でも）。欄ごとの出どころと理由は、その欄をいちばん新しく出した返事のもの。
+    """
+    info: dict[str, dict[str, str]] = {}
+    last_ai = None
+    for m in msgs:
+        meta = _meta(m)
+        for k, v in meta.items():
+            if k in FIELDS and isinstance(v, dict):
+                info[k] = {"from": str(v.get("from", "ai")), "why": str(v.get("why", ""))}
+        m["card"] = None
+        if m["role"] == "ai" and m.get("text"):
+            last_ai = m
+    keys = pending_keys(chat)
+    if last_ai is not None and keys:
+        rows = [
+            {
+                "key": k,
+                "name": FIELDS[k][0],
+                "value": chat.draft.get(k, ""),
+                "shown": display_value(k, chat.draft.get(k, "")),
+                "status": chat.status.get(k, "ai"),
+                "from": info.get(k, {}).get("from", "ai"),
+                "why": info.get(k, {}).get("why", ""),
+            }
+            for k in keys
+        ]
+        title = "・".join(name for name, ks in STAGES if any(k in ks for k in keys))
+        last_ai["card"] = {"rows": rows, "title": title, "mail": "template" in keys}
+    return msgs
+
+
+def sections(chat: Chat) -> list[dict[str, Any]]:
+    """段階ごとの状態（画面の上と、右の「決まったこと」に出す）。
+
+    draft：AI の案や直した欄があって、まだ保存していない / saved：済んだ / todo：まだ
+    """
+    done = chat_done(chat)
+    out = []
+    for i, (name, keys) in enumerate(STAGES):
+        filled = [k for k in keys if str(chat.draft.get(k, "")).strip()]
+        items = [
+            (FIELDS[k][0], display_value(k, str(chat.draft.get(k, "")).strip())) for k in filled
+        ]
+        fields = [
+            {
+                "key": k,
+                "name": FIELDS[k][0],
+                "value": str(chat.draft.get(k, "")).strip(),
+                "shown": display_value(k, str(chat.draft.get(k, "")).strip()),
+                "status": chat.status.get(k, "saved"),
+            }
+            for k in keys
+        ]
+        if any(chat.status.get(k) in ("ai", "edited") for k in keys):
+            state = "draft"
+        elif items and (i < chat.stage or done):
+            state = "saved"
+        else:
+            state = "todo"
+        out.append(
+            {
+                "index": i,
+                "name": name,
+                "state": state,
+                "now": i == chat.stage and not done,
+                "values": items,
+                "fields": fields,
+            }
+        )
+    return out
+
+
+def chat_done(chat: Chat) -> bool:
+    return chat.status.get("_done") == "1"
+
+
+def save_card(
+    conn: sqlite3.Connection,
+    runner: airun.Runner,
+    chat: Chat,
+    profile_dir: Path,
+    strategy_dir: Path,
+    clock: Clock = system_clock,
+) -> int | None:
+    """まとめ（まだ保存していない欄すべて）を保存する。今の段階がそろったら、次の段階に進み、
+    AI に続きを頼む。"""
+    if pending_run(conn, chat.id):
+        raise StateError("ai_busy", "AI が考えています。答えが出てから押してください")
+    keys = pending_keys(chat)
+    if not keys:
+        raise ValidationError("no_card", "保存できるまとめがありません")
+    names = "・".join(name for name, ks in STAGES if any(k in ks for k in keys))
+    version = apply_fields(conn, chat, keys, profile_dir, strategy_dir, clock)
+    add_message(
+        conn,
+        chat.id,
+        "saved",
+        f"{names}を保存しました" + (f"（営業の設定 v{version}）" if version else ""),
+        clock=clock,
+    )
+    stage_keys = STAGES[min(chat.stage, len(STAGES) - 1)][1]
+    if any(chat.status.get(k) in ("ai", "edited") for k in stage_keys):
+        return version
+    done_name = STAGES[chat.stage][0]
+    if chat.stage < len(STAGES) - 1:
+        chat.stage += 1
+        _save(conn, chat, clock)
+        nxt = STAGES[chat.stage][0]
+        request = (
+            DRAFT_REQUEST
+            if chat.stage == MAIL_STAGE
+            else NEXT_REQUEST.format(done=done_name, next=nxt)
+        )
+        say(conn, runner, chat, request, clock, show=False)
+    elif not chat_done(chat):
+        chat.status["_done"] = "1"
+        _save(conn, chat, clock)
+        add_message(conn, chat.id, "done", DONE_NOTE, clock=clock)
+    return version
+
+
+def revise_mail(
+    conn: sqlite3.Connection,
+    runner: airun.Runner,
+    chat: Chat,
+    strategy_dir: Path,
+    clock: Clock = system_clock,
+) -> None:
+    """「文面の型」の画面から、AI と相談して文面を直す。今の文面の型を読み直して、AI に案を頼む。"""
+    if pending_run(conn, chat.id):
+        return
+    current = current_values(conn, strategy_dir)
+    for k in ("template", "signature"):
+        if chat.status.get(k, "saved") == "saved":
+            chat.draft[k] = current.get(k, "")
+    chat.stage = MAIL_STAGE
+    _save(conn, chat, clock)
+    say(conn, runner, chat, REVISE_REQUEST, clock, show=False)
+
+
+def fix_field(
+    conn: sqlite3.Connection,
+    chat: Chat,
+    key: str,
+    value: str,
+    profile_dir: Path,
+    strategy_dir: Path,
+    clock: Clock = system_clock,
+) -> int | None:
+    """「決まったこと」から1つの欄を直して、すぐ保存する（版として残る）。
+
+    次の会話で AI に伝わる。
+    """
+    if key not in FIELDS:
+        raise ValidationError("unknown_field", "直せない欄です")
+    value = value.replace("\r\n", "\n").strip()[:5000]
+    if chat.draft.get(key, "") == value and chat.status.get(key) == "saved":
+        return None
+    old = (chat.draft.get(key, ""), chat.status.get(key, "saved"))
+    chat.draft[key] = value
+    try:
+        version = apply_fields(conn, chat, [key], profile_dir, strategy_dir, clock)
+    except Exception:
+        chat.draft[key], chat.status[key] = old
+        _save(conn, chat, clock)
+        raise
+    add_message(
+        conn,
+        chat.id,
+        "note",
+        f"あなたが「{FIELDS[key][0]}」を直しました（保存しました。AI にも伝えます）",
+        clock=clock,
+    )
     return version
 
 

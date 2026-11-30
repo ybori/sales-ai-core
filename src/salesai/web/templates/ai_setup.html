@@ -1,8 +1,7 @@
 {% extends "base.html" %}
-{% block title %}AI と決める営業の設定{% endblock %}
+{% block title %}AI と話して決める{% endblock %}
 {% block main %}
-<div class="page-head"><h2>営業の設定</h2><a class="btn small" href="/strategy/ai?new=1">最初からやり直す</a></div>
+<div class="page-head"><h2>営業の設定</h2></div>
 {% include "_strategy_tabs.html" %}
-<p class="lead">{{ ai_label }} と会話しながら、自社のこと・狙う相手・文面と署名を決めます。AI の案は右に入ります。右の欄は直接直せて、直した内容は次に話しかけたときに AI に伝わります。「反映する」を押すまで保存されません。</p>
 {% include "_ai_setup.html" %}
 {% endblock %}

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}文面の型{% endblock %}
 {% block main %}
-<div class="page-head"><h2>営業の設定</h2><a class="btn small" href="/templates?new=1">新しい型を追加</a></div>
+<div class="page-head"><h2>営業の設定</h2><div class="actions"><a class="btn small primary" href="/strategy/ai?focus=mail">AI と相談して直す</a><a class="btn small" href="/templates?new=1">新しい型を追加</a></div></div>
 {% include "_strategy_tabs.html" %}
 <p class="lead">AI が下書きを作るときに沿う、メール本文の型です。AI は型に沿いながら、相手ごとに内容を書き分けます。保存すると、前の内容は「変更の履歴」に残ります。</p>
 <div class="templates-layout">

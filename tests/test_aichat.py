@@ -137,26 +137,144 @@ def test_parse_reply_and_guards(home: Paths, conn: sqlite3.Connection) -> None:
 
 
 def test_web_flow(home: Paths, conn: sqlite3.Connection, fake: Path) -> None:
+    """AI と話すだけで決める：まとめを確かめて保存すると、AI が次の話に自分で進む。"""
+    from .conftest import set_sender
+
+    set_sender(conn)
     client = TestClient(create_app(home, token="t"))
     r = client.get("/strategy/ai", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"].startswith("/settings")  # 未接続
     settings.set_value(conn, "ai_tool", "codex")
     page = client.get("/strategy/ai")
     assert page.status_code == 200 and "自社のこと" in page.text and "サイトがない" in page.text
+    assert "思いつくままに" in page.text and "決まったこと" in page.text
     chat = aichat.latest_chat(conn)
     assert chat is not None
     h = {"X-CSRF-Token": "t"}
-    part = client.post(f"/strategy/ai/{chat.id}/say", data={"text": "サイトがない"}, headers=h)
-    assert "考えています" in part.text
-    client.app.state.ai_runner.wait(20)  # type: ignore[attr-defined]
-    part = client.get(f"/strategy/ai/{chat.id}/part")
-    assert "AI の案" in part.text and "中小企業向けの研修" in part.text
+    runner = client.app.state.ai_runner  # type: ignore[attr-defined]
+    client.post(f"/strategy/ai/{chat.id}/say", data={"text": "研修 中小企業向け"}, headers=h)
+    runner.wait(20)
+    part = client.get(f"/strategy/ai/{chat.id}/part").text
+    # まとめ：出どころ（あなたの言葉・AI が補った・確かめてほしい）と理由が付く
+    assert "中小企業向けの研修をしています。" in part and "AI のまとめ" in part
+    assert "AI が補った" in part and "ひとことを文章にしました" in part
+    assert "あなたの言葉" in part and "確かめてほしい" in part
+    assert "これでいい（保存する）" in part
+    # その場で直す → 「あなたが直した」になり、AI にも伝わる
     part = client.post(
-        f"/strategy/ai/{chat.id}/field", data={"key": "results", "value": "実績なし"}, headers=h
-    )
-    assert "あなたが直した" in part.text and "AI にも伝えます" in part.text
-    part = client.post(f"/strategy/ai/{chat.id}/apply", headers=h)
-    assert "反映しました" in part.text
-    part = client.post(f"/strategy/ai/{chat.id}/stage", data={"stage": "1"}, headers=h)
-    assert "営業したい相手" in part.text
+        f"/strategy/ai/{chat.id}/field", data={"key": "results", "value": "年間120社"}, headers=h
+    ).text
+    assert "あなたが直した" in part and "AI にも伝えます" in part
+    # 保存する → 版になり、AI が次の「狙う相手」に自分で進む（頼んだ言葉は会話に出さない）
+    v0 = strategy.current_version(conn)
+    part = client.post(f"/strategy/ai/{chat.id}/save", headers=h).text
+    assert "保存しました（営業の設定 v" in part and strategy.current_version(conn) == v0 + 1
+    assert "年間120社" in (home.strategy / "messaging.md").read_text("utf-8")
+    assert "続けて「狙う相手」" not in part
+    runner.wait(20)
+    part = client.get(f"/strategy/ai/{chat.id}/part").text
+    assert "自社のことを保存しました" in part
+    assert "新卒の採用ページがある" in part  # 狙う相手のまとめ
+    prompt = [json.loads(x) for x in fake.read_text("utf-8").splitlines() if '"prompt"' in x][-1]
+    assert "続けて「狙う相手」" in prompt["prompt"]
+    # 保存するものがないときは断る（狙う相手の案を保存してから、もう一度）
+    client.post(f"/strategy/ai/{chat.id}/save", headers=h)
+    runner.wait(20)
+    while aichat.pending_keys(aichat.get_chat(conn, chat.id)):
+        client.post(f"/strategy/ai/{chat.id}/save", headers=h)
+        runner.wait(20)
+    again = client.post(f"/strategy/ai/{chat.id}/save", headers=h)
+    assert "保存できるまとめがありません" in again.text
     assert client.get("/strategy/ai/9999/part").status_code == 404
+    # 営業の設定のメニューは、AI と話して決める画面へ
+    assert 'href="/strategy/ai" class="on"' in client.get("/strategy/ai").text
+
+
+def test_one_summary_holds_every_unsaved_item(
+    home: Paths, conn: sqlite3.Connection, fake: Path
+) -> None:
+    """まとめは1つだけ。どの返事で出た案でも、まだ保存していない欄はすべて最新のまとめに入る。"""
+    chat = aichat.start_chat(conn, "claude", home.strategy)
+    for text in (
+        '一つ目\n<<<提案\n{"business": {"value": "A", "from": "ai", "why": "x"},'
+        ' "categories": {"value": "飲食店 / 美容室", "from": "you"}}\n提案>>>',
+        '二つ目\n<<<提案\n{"results": {"value": "8社", "from": "you"}}\n提案>>>',
+    ):
+        mid = aichat.add_message(conn, chat.id, "ai", "")
+        reply, prop, _ch, meta = aichat.parse_reply_meta(text)
+        conn.execute(
+            "UPDATE ai_chat_messages SET text = ?, proposal = ? WHERE id = ?",
+            (reply, json.dumps(meta), mid),
+        )
+        for k, v in prop.items():
+            chat.draft[k], chat.status[k] = v, "ai"
+        conn.commit()
+    msgs = aichat.with_cards(chat, aichat.messages(conn, chat.id))
+    cards = [m["card"] for m in msgs if m.get("card")]
+    assert len(cards) == 1 and msgs[-1]["card"] is cards[0]
+    rows = {r["key"]: r for r in cards[0]["rows"]}
+    assert set(rows) == {"business", "results", "categories"}
+    assert rows["business"]["why"] == "x" and rows["results"]["from"] == "you"
+    assert rows["categories"]["shown"] == "飲食店 / 美容室"
+    assert cards[0]["title"] == "自社のこと・狙う相手"
+    # 保存すると、名前のない区分には内部の名前が付き、検査に通る
+    runner = airun.Runner(home.db, home.home)
+    aichat.save_card(conn, runner, chat, home.profile, home.strategy)
+    runner.wait(20)
+    cats = strategy.categories(home.strategy)
+    assert cats["c1"] == "飲食店" and cats["c2"] == "美容室" and "school" not in cats
+    assert aichat.pending_keys(chat) == [] and chat.stage == 1
+    saved = [m for m in aichat.messages(conn, chat.id) if m["role"] == "saved"]
+    assert saved and "自社のこと・狙う相手を保存しました" in saved[0]["text"]
+    with pytest.raises(ValidationError):
+        aichat.save_card(conn, runner, chat, home.profile, home.strategy)  # もう保存するものがない
+    assert aichat.parse_reply_meta('x<<<提案\n{"regions": "全国"}\n提案>>>')[3] == {
+        "regions": {"from": "ai", "why": ""}
+    }
+
+
+def test_mail_is_drafted_from_target_and_improved_by_talking(
+    home: Paths, conn: sqlite3.Connection, fake: Path
+) -> None:
+    """文面：AI の案を会話で直し、自分でも直せる。文面の型の画面からも相談できる。"""
+    from .test_navigation import _ready
+
+    _ready(conn)  # 送信者情報・送信アドレス・AI ツール（claude）
+    client = TestClient(create_app(home, token="t"))
+    runner = client.app.state.ai_runner  # type: ignore[attr-defined]
+    h = {"X-CSRF-Token": "t"}
+    # 文面の型の画面から「AI と相談して直す」→ 文面の段階で、AI に案を頼む（頼んだ言葉は出さない）
+    assert "/strategy/ai?focus=mail" in client.get("/templates").text
+    r = client.get("/strategy/ai?focus=mail", follow_redirects=False)
+    assert r.headers["location"] == "/strategy/ai"
+    runner.wait(20)
+    chat = aichat.latest_chat(conn)
+    assert chat is not None and chat.stage == aichat.MAIL_STAGE
+    prompt = [json.loads(x) for x in fake.read_text("utf-8").splitlines() if '"prompt"' in x][-1]
+    assert "もっと良くしたい" in prompt["prompt"] and "今の段階：文面と署名" in prompt["prompt"]
+    page = client.get("/strategy/ai").text
+    assert "送られるメールの見本" in page and "研修のご案内です。" in page
+    assert "もっと短く" in page and "もっと良くしたい" not in page  # 直すための言葉のボタン
+    # 会話で直す → まとめの「文面の型」が新しい案になる（署名はそのまま、まとめは1つ）
+    client.post(f"/strategy/ai/{chat.id}/say", data={"text": "もっと短く"}, headers=h)
+    runner.wait(20)
+    page = client.get(f"/strategy/ai/{chat.id}/part").text
+    assert "短いご案内です。" in page and "本文を半分にしました" in page
+    assert "研修のご案内です。" not in page and "研修事業部" in page
+    assert page.count("これでいい（保存する）") == 1
+    # 保存すると、文面の型が書き換わり、そろったら「そろいました」は1回だけ出る
+    client.post(f"/strategy/ai/{chat.id}/save", headers=h)
+    assert strategy.list_templates(home.strategy)[0].body.startswith(
+        "{{company}} ご担当者様\n\n短いご案内です。"
+    )
+    done = [m for m in aichat.messages(conn, chat.id) if m["role"] == "done"]
+    assert len(done) <= 1
+    # 自分で直す（決まったことから直して保存）
+    chat = aichat.get_chat(conn, chat.id)
+    r = client.post(
+        f"/strategy/ai/{chat.id}/fix",
+        data={"key": "template", "value": "{{company}} 様\n\n自分で直した本文です。"},
+        headers=h,
+    )
+    assert "直して保存しました" in r.text
+    assert "自分で直した本文です。" in strategy.list_templates(home.strategy)[0].body
