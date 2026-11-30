@@ -5,6 +5,8 @@ const $ = (id) => document.getElementById(id);
 
 let steps = [];
 let current = null;
+// アプリを更新したあとの、本体の入れ替え中か（終わったら、そのまま管理画面を開く）
+let updating = false;
 
 function boot(title, message, isError) {
   $("setup").hidden = true;
@@ -83,8 +85,23 @@ function failed(message) {
   $("setup-error").hidden = false;
   $("setup-error").textContent = message;
   $("log-box").open = true;
+  $("start").hidden = false;
   $("start").disabled = false;
   $("start").textContent = "もう一度試す";
+  // 入れ替えが止まっても、前の版のまま使えることが多い
+  $("open-anyway").hidden = !updating;
+}
+
+async function runUpdate(st) {
+  updating = true;
+  showSetup(st);
+  $("setup-title").textContent = `新しい版（v${st.update_to}）に入れ替えています`;
+  $("setup-intro").textContent =
+    "アプリを更新したので、営業AI の中身も新しい版にします。データ・営業の設定・パスワードはそのまま残ります。数分お待ちください。";
+  $("setup-where").hidden = true;
+  $("setup-night").hidden = true;
+  $("start").hidden = true;
+  await startSetup();
 }
 
 listen("setup", ({ payload }) => {
@@ -97,6 +114,11 @@ listen("setup", ({ payload }) => {
     current = null;
     document.querySelectorAll("#steps li").forEach((li) => (li.className = "done"));
     $("start").hidden = true;
+    if (updating) {
+      updating = false;
+      openAdmin();
+      return;
+    }
     $("open").hidden = false;
   } else if (payload.kind === "failed") {
     failed(payload.message);
@@ -107,7 +129,9 @@ async function start() {
   const st = await invoke("app_status");
   $("version").textContent = "v" + st.version;
   $("where").textContent = st.workspace || "（ホームのフォルダが見つかりません）";
-  if (st.ready) {
+  if (st.ready && st.update_to) {
+    await runUpdate(st);
+  } else if (st.ready) {
     await openAdmin();
   } else {
     showSetup(st);
@@ -117,4 +141,5 @@ async function start() {
 $("retry").addEventListener("click", start);
 $("start").addEventListener("click", startSetup);
 $("open").addEventListener("click", openAdmin);
+$("open-anyway").addEventListener("click", openAdmin);
 start();

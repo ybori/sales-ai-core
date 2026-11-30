@@ -109,6 +109,67 @@ pub fn extract(zip_path: &Path, ws: &Path) -> Result<Vec<String>, String> {
     Ok(installed)
 }
 
+fn installed_record(ws: &Path) -> Option<serde_json::Value> {
+    let text = fs::read_to_string(ws.join(".tools").join("installed-files.json")).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// 作業フォルダに入っている本体の版（`.tools/installed-files.json`。夜の自動更新も同じものを書く）。
+pub fn installed_version(ws: &Path) -> Option<String> {
+    installed_record(ws)?
+        .get("version")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn installed_files(ws: &Path) -> Vec<String> {
+    installed_record(ws)
+        .and_then(|v| v.get("files").cloned())
+        .and_then(|f| serde_json::from_value::<Vec<String>>(f).ok())
+        .unwrap_or_default()
+}
+
+/// 「1.2.3」を比べられる形にする。読めなければ None。
+pub fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
+    let mut it = v.trim().trim_start_matches('v').split('.');
+    let a = it.next()?.parse().ok()?;
+    let b = it.next()?.parse().ok()?;
+    let c = it.next().unwrap_or("0").parse().ok()?;
+    Some((a, b, c))
+}
+
+/// アプリに入っている本体が、作業フォルダのものより新しいか（アプリを更新したあと）。
+/// 夜の自動更新で作業フォルダのほうが新しくなっていれば、古いもので上書きしない。
+pub fn update_needed(bundle: &Path, ws: &Path) -> bool {
+    let Some(new) = version_of(bundle).as_deref().and_then(parse_version) else {
+        return false;
+    };
+    match installed_version(ws).as_deref().and_then(parse_version) {
+        Some(old) => new > old,
+        None => true,
+    }
+}
+
+/// 前の版にあって新しい版にないファイルを消す（利用者の場所と、おかしなパスには触れない）。
+fn remove_stale(ws: &Path, old: &[String], new: &[String]) -> usize {
+    let keep: std::collections::HashSet<&String> = new.iter().collect();
+    let mut removed = 0;
+    for rel in old.iter().filter(|r| !keep.contains(r)) {
+        let path = Path::new(rel);
+        if path
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+            || is_protected(path)
+        {
+            continue;
+        }
+        if fs::remove_file(ws.join(path)).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// 入れたファイルの一覧を残す（更新で、新しい版にないファイルを消すのに使う）。
 pub fn write_installed(ws: &Path, version: &str, files: &[String]) -> io::Result<()> {
     let dir = ws.join(".tools");
@@ -137,9 +198,10 @@ pub fn find_bundle(resource_dir: Option<&Path>) -> Option<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| version_of(p).is_some())
+        .filter(|p| version_of(p).as_deref().and_then(parse_version).is_some())
         .collect();
-    found.sort();
+    // 版の数で比べる（名前の順だと 0.2.10 が 0.2.9 より前になる）
+    found.sort_by_key(|p| version_of(p).as_deref().and_then(parse_version));
     found.pop()
 }
 
@@ -181,7 +243,9 @@ pub fn run(bundle: &Path, ws: &Path, emit: &(dyn Fn(Event) + Sync)) -> Result<()
     emit(Event::Step {
         id: "extract".into(),
     });
+    let old_files = installed_files(ws);
     let files = extract(bundle, ws)?;
+    remove_stale(ws, &old_files, &files);
     let version = version_of(bundle).unwrap_or_default();
     write_installed(ws, &version, &files).map_err(|e| format!("一覧を書けませんでした: {e}"))?;
     emit(Event::Line {
@@ -251,6 +315,44 @@ mod tests {
     }
 
     #[test]
+    fn update_is_needed_only_when_the_app_is_newer() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        let bundle = dir.path().join("salesai-0.2.3.zip");
+        assert!(update_needed(&bundle, &ws)); // 記録がない（前の仕組みで入れた）
+        write_installed(&ws, "0.2.2", &[]).unwrap();
+        assert!(update_needed(&bundle, &ws));
+        write_installed(&ws, "0.2.3", &[]).unwrap();
+        assert!(!update_needed(&bundle, &ws));
+        write_installed(&ws, "0.2.10", &[]).unwrap(); // 夜の自動更新で、もっと新しい
+        assert!(!update_needed(&bundle, &ws));
+        assert_eq!(parse_version("v1.2"), Some((1, 2, 0)));
+        assert_eq!(parse_version("x"), None);
+        assert_eq!(installed_version(&ws).as_deref(), Some("0.2.10"));
+    }
+
+    #[test]
+    fn stale_files_are_removed_but_not_user_places() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        for rel in ["src/old.py", "src/keep.py", "data/salesai.db"] {
+            let p = ws.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, "x").unwrap();
+        }
+        let old = vec![
+            "src/old.py".to_string(),
+            "src/keep.py".to_string(),
+            "data/salesai.db".to_string(),
+            "../outside.txt".to_string(),
+        ];
+        let removed = remove_stale(ws, &old, &["src/keep.py".to_string()]);
+        assert_eq!(removed, 1);
+        assert!(!ws.join("src/old.py").exists() && ws.join("src/keep.py").exists());
+        assert!(ws.join("data/salesai.db").exists());
+    }
+
+    #[test]
     fn extracts_program_but_not_user_places() {
         let dir = tempfile::tempdir().unwrap();
         let zip_path = dir.path().join("salesai-0.2.0.zip");
@@ -317,6 +419,13 @@ mod tests {
             assert_eq!(
                 find_bundle(Some(dir.path())),
                 Some(res.join("salesai-0.1.0.zip"))
+            );
+            // 版の数で比べる（名前の順ではない）
+            fs::write(res.join("salesai-0.1.9.zip"), "").unwrap();
+            fs::write(res.join("salesai-0.1.10.zip"), "").unwrap();
+            assert_eq!(
+                find_bundle(Some(dir.path())),
+                Some(res.join("salesai-0.1.10.zip"))
             );
         }
         assert_eq!(

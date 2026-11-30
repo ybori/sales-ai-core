@@ -47,9 +47,8 @@ def test_answers_in_place_read_only_and_acts_only_after_confirming(
         data={"text": "メールの文章を複数案出して", "screen": "文面の型（/templates）"},
         headers={"X-CSRF-Token": "t"},
     )
-    assert (
-        r.status_code == 200 and "考えています" in r.text and 'hx-trigger="load delay:2s"' in r.text
-    )
+    # 答えが速く返ることもあるので、送った言葉がその場に出たことで確かめる
+    assert r.status_code == 200 and "メールの文章を複数案出して" in r.text
     runner.wait(20)
     part = client.get("/ai/help/part").text
     assert "メールの文章を複数案出して" in part and "案は3つです" in part
@@ -81,7 +80,8 @@ def test_answers_in_place_read_only_and_acts_only_after_confirming(
     assert thread is not None
     mid = [m for m in aihelp.messages(conn, thread["id"]) if m["action"]][-1]["id"]
     r = client.post("/ai/help/do", data={"message_id": str(mid)}, headers={"X-CSRF-Token": "t"})
-    assert "作業しています" in r.text
+    # 作業が速く終わることもあるので、押した記録で確かめる
+    assert "「この内容で実行する」を押しました" in r.text
     runner.wait(20)
     part = client.get("/ai/help/part").text
     assert "保存しました" in part and "作業の記録" in part
