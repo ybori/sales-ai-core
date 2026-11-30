@@ -43,20 +43,33 @@ struct Status {
     has_bundle: bool,
     steps: Vec<(&'static str, &'static str)>,
     os: &'static str,
+    /// アプリを更新したあとで、作業フォルダの本体を入れ替える必要があれば、その前後の版
+    update_from: Option<String>,
+    update_to: Option<String>,
 }
 
 /// 同梱の画面が、今の状態（作業フォルダ・準備の済み具合）を知るための操作。
 #[tauri::command]
 fn app_status(app: AppHandle, state: State<'_, AppState>) -> Status {
     let ready = state.workspace.as_deref().is_some_and(workspace::is_ready);
+    let bundle = setup::find_bundle(app.path().resource_dir().ok().as_deref());
+    let (update_from, update_to) = match (ready, &bundle, state.workspace.as_deref()) {
+        (true, Some(b), Some(ws)) if setup::update_needed(b, ws) => (
+            setup::installed_version(ws).or_else(|| Some("前の版".into())),
+            setup::version_of(b),
+        ),
+        _ => (None, None),
+    };
     Status {
         version: app.package_info().version.to_string(),
         workspace: state.workspace.as_ref().map(|p| p.display().to_string()),
         ready,
         port: *state.port.lock().unwrap(),
-        has_bundle: setup::find_bundle(app.path().resource_dir().ok().as_deref()).is_some(),
+        has_bundle: bundle.is_some(),
         steps: setup::STEPS.to_vec(),
         os: std::env::consts::OS,
+        update_from,
+        update_to,
     }
 }
 

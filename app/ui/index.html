@@ -17,23 +17,24 @@
   </section>
 
   <section id="setup" hidden>
-    <h1>初回の準備</h1>
-    <p class="muted">営業AI を使える状態にします。インターネットにつないだまま、10分ほどお待ちください。</p>
+    <h1 id="setup-title">初回の準備</h1>
+    <p id="setup-intro" class="muted">営業AI を使える状態にします。インターネットにつないだまま、10分ほどお待ちください。</p>
     <ol id="steps" class="steps"></ol>
     <p id="setup-error" class="error" role="alert" hidden></p>
     <div class="row">
       <button id="start" type="button" class="primary">準備を始める</button>
       <button id="open" type="button" class="primary" hidden>営業AI を開く</button>
+      <button id="open-anyway" type="button" hidden>このまま開く</button>
     </div>
     <details id="log-box"><summary>作業の記録</summary><pre id="log" class="log"></pre></details>
 
-    <div class="box">
+    <div class="box" id="setup-where">
       <h2>保存する場所</h2>
       <p><strong id="where">—</strong></p>
       <p class="muted small">本体・データ・営業ロジックは、すべてこのフォルダの中に置きます。PC のほかの場所や、PATH・シェルの設定は変えません。
         パスワードだけは OS のキーチェーンに保存します。使わなくなったら、メニューの「アンインストール」で元に戻せます。</p>
     </div>
-    <div class="box">
+    <div class="box" id="setup-night">
       <h2>夜に動かすための設定</h2>
       <p class="muted small">営業AI は毎晩、リスト集めと文面作りを行います。夜も PC の電源を入れたままにし、
         電源につないでいるときはスリープしないように設定してください。アプリの窓を閉じても、裏で動き続けます。</p>
