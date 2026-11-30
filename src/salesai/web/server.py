@@ -672,6 +672,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             "preview": aichat.mail_preview(conn, chat),
             "status_labels": aichat.STATUS_LABELS,
             "ai_label": aitools.LABELS.get(chat.tool, ""),
+            "mail_chips": aichat.MAIL_CHIPS,
         }
 
     def aiset_view(
@@ -689,16 +690,25 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
 
     @app.get("/strategy/ai", response_class=HTMLResponse)
     def aiset_page(
-        request: Request, new: int = 0, conn: sqlite3.Connection = Depends(get_conn)
+        request: Request,
+        new: int = 0,
+        focus: str = "",
+        conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
         chat = None if new else aichat.latest_chat(conn)
-        if chat is None:
+        tool = settings_mod.get(conn, "ai_tool")
+        if chat is None or (chat.tool != tool and tool):
             try:
-                chat = aichat.start_chat(
-                    conn, settings_mod.get(conn, "ai_tool"), paths.strategy, clock
-                )
+                chat = aichat.start_chat(conn, tool, paths.strategy, clock)
             except SalesAIError as e:
                 return flash_redirect("/settings#ai-tool", error=_error_text(e))
+        if focus == "mail":
+            # 「文面の型」の画面から：今の文面を AI と相談して直す
+            try:
+                aichat.revise_mail(conn, runner, chat, paths.strategy, clock)
+            except SalesAIError as e:
+                return flash_redirect("/templates", error=_error_text(e))
+            return RedirectResponse("/strategy/ai", status_code=303)
         return render(request, "ai_setup.html", conn, **aiset_context(conn, chat))
 
     def chat_or_404(conn: sqlite3.Connection, chat_id: int) -> aichat.Chat:
@@ -743,15 +753,9 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     async def aiset_save(
         request: Request, chat_id: int, conn: sqlite3.Connection = Depends(get_conn)
     ) -> Response:
-        form = await request.form()
         chat = chat_or_404(conn, chat_id)
         try:
-            mid = int(str(form.get("message_id", "0")) or 0)
-            version = aichat.save_card(
-                conn, runner, chat, mid, paths.profile, paths.strategy, clock
-            )
-        except ValueError:
-            return aiset_view(request, conn, chat, error="保存できるまとめがありません")
+            version = aichat.save_card(conn, runner, chat, paths.profile, paths.strategy, clock)
         except SalesAIError as e:
             return aiset_view(request, conn, chat, error=_error_text(e))
         done = f"保存しました（営業の設定 v{version}）" if version else "保存しました"

@@ -8,24 +8,25 @@
       {% for m in msgs %}
         {% if m.role == 'hidden' %}
         {% elif m.role == 'note' %}<p class="talk-note">{{ m.text }}</p>
+        {% elif m.role == 'saved' %}<p class="talk-saved">✓ {{ m.text }}</p>
         {% elif m.role == 'user' %}<div class="talk-msg me"><div class="talk-text">{{ m.text }}</div></div>
         {% elif m.role == 'done' %}
         <div class="talk-msg ai"><div class="talk-who"><span class="talk-mark">AI</span>営業AI</div>
           <div class="talk-text">{{ m.text }}</div>
           <div class="talk-chips"><a class="btn primary" href="/home">ホームで、リストを集めてもらう</a><a class="btn" href="/strategy">一覧で確かめる</a></div>
+          {% if loop.last and not pending %}<p class="hint">文面は、このまま話しかけて直せます。</p><div class="talk-chips">
+            {% for ch in mail_chips %}<form hx-post="/strategy/ai/{{ chat.id }}/say" hx-target="#aiset" hx-swap="outerHTML"><input type="hidden" name="text" value="{{ ch }}"><button type="submit" class="chip">{{ ch }}</button></form>{% endfor %}
+          </div>{% endif %}
         </div>
         {% elif m.text %}
         <div class="talk-msg ai">
           <div class="talk-who"><span class="talk-mark">AI</span>営業AI</div>
           <div class="talk-text">{{ m.text }}</div>
           {% set c = m.card %}
-          {% if c and c.saved %}
-          <p class="talk-saved">✓ {{ c.title }}を保存しました</p>
-          {% elif c and c.superseded %}
-          <p class="talk-note">このまとめは、あとの新しいまとめに置き換わりました</p>
-          {% elif c %}
+          {% if c %}
           <div class="sum">
             <div class="sum-head"><strong>{{ c.title }}</strong><span class="hint">AI のまとめ・まだ保存していません</span></div>
+            {% if c.mail and preview %}<div class="sum-mail"><p class="hint">送られるメールの見本（相手は架空の会社。1社ずつ AI が書き分けます）。下の「文面の型」で直すと、見本も変わります</p><pre>{{ preview }}</pre></div>{% endif %}
             {% for r in c.rows %}
             <form class="sum-row" hx-post="/strategy/ai/{{ chat.id }}/field" hx-target="#aiset" hx-swap="outerHTML">
               <input type="hidden" name="key" value="{{ r.key }}">
@@ -45,18 +46,17 @@
               </div>
             </form>
             {% endfor %}
-            {% if c.mail and preview %}<div class="sum-mail"><p class="hint">送られるメールの見本（相手は架空の会社。1社ずつ AI が書き分けます）</p><pre>{{ preview }}</pre></div>{% endif %}
             <div class="sum-foot">
               <form hx-post="/strategy/ai/{{ chat.id }}/save" hx-target="#aiset" hx-swap="outerHTML">
-                <input type="hidden" name="message_id" value="{{ m.id }}">
                 <button type="submit" class="primary" {{ 'disabled' if pending }}>これでいい（保存する）</button>
               </form>
               <button type="button" class="talk-fixby" {{ 'disabled' if pending }}>言葉で直してもらう</button>
             </div>
           </div>
           {% endif %}
-          {% if m.choices and loop.last and not pending %}<div class="talk-chips">
-            {% for ch in m.choices %}<form hx-post="/strategy/ai/{{ chat.id }}/say" hx-target="#aiset" hx-swap="outerHTML"><input type="hidden" name="text" value="{{ ch }}"><button type="submit" class="chip">{{ ch }}</button></form>{% endfor %}
+          {% set chips = m.choices or (mail_chips if c and c.mail else []) %}
+          {% if chips and loop.last and not pending %}<div class="talk-chips">
+            {% for ch in chips %}<form hx-post="/strategy/ai/{{ chat.id }}/say" hx-target="#aiset" hx-swap="outerHTML"><input type="hidden" name="text" value="{{ ch }}"><button type="submit" class="chip">{{ ch }}</button></form>{% endfor %}
           </div>{% endif %}
         </div>
         {% elif m.run_status == 'running' %}

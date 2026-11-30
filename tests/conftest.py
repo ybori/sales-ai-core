@@ -62,6 +62,26 @@ def chromium_path() -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_real_ai_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """テストでは本物の AI ツール（claude・codex）を呼ばない。呼ぶと失敗する代わりのコマンドにする。
+
+    AI ツールを使うテストは、tests/fake/fake_ai.py をこの環境変数で指定し直す。
+    """
+    import json
+    import sys
+
+    from salesai import aitools
+
+    refuse = [
+        sys.executable,
+        "-c",
+        "import sys; sys.exit('テストでは本物の AI ツールを呼びません')",
+    ]
+    for tool in aitools.TOOLS:
+        monkeypatch.setenv(aitools.CMD_ENV.format(tool.upper()), json.dumps(refuse))
+
+
+@pytest.fixture(autouse=True)
 def terms_agreed(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """テストでは利用条件に同意済みとする（同意そのものは tests/test_terms.py で確かめる）。"""
     if request.node.get_closest_marker("real_terms"):

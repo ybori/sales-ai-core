@@ -87,6 +87,14 @@ elif "stream-json" in args or (args[:1] == ["exec"] and "--json" in args):
                 "signals": "新卒の求人を出している",
                 "cutoffs": "上場企業",
             }
+        elif "もっと短く" in prompt.rsplit("利用者の言葉：", 1)[-1]:
+            proposal = {
+                "template": {
+                    "value": "{{company}} ご担当者様\n\n短いご案内です。",
+                    "from": "ai",
+                    "why": "本文を半分にしました",
+                },
+            }
         else:
             proposal = {
                 "template": "{{company}} ご担当者様\n\n研修のご案内です。",
