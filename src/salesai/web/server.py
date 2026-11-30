@@ -281,6 +281,26 @@ HOME_TASKS = {
     "draft": "文面の型に沿って1社ずつ",
     "sheet": "7つのタブを1つのファイルに",
 }
+#: 押したときの確かめ（何が起きるか・どのくらいかかるか）
+HOME_TASK_CONFIRM = {
+    "collect": (
+        "AI がリストを集めます。\n\n"
+        "営業の設定に合う相手を公開の Web で探し、今日の送れる枠に届くまでリストに登録します。"
+        "10〜30分ほどかかり、AI のサブスクの利用量を使います。メールは送りません。\n\n始めますか？"
+    ),
+    "draft": (
+        "AI が文面（下書き）を作ります。\n\n"
+        "送信対象のリードに、文面の型に沿って1社ずつ下書きを作ります。"
+        "数分〜20分ほどかかり、AI のサブスクの利用量を使います。承認するまで送られません。"
+        "\n\n始めますか？"
+    ),
+    "sheet": (
+        "AI がスプレッドシート用のファイル（.xlsx）を作ります。\n\n数分かかります。"
+        "すぐに欲しいときは、「リスト」の「書き出す・取り込む」からも取り出せます"
+        "（AI を使いません）。"
+        "\n\n始めますか？"
+    ),
+}
 
 _URL_RE = re.compile(r"https://[^\s<>\"']+")
 
@@ -582,9 +602,13 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             today_label=_today_label(clock(), settings_mod.get(conn, "timezone")),
             tasks=[(k, v[0]) for k, v in airun.TASKS.items() if k in HOME_TASKS],
             task_notes=HOME_TASKS,
+            task_confirm=HOME_TASK_CONFIRM,
             ai_tool=tool,
             ai_label=aitools.LABELS.get(tool, ""),
-            runs=airun.recent_runs(conn, 5),
+            runs=[
+                {**r, "outcome": airun.outcome(conn, r, iso(clock()))}
+                for r in airun.recent_runs(conn, 5)
+            ],
             running=runner.running,
             routine_on=settings_mod.get(conn, "routine_enabled") == "1",
             schedule_night=settings_mod.get(conn, "schedule_night"),
@@ -863,6 +887,11 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             msgs = aihelp.messages(conn, thread["id"])
             pending = aihelp.pending(conn, thread["id"])
         do_runs = {m["done_run_id"] for m in msgs if m.get("done_run_id")}
+        outcomes = {}
+        for rid in do_runs:
+            run = airun.get_run(conn, int(rid))
+            if run is not None and run["status"] != "running":
+                outcomes[rid] = airun.outcome(conn, run, iso(clock()))
         last_id = aihelp.last_turn_id(conn, thread["id"]) if thread is not None else 0
         return templates.TemplateResponse(
             request,
@@ -872,6 +901,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 "msgs": msgs,
                 "pending": pending,
                 "do_runs": do_runs,
+                "outcomes": outcomes,
                 "last_id": last_id,
                 "error": error,
                 "screen_title": "この画面",
@@ -937,14 +967,20 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     def ai_run_page(
         request: Request, run_id: int, conn: sqlite3.Connection = Depends(get_conn)
     ) -> Response:
-        return render(request, "ai_run.html", conn, run=run_or_404(conn, run_id))
+        run = run_or_404(conn, run_id)
+        return render(
+            request, "ai_run.html", conn, run=run, outcome=airun.outcome(conn, run, iso(clock()))
+        )
 
     @app.get("/ai/runs/{run_id}/part", response_class=HTMLResponse)
     def ai_run_part(
         request: Request, run_id: int, conn: sqlite3.Connection = Depends(get_conn)
     ) -> Response:
+        run = run_or_404(conn, run_id)
         return templates.TemplateResponse(
-            request, "_ai_run.html", {"request": request, "run": run_or_404(conn, run_id)}
+            request,
+            "_ai_run.html",
+            {"request": request, "run": run, "outcome": airun.outcome(conn, run, iso(clock()))},
         )
 
     @app.post("/ai/runs/{run_id}/stop", response_class=HTMLResponse)
@@ -955,8 +991,11 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         if run["status"] == "running":
             runner.stop()
             runner.wait(10)
+        run = run_or_404(conn, run_id)
         return templates.TemplateResponse(
-            request, "_ai_run.html", {"request": request, "run": run_or_404(conn, run_id)}
+            request,
+            "_ai_run.html",
+            {"request": request, "run": run, "outcome": airun.outcome(conn, run, iso(clock()))},
         )
 
     @app.get("/setup", response_class=HTMLResponse)
@@ -1381,6 +1420,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         evaluation: str = "",
         sort: str = "score",
         page: int = 1,
+        since: str = "",
         msg: str = "",
         error: str = "",
         conn: sqlite3.Connection = Depends(get_conn),
@@ -1397,6 +1437,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 category=category or None,
                 client_eval=evaluation or None,
                 sort=sort,
+                since=since[:40] or None,
                 limit=PAGE_SIZE + 1,
                 offset=(page - 1) * PAGE_SIZE,
             )
@@ -1417,6 +1458,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             category=category,
             evaluation=evaluation,
             sort=sort,
+            since=since[:40],
             categories=strategy.categories(paths.strategy),
             evals=leads.CLIENT_EVALS,
             deal_statuses=leads.DEAL_STATUSES,

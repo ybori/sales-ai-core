@@ -57,7 +57,8 @@
           <input type="hidden" name="stage" value="{{ chat.stage + 1 }}">
           <button type="submit" {{ 'disabled' if pending }}>次の段階へ</button>
         </form>
-        {% else %}<a class="btn" href="/strategy">営業の設定を見る</a>{% endif %}
+        {% else %}<a class="btn" href="/strategy">営業の設定を見る</a>
+        {% if not unsaved_keys %}<a class="btn primary" href="/home">ホームで、リストを集めてもらう</a>{% endif %}{% endif %}
       </div>
       {% if unsaved %}<p class="hint">まだ反映していない欄があります。「この内容で反映する」で保存すると、変更の履歴に残ります。</p>{% endif %}
     </aside>

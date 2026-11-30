@@ -716,9 +716,14 @@ def list_leads(
     limit: int = 100,
     offset: int = 0,
     categories: dict[str, str] | None = None,
+    since: str | None = None,
 ) -> list[dict[str, Any]]:
     where: list[str] = []
     params: list[Any] = []
+    if since:
+        # この時刻より後に登録したもの（AI の作業で増えた分を見るため）
+        where.append("l.created_at >= ?")
+        params.append(since)
     if category:
         cats = categories or CATEGORIES
         cat = resolve_category(category, cats)
@@ -766,11 +771,12 @@ def list_leads(
         sql += " WHERE " + " AND ".join(where)
     order = {
         "id": "l.id",
+        "new": "l.id DESC",
         "score": "l.fit_score IS NULL, l.fit_score DESC, l.id",
         "similarity": "l.similarity_score IS NULL, l.similarity_score DESC, l.id",
     }.get(sort)
     if order is None:
-        raise ValidationError("invalid_sort", "sort は id / score / similarity のどれかです")
+        raise ValidationError("invalid_sort", "sort は id / new / score / similarity のどれかです")
     sql += f" ORDER BY {order} LIMIT ? OFFSET ?"
     params += [limit, offset]
     return [dict(r) for r in conn.execute(sql, params)]

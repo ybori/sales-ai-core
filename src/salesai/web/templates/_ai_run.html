@@ -10,8 +10,19 @@
     <p class="hint">始めた時刻 {{ run.started_at|localtime }}{% if run.finished_at %} ・ 終わった時刻 {{ run.finished_at|localtime }}{% endif %}</p>
     {% if run.status == 'running' %}
     <button type="button" class="danger" hx-post="/ai/runs/{{ run.id }}/stop" hx-target="#ai-run" hx-swap="outerHTML">止める</button>
+    {% elif run.status not in ('done', 'stopped') %}
+    <div class="actions"><a class="btn" href="/ai">AI ツールの接続を確かめる</a></div>
     {% endif %}
   </div>
+  {% if outcome and (outcome.links or outcome.summary) %}
+  <div class="panel">
+    <h3>{{ '今のところの結果' if run.status == 'running' else '結果' }}</h3>
+    {% if outcome.summary %}<p>{{ outcome.summary }}</p>{% endif %}
+    {% if outcome.links %}<div class="actions">{% for href, label in outcome.links %}<a class="btn {{ 'primary' if loop.first and run.status != 'running' }}" href="{{ href }}">{{ label }}</a>{% endfor %}</div>{% endif %}
+  </div>
+  {% elif outcome and run.status == 'done' %}
+  <div class="panel"><h3>結果</h3><p class="hint">リスト・下書き・営業の設定に、増えたものや変わったものはありませんでした。下の「AI の報告」を確かめてください。</p></div>
+  {% endif %}
   <div class="panel">
     <h3>作業の記録</h3>
     <p class="hint">会社名・宛先・本文は表示しません。中身は、リスト・承認待ちの画面で確かめてください。</p>
@@ -20,6 +31,6 @@
     </ol>
   </div>
   {% if run.result %}
-  <details class="panel" {{ 'open' if run.task == 'ask' }}><summary>{{ 'AI の答え' if run.task == 'ask' else 'AI の報告を見る' }}</summary><pre class="diff-text" style="white-space:pre-wrap">{{ run.result }}</pre></details>
+  <details class="panel" {{ 'open' if run.task in ('ask', 'ask_do') }}><summary>{{ 'AI の答え' if run.task == 'ask' else 'AI の報告を見る' }}</summary><pre class="diff-text" style="white-space:pre-wrap">{{ run.result }}</pre></details>
   {% endif %}
 </div>

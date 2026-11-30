@@ -11,7 +11,9 @@
           {% elif m.id != last_id %}<p class="hint">前に確かめた作業です（実行するときは、もう一度伝えてください）</p>
           {% elif not pending %}<form hx-post="/ai/help/do" hx-target="#aihelp" hx-swap="outerHTML"><input type="hidden" name="message_id" value="{{ m.id }}"><button type="submit" class="primary">この内容で実行する</button></form>{% endif %}
         </div>{% endif %}
-        {% if m.run_id and m.done_status is none and m.action == '' and m.run_id in do_runs %}<p class="hint"><a href="/ai/runs/{{ m.run_id }}">作業の記録を見る</a></p>{% endif %}
+        {% if m.run_id in do_runs %}<p class="hint aihelp-links">
+          {% for href, label in outcomes.get(m.run_id, {}).get('links', []) %}<a href="{{ href }}">{{ label }}</a><br>{% endfor %}
+          <a href="/ai/runs/{{ m.run_id }}">作業の記録を見る</a></p>{% endif %}
       </div>
       {% elif m.run_status == 'running' %}<div class="bubble ai"><span class="who">AI</span><span class="send-status"><span class="spinner"></span>{{ '作業しています…' if m.run_id in do_runs else '考えています…' }}{% if m.run_last %}（{{ m.run_last }}）{% endif %}</span>
         <button type="button" class="link" hx-post="/ai/help/stop" hx-target="#aihelp" hx-swap="outerHTML">止める</button></div>

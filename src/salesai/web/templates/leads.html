@@ -28,11 +28,13 @@
 <nav class="tabs">
   <a href="/leads?sort={{ sort }}" class="{{ 'on' if not eligibility }}">すべて<span class="count">{{ counts.values()|sum }}</span></a>
   {% for key, label in [('ok','送信対象'),('no_solicit','営業お断り'),('captcha','CAPTCHA'),('no_contact','連絡先なし'),('excluded','手動で除外')] %}
-  <a href="/leads?eligibility={{ key }}&sort={{ sort }}" class="{{ 'on' if eligibility == key }}">{{ label }}<span class="count">{{ counts.get(key, 0) }}</span></a>
+  <a href="/leads?eligibility={{ key }}&sort={{ sort }}{{ '&since=' ~ since|urlencode if since }}" class="{{ 'on' if eligibility == key }}">{{ label }}<span class="count">{{ counts.get(key, 0) }}</span></a>
   {% endfor %}
 </nav>
+{% if since %}<p class="notice">AI の作業で登録したリードだけを表示しています（{{ since|localtime }} から）。<a href="/leads?sort={{ sort }}">すべてを表示する</a></p>{% endif %}
 <form class="panel row" method="get" action="/leads">
   <input type="hidden" name="eligibility" value="{{ eligibility }}">
+  {% if since %}<input type="hidden" name="since" value="{{ since }}">{% endif %}
   <div><label for="f_category">ターゲット区分</label><select id="f_category" name="category" onchange="this.form.submit()"><option value="">すべて</option>
     {% for k, v in categories.items() %}<option value="{{ k }}" {{ 'selected' if category == k }}>{{ v }}</option>{% endfor %}</select></div>
   <div><label for="f_eval">クライアント評価</label><select id="f_eval" name="evaluation" onchange="this.form.submit()"><option value="">すべて</option><option value="none" {{ 'selected' if evaluation == 'none' }}>未評価</option>
@@ -40,6 +42,7 @@
   <div><label for="f_sort">並び順</label><select id="f_sort" name="sort" onchange="this.form.submit()">
     <option value="score" {{ 'selected' if sort == 'score' }}>営業適合スコア順</option>
     <option value="similarity" {{ 'selected' if sort == 'similarity' }}>Instagram 類似度順</option>
+    <option value="new" {{ 'selected' if sort == 'new' }}>新しい順</option>
     <option value="id" {{ 'selected' if sort == 'id' }}>登録順</option></select></div>
   <div><label for="f_q">検索</label><div class="cell-row" style="flex-wrap:nowrap"><input type="search" id="f_q" name="q" value="{{ q }}" placeholder="会社名・ドメイン" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font:inherit;min-height:38px"><button type="submit" class="primary">検索</button></div></div>
 </form>
@@ -88,9 +91,9 @@
 </div>
 {% if page > 1 or has_next %}
 <div class="actions">
-  {% if page > 1 %}<a class="btn" href="/leads?eligibility={{ eligibility }}&category={{ category }}&evaluation={{ evaluation }}&sort={{ sort }}&q={{ q|urlencode }}&page={{ page - 1 }}">← 前へ</a>{% endif %}
+  {% if page > 1 %}<a class="btn" href="/leads?eligibility={{ eligibility }}&category={{ category }}&evaluation={{ evaluation }}&sort={{ sort }}&q={{ q|urlencode }}&since={{ since|urlencode }}&page={{ page - 1 }}">← 前へ</a>{% endif %}
   <span class="hint">{{ page }} ページ目</span>
-  {% if has_next %}<a class="btn" href="/leads?eligibility={{ eligibility }}&category={{ category }}&evaluation={{ evaluation }}&sort={{ sort }}&q={{ q|urlencode }}&page={{ page + 1 }}">次へ →</a>{% endif %}
+  {% if has_next %}<a class="btn" href="/leads?eligibility={{ eligibility }}&category={{ category }}&evaluation={{ evaluation }}&sort={{ sort }}&q={{ q|urlencode }}&since={{ since|urlencode }}&page={{ page + 1 }}">次へ →</a>{% endif %}
 </div>
 {% endif %}
 {% elif q or category or evaluation or eligibility %}<p class="empty">条件に合うリードがありません。<br><a class="btn" href="/leads">条件をクリア</a></p>
