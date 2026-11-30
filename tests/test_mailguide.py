@@ -12,10 +12,12 @@ from salesai.paths import Paths
 from tests.conftest import add_lead
 
 GOOD_BODY = (
-    "株式会社サンプル工務店\nご担当者様\n\n初めてご連絡いたします。山田制作の山田です。\n\n"
-    "施工事例のページで、古民家の改修を拝見しました。\n\n"
-    "工務店のサイトを3年で12件作り、問い合わせが月2件から5件になった例があります。\n\n"
-    "事例を1枚お送りしてもよろしいでしょうか。\n\nよろしくお願いいたします。"
+    "株式会社サンプル工務店\nご担当者様\n\n初めてご連絡いたします。\n"
+    "山田制作の山田と申します。工務店のホームページ作りと更新をお手伝いしております。\n\n"
+    "貴社のサイトで、古民家の改修の事例を拝見しました。写真が丁寧で、お仕事ぶりが伝わってまいりました。\n\n"
+    "事例の更新まで手が回らないというお声をよく伺います。同業の会社様のサイトもお手伝いしてまいりました。\n\n"
+    "同業の事例と料金の目安をまとめた資料を、お送りしてもよろしいでしょうか。\n"
+    "ご不要でしたら、ご返信には及びません。\n\n何卒よろしくお願いいたします。"
 )
 
 
@@ -38,6 +40,9 @@ def test_good_mail_has_no_advice() -> None:
         ("事例について", GOOD_BODY + "\n必ず成果が出ます。", "保証"),
         ("事例について", GOOD_BODY + "\n問い合わせが3倍になります。", "何倍"),
         ("事例について", GOOD_BODY + "あ" * 400, "本文が長め"),
+        ("事例について", GOOD_BODY + "\n改善点を3つお送りします。", "偉そう"),
+        ("事例について", "突然のご連絡失礼いたします。" + GOOD_BODY, "初めてご連絡いたします"),
+        ("事例について", GOOD_BODY + "\nぜひ一度お会いしたく存じます。", "面談"),
     ],
 )
 def test_check_points_out(subject: str, body: str, word: str) -> None:
@@ -47,6 +52,8 @@ def test_check_points_out(subject: str, body: str, word: str) -> None:
 def test_guide_for_templates_asks_for_three_angles_and_self_check() -> None:
     g = mailguide.guide(for_template=True)
     assert "3つの案" in g and "出す前の点検" in g and "{{memo}} をそのまま差し込まない" in g
+    # 日本の初めての取引先向け：名乗りを先に・欠点を指摘しない・断りやすい一文
+    assert "初めてご連絡いたします" in g and "欠点" in g and "ご返信には及びません" in g
     assert "3つの案" not in mailguide.guide()
 
 
