@@ -76,6 +76,7 @@ description: ターゲット条件（スクール経営者・コンテンツ販�
    - 情報を確かめたページの URL（`evidence_urls` にすべて入れる）
    3ページ読んでも事業内容や連絡先を確かめられなければ、それ以上は探さず `lead reject` で外す（理由「確かめられない」）。
 7. `profile/strategy/scoring.md` の配点で `fit_score`（0〜100）を付け、`fit_reason` に項目ごとの点数と根拠を書く。
+   「## 優先条件」（`profile/strategy/targeting.md`）に当てはまるかは、条件ごとに確かめて点にする。条件と逆の相手は低くする。
    確認できない項目は 0 点で「未確認」と書く。「## Instagram」が優先なら、Instagram がある相手を SNS の項目で高くする。
 8. 登録する（1件ずつ、または数件をまとめて配列で）:
 

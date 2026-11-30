@@ -1,4 +1,4 @@
-<div id="aihelp" class="aihelp" {% if pending %}hx-get="/ai/help/part" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
+<div id="aihelp" class="aihelp" hx-get="/ai/help/part" hx-trigger="aihelp-refresh from:body" hx-swap="outerHTML">
   <div class="aihelp-log" id="aihelp-log">
     {% for m in msgs %}
       {% if m.role == 'note' %}<p class="aiset-note">{{ m.text }}</p>
@@ -15,7 +15,7 @@
           {% for href, label in outcomes.get(m.run_id, {}).get('links', []) %}<a href="{{ href }}">{{ label }}</a><br>{% endfor %}
           <a href="/ai/runs/{{ m.run_id }}">作業の記録を見る</a></p>{% endif %}
       </div>
-      {% elif m.run_status == 'running' %}<div class="bubble ai"><span class="who">AI</span><span class="send-status"><span class="spinner"></span>{{ '作業しています…' if m.run_id in do_runs else '考えています…' }}{% if m.run_last %}（{{ m.run_last }}）{% endif %}</span>
+      {% elif m.run_status == 'running' %}<div class="bubble ai"><span class="who">AI</span><span class="send-status"><span class="spinner"></span><span class="aihelp-wait" hx-get="/ai/help/thinking" hx-trigger="every 2s" hx-swap="innerHTML">{{ '作業しています…' if m.run_id in do_runs else '考えています…' }}{% if m.run_last %}（{{ m.run_last }}）{% endif %}</span></span>
         <button type="button" class="link" hx-post="/ai/help/stop" hx-target="#aihelp" hx-swap="outerHTML">止める</button></div>
       {% endif %}
     {% else %}

@@ -48,8 +48,9 @@ INSTALLED = Path(".tools") / "installed-files.json"
 def _uv(root: Path = ROOT) -> list[str]:
     if os.environ.get(UV_ENV):
         return list(json.loads(os.environ[UV_ENV]))
+    # このフォルダの uv を先に使う（PC に元からある uv は、版や機種が合わないことがある）
     local = root / ".tools" / "bin" / ("uv.exe" if os.name == "nt" else "uv")
-    found = shutil.which("uv") or (str(local) if local.exists() else None)
+    found = str(local) if local.exists() else shutil.which("uv")
     return [found or str(Path.home() / ".local" / "bin" / "uv")]
 
 

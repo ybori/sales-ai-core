@@ -74,6 +74,8 @@ def test_scripts_stay_inside_the_folder() -> None:
         assert "xcode-select" not in text
     for text in (sh, ps):
         assert "UV_UNMANAGED_INSTALL" in text  # uv を .tools/bin に入れ、PATH を変えない
+        # PC に元からある uv は使わない（Apple シリコンの Mac で Intel 用の uv が使われた）
+        assert "command -v uv" not in text and "Get-Command uv" not in text
         assert "salesai browser install" in text and "playwright install" not in text
     assert ". scripts/env.sh" in sh and ". scripts/env.sh" in mac
     assert "env.ps1" in ps and "env.ps1" in start

@@ -8,7 +8,9 @@ cd "$(dirname "$0")/.."
 
 # [[step:…]] の行は、アプリの「初回の準備」の画面が進み具合を表示するための目印
 echo "[[step:uv]]"
-if ! command -v uv >/dev/null 2>&1; then
+# PC に元からある uv は使わない（古い版や、Apple シリコンの Mac に Intel 用の uv が入っていると、
+# Intel 用の Python が入ってしまうため）。いつもこのフォルダの uv を使う
+if [ ! -x "$SALESAI_TOOLS/bin/uv" ]; then
   echo "uv を導入します（このフォルダの .tools/bin に入れます）…"
   mkdir -p "$SALESAI_TOOLS/bin"
   # UV_UNMANAGED_INSTALL：指定した場所に入れ、PATH やシェルの設定ファイルを変えない

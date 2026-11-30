@@ -8,7 +8,9 @@ Set-Location (Join-Path $PSScriptRoot "..")
 
 # [[step:…]] の行は、アプリの「初回の準備」の画面が進み具合を表示するための目印
 Write-Host "[[step:uv]]"
-if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+# PC に元からある uv は使わない（古い版や、ほかの機種用の uv が入っていることがあるため）。
+# いつもこのフォルダの uv を使う
+if (-not (Test-Path (Join-Path $env:SALESAI_TOOLS "bin\uv.exe"))) {
   Write-Host "uv を導入します（このフォルダの .tools\bin に入れます）…"
   New-Item -ItemType Directory -Force -Path (Join-Path $env:SALESAI_TOOLS "bin") | Out-Null
   # UV_UNMANAGED_INSTALL：指定した場所に入れ、PATH やユーザーの環境変数を変えない

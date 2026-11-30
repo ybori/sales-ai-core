@@ -303,9 +303,11 @@ def test_lead_today_collects_up_to_send_capacity(
 
     run(capsys, "init")
     conn = db.open_db(home.db)
-    # 送信アドレスなし → メールの枠は 0。フォームは設定の上限（既定20件）
+    # 送信アドレスなし → フォームは設定の上限（既定20件）
     code, out = run(capsys, "lead", "today")
-    assert out["data"]["capacity"] == {"email": 0, "form": 20}
+    # 送信アドレスを登録する前は、1つ登録したときの枠（慣らしの最初の段階）で目標を数える
+    assert out["data"]["capacity"] == {"email": 10, "form": 20}
+    assert out["data"]["planned_capacity"] is True
     settings.set_value(conn, "daily_cap_forms", "0")
     # 登録したばかりのアドレス（慣らし1週目は10通）
     accounts.add_account(

@@ -163,3 +163,37 @@ def test_history_rollback_button(home: Paths, conn: sqlite3.Connection) -> None:
         "/history/rollback", data={"version": "999", "csrf_token": "t"}, follow_redirects=False
     )
     assert "error=" in r.headers["location"]
+
+
+def test_waiting_updates_only_one_line(home: Paths, conn: sqlite3.Connection, fake: Path) -> None:
+    """考えている間は1行だけを書き換え、答えが出たら全体を1回だけ読み直させる（ちらつかない）。"""
+    settings.set_value(conn, "ai_tool", "claude")
+    client = TestClient(create_app(home, token="t"))
+    h = {"X-CSRF-Token": "t"}
+    part = client.post("/ai/help/say", data={"text": "こんにちは"}, headers=h).text
+    assert 'hx-get="/ai/help/thinking"' in part and 'hx-trigger="load delay:2s"' not in part
+    assert 'hx-trigger="aihelp-refresh from:body"' in part
+    client.app.state.ai_runner.wait(20)  # type: ignore[attr-defined]
+    r = client.get("/ai/help/thinking")
+    assert r.text == "" and r.headers.get("HX-Trigger") == "aihelp-refresh"
+    # 答えが出たあとの全体には、待つための読み直しが残らない
+    assert 'hx-get="/ai/help/thinking"' not in client.get("/ai/help/part").text
+
+
+def test_setup_chat_waiting_updates_only_one_line(
+    home: Paths, conn: sqlite3.Connection, fake: Path
+) -> None:
+    from salesai import aichat
+
+    settings.set_value(conn, "ai_tool", "claude")
+    client = TestClient(create_app(home, token="t"))
+    client.get("/strategy/ai")
+    chat = aichat.latest_chat(conn)
+    assert chat is not None
+    h = {"X-CSRF-Token": "t"}
+    part = client.post(f"/strategy/ai/{chat.id}/say", data={"text": "研修"}, headers=h).text
+    assert f'hx-get="/strategy/ai/{chat.id}/thinking"' in part
+    assert 'hx-trigger="load delay:2s"' not in part and "言葉で直してもらう" not in part
+    client.app.state.ai_runner.wait(20)  # type: ignore[attr-defined]
+    r = client.get(f"/strategy/ai/{chat.id}/thinking")
+    assert r.text == "" and r.headers.get("HX-Trigger") == "aiset-refresh"

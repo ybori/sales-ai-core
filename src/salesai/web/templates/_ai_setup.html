@@ -1,4 +1,4 @@
-<div id="aiset" class="talk" {% if pending %}hx-get="/strategy/ai/{{ chat.id }}/part" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
+<div id="aiset" class="talk" hx-get="/strategy/ai/{{ chat.id }}/part" hx-trigger="aiset-refresh from:body" hx-swap="outerHTML">
   <section class="talk-main" aria-label="AI との会話">
     <div class="talk-topics" aria-label="AI が聞いていること">
       {% for s in sections %}<span class="topic {{ 'now' if s.now }} {{ 'done' if s.state == 'saved' }}">{{ s.name }}</span>{% endfor %}
@@ -50,7 +50,6 @@
               <form hx-post="/strategy/ai/{{ chat.id }}/save" hx-target="#aiset" hx-swap="outerHTML">
                 <button type="submit" class="primary" {{ 'disabled' if pending }}>これでいい（保存する）</button>
               </form>
-              <button type="button" class="talk-fixby" {{ 'disabled' if pending }}>言葉で直してもらう</button>
             </div>
           </div>
           {% endif %}
@@ -61,7 +60,7 @@
         </div>
         {% elif m.run_status == 'running' %}
         <div class="talk-msg ai"><div class="talk-who"><span class="talk-mark">AI</span>営業AI</div>
-          <div class="talk-thinking"><span class="talk-dots"><span></span><span></span><span></span></span>考えています…{% if thinking %}（{{ thinking }}）{% endif %}</div></div>
+          <div class="talk-thinking"><span class="talk-dots"><span></span><span></span><span></span></span>{% include "_ai_setup_thinking.html" %}</div></div>
         {% endif %}
       {% endfor %}
       </div>
@@ -112,9 +111,6 @@
         var ta = row.querySelector('.sum-edit'); ta.hidden = false; ta.focus();
         b.hidden = true; row.querySelector('.sum-done').hidden = false;
       });
-    });
-    root.querySelectorAll('.talk-fixby').forEach(function (b) {
-      b.addEventListener('click', function () { if (t) { t.value = ''; t.placeholder = '直してほしいことを書いてください（例：区分に「カフェ」も足して）'; t.focus(); } });
     });
   })();
   </script>
