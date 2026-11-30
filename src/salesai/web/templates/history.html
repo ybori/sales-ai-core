@@ -22,8 +22,8 @@
     <div class="stat"><span>配信停止</span><strong>{{ v.stats.unsubscribes|int }}</strong></div>
     <div class="stat"><span>不達</span><strong>{{ v.stats.bounces|int }}</strong></div>
   </div>
-  {% else %}<p class="hint">このバージョンでの送信はまだありません。</p>{% endif %}
-  {% if v.diff %}<details><summary>前のバージョンからの変更内容</summary><pre class="diff-text">{% for line in v.diff.splitlines() if not line.startswith(('diff --git', 'index ', '+++', '---', '@@')) %}{% if line.startswith('+') %}<ins>{{ line[1:] }}</ins>{% elif line.startswith('-') %}<del>{{ line[1:] }}</del>{% elif line.strip() %}<span class="hint">{{ line[1:] if line.startswith(' ') else line }}</span>{% endif %}
+  {% else %}<p class="hint">この版での送信はまだありません。</p>{% endif %}
+  {% if v.diff %}<details><summary>前の版からの変更内容</summary><pre class="diff-text">{% for line in v.diff.splitlines() if not line.startswith(('diff --git', 'index ', '+++', '---', '@@')) %}{% if line.startswith('+') %}<ins>{{ line[1:] }}</ins>{% elif line.startswith('-') %}<del>{{ line[1:] }}</del>{% elif line.strip() %}<span class="hint">{{ line[1:] if line.startswith(' ') else line }}</span>{% endif %}
 {% endfor %}</pre></details>{% endif %}
 </div>
 {% endfor %}

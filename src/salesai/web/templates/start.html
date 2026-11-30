@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}はじめの準備{% endblock %}
+{% block main %}
+{% set finished = steps|selectattr('done')|list|length + steps|selectattr('skipped')|list|length %}
+<div class="page-head"><h2>はじめの準備</h2><span class="hint">{{ finished }} / {{ steps|length }} 済み</span></div>
+
+<ol class="steps">
+{% for s in steps %}
+  <li class="step {{ 'done' if s.done }} {{ 'now' if s.now }} {{ 'skipped' if s.skipped }}" id="step-{{ s.key }}">
+    <div class="step-head">
+      <span class="num">{{ '✓' if s.done else s.n }}</span>
+      <div>
+        <div class="step-title">{{ s.name }}</div>
+        <div class="step-sub">
+          {% if s.key == 'ai' and s.done %}{{ ai_label }} をつなぎました
+          {% elif s.key == 'collect' and s.done %}{{ lead_count }} 件あります
+          {% elif s.key == 'nightly' and s.done %}{{ 'オン（' ~ schedule_night ~ '）' if routine_on else 'オフ' }}
+          {% else %}{{ s.desc }}{% endif %}
+        </div>
+      </div>
+      <div class="step-side">
+        {% if s.done %}<span class="tag ok">済み</span>
+        {% elif s.now %}<span class="tag ai">いまここ</span>
+        {% elif s.skipped %}<span class="tag muted">あとで</span>{% endif %}
+      </div>
+    </div>
+    {% if s.now or (s.skipped and s.key != 'collect') %}
+    <div class="step-body">
+      {% if s.key == 'terms' %}
+        <p>送る相手のこと、守る決まり、使い方の責任について書いています。</p>
+        <div class="actions"><a class="btn primary" href="/terms">読んで同意する</a></div>
+
+      {% elif s.key == 'ai' %}
+        <p>この PC の Claude Code か Codex を使います（サブスクの範囲で動きます）。入っていなければ、画面から入れてログインできます。</p>
+        <div class="actions"><a class="btn primary" href="/ai">AI ツールを選ぶ</a></div>
+
+      {% elif s.key == 'strategy' %}
+        <p>AI が質問します。ざっくり答えれば、AI が整えて確かめてくれます。決まったことは、あとからいつでも見て直せます。</p>
+        <div class="actions"><a class="btn primary" href="/strategy/ai">AI と話して決める</a></div>
+
+      {% elif s.key == 'mail' %}
+        {% if mail_is_example or not preview %}
+        <p>営業の設定（狙う相手・強み）から、AI が最初の案を作ります。見本を見ながら、短くする・言い方を変えるなどを AI に頼めます。自分でも直せます。</p>
+        <div class="actions"><a class="btn primary" href="/strategy/ai?focus=mail">AI に最初の案を作ってもらう</a><a class="btn" href="/templates">自分で書く</a></div>
+        {% else %}
+        <div class="mail">
+          <div class="mail-head"><b>送られるメールの見本</b><span class="hint">相手は架空の会社。実際は1社ずつ書き分けます</span></div>
+          <pre class="mail-body">{{ preview }}</pre>
+          <div class="mail-foot">
+            <form method="post" action="/start/mail"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="primary">これで決める</button></form>
+            <a class="btn" href="/strategy/ai?focus=mail">AI と話して直す</a>
+            <a class="btn" href="/templates">自分で直す</a>
+          </div>
+        </div>
+        {% endif %}
+
+      {% elif s.key == 'collect' %}
+        <p>営業の設定に合う相手を、公開の Web から AI が探してリストにします。10〜30分ほどかかります。メールは送りません。</p>
+        <div class="actions">
+          <form method="post" action="/ai/run" data-confirm="{{ collect_confirm }}" onsubmit="return confirm(this.dataset.confirm)">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="task" value="collect"><input type="hidden" name="screen" value="はじめの準備">
+            <button type="submit" class="primary" {{ 'disabled' if running }}>リストを集める</button>
+          </form>
+          <form method="post" action="/start/skip"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="key" value="collect"><button type="submit">あとで</button></form>
+        </div>
+        {% if running %}<p class="hint"><span class="spinner"></span> AI が作業しています。終わってから押せます。</p>{% endif %}
+
+      {% elif s.key == 'sending' %}
+        <p>差出人の名前・住所と、送るメールアドレスを登録します（パスワードはこの PC のキーチェーンに保存）。最初は試験モードなので、実際には送られません。</p>
+        <div class="actions">
+          <a class="btn primary" href="/setup">登録する</a>
+          {% if not s.skipped %}<form method="post" action="/start/skip"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="key" value="sending"><button type="submit">あとで</button></form>{% endif %}
+        </div>
+
+      {% elif s.key == 'nightly' %}
+        <p>毎晩 {{ schedule_night }} に、AI がリストを集めて文面を作ります。夜は送りません。朝は確かめて送るだけです。アプリが開いていて、PC がスリープしていないときに動きます。</p>
+        <div class="actions">
+          <form method="post" action="/start/nightly"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="on"><button type="submit" class="primary">オンにする</button></form>
+          <form method="post" action="/start/nightly"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="off"><button type="submit">オフのまま</button></form>
+        </div>
+      {% endif %}
+    </div>
+    {% endif %}
+  </li>
+{% endfor %}
+</ol>
+{% endblock %}

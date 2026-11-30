@@ -26,7 +26,7 @@
   <h3>営業分析（収集から成約まで） <span class="hint">全期間・すべてのアドレス</span></h3>
   <div class="stats">
     <div class="stat"><span>収集</span><strong>{{ f.leads }}</strong><small>Instagram 候補 {{ f.instagram_candidates }}</small></div>
-    <div class="stat"><span>クライアント評価</span><strong>{{ f.evaluated }}</strong><small>営業したい {{ f.want }}（{{ '%.0f'|format(f.want_rate * 100) }}%）</small></div>
+    <div class="stat"><span>評価</span><strong>{{ f.evaluated }}</strong><small>営業したい {{ f.want }}（{{ '%.0f'|format(f.want_rate * 100) }}%）</small></div>
     <div class="stat"><span>送信</span><strong>{{ f.mail_sent + f.form_sent }}</strong><small>メール {{ f.mail_sent }} ／ フォーム {{ f.form_sent }}</small></div>
     <div class="stat"><span>反応</span><strong>{{ f.replies }}</strong><small>返信と配信停止の合計（{{ '%.1f'|format(f.reply_rate * 100) }}%）</small></div>
     <div class="stat"><span>商談</span><strong>{{ f.meetings }}</strong><small>{{ '%.1f'|format(f.meeting_rate * 100) }}%</small></div>
@@ -40,7 +40,7 @@
 {% if deals %}
 <div class="panel">
   <h3>返信・商談</h3>
-  <div class="table-wrap"><table><tr><th>営業先</th><th>種類</th><th>返信内容</th><th>状況・次回対応</th></tr>
+  <div class="table-wrap"><table><tr><th>相手</th><th>種類</th><th>返信内容</th><th>状況・次回対応</th></tr>
   {% for r in deals %}<tr><td style="min-width:120px"><strong>{{ r.company }}</strong></td>
     <td><span class="tag {{ 'ok' if r.kind == 'reply' else ('ng' if r.kind in ('unsubscribe', 'bounce') else 'muted') }}">{{ reply_labels.get(r.kind, '返信なし') }}</span></td>
     <td class="hint" style="min-width:200px;max-width:360px">{{ r.snippet or '' }}</td>

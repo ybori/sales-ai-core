@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from salesai import airun, rules, strategy, strategy_form
+from salesai import airun, mailguide, rules, strategy, strategy_form
 from salesai import settings as settings_mod
 from salesai.clock import Clock, iso, system_clock
 from salesai.errors import StateError, ValidationError
@@ -94,12 +94,13 @@ OPENERS: dict[int, tuple[str, list[str]]] = {
 #: 文面と署名の段階は、AI から案を出す
 DRAFT_REQUEST = (
     "ここまでに決めた狙う相手（区分・優先する条件・今声をかけたい合図）に合わせて、"
-    "最初の文面の型と署名の案を作ってください。どこを相手に合わせたかを短く説明し、"
+    "最初の文面の型と署名の案を作ってください。切り口の違う3つの案を考えて、いちばん合う1つを"
+    "文面の型の案にし、残り2つの切り口を選択肢に出してください。どの切り口にしたかを1行で書き、"
     "直したいところがないか聞いてください。"
 )
 #: 文面を良くするために、会話から頼める言葉（文面のまとめの下に出す）
 MAIL_CHIPS = ["もっと短く", "もう少し丁寧に", "売り込み感を減らす", "相手に合わせる一文を増やす"]
-#: 「文面の型」の画面から、AI と相談して直すときに頼む言葉（画面には出さない）
+#: 「文面の型」の画面から、AI と話して直すときに頼む言葉（画面には出さない）
 REVISE_REQUEST = (
     "（今の文面の型を、もっと良くしたいと相談されました。良いところと直したいところを短く言ってから、"
     "直した文面の型の案を出してください）"
@@ -112,6 +113,9 @@ STAGE_GUIDES = {
         "サイトがなければ、仕事の内容 → 料金と強み → 実績 の順に、1つずつ質問する。"
         "貼り付けられた文章があれば、それをもとにする。"
         "使える実績は、利用者が言ったことだけを書く。見つからなければ空のままにして、利用者に聞く。"
+        "実績は、数字（件数・期間・成果）と業種が分かる形で聞く（メールの説得力になるため）。"
+        "初めての相手に出せる手軽な次の一歩（事例の資料・簡単な診断・見積もりの目安など）があるかも聞き、"
+        "あれば提供サービスに書く。"
     ),
     1: (
         "営業したい相手を聞き、区分・地域・優先する条件・除外する条件の案を出す。"
@@ -136,7 +140,7 @@ STAGE_GUIDES = {
         "最初の案は、狙う相手の区分・優先する条件・今声をかけたい合図から考える。"
         "そのあとは、利用者の言葉（もっと短く・丁寧に など）や、利用者が直した文面をもとに、"
         "文面の型を直した案を出し直す。出し直すたびに、何を変えたかを1行で書く。"
-        "本文は短く、売り込みすぎない。次の一歩は1つだけ提案する。"
+        "下の「新規開拓メールの決まり」と「文面の型の作り方」に従う。"
         "文面の型には本文だけを書き、件名や「件名の例」は書かない。"
         "使える実績に書いていない数字や成果は書かない。"
     ),
@@ -337,39 +341,39 @@ def build_prompt(chat: Chat, user_text: str, edited_since: list[str]) -> str:
         if edited_since
         else ""
     )
-    return "\n\n".join(
-        [
-            "あなたは営業AI の「営業の設定」を、利用者と会話しながら一緒に決める係です。"
-            "AGENTS.md の決まりを守ってください。",
-            "決まり：会話だけをします（ファイルを書かない・コマンドで保存しない。保存は利用者が画面の"
-            "まとめの「これでいい」で行います）。確かめられないことは書かない。"
-            "利用者の言葉は短く、整っていないことが多い。足りないところは、利用者の言葉から考えて補い、"
-            "補ったことと理由を示して確かめてもらう（推測で事実を作らない）。"
-            "使える実績は、利用者が言ったことだけを書く。住所・電話番号などの送信者情報とパスワードは扱わない。一度に聞くのは1つか2つ。"
-            "短く、話しことばで。この依頼はアプリの画面から送られていて、途中で質問に答えられないので、"
-            "聞きたいことは返事の中で利用者に聞いてください。",
-            f"今の段階：{stage_name}。{STAGE_GUIDES.get(chat.stage, '')}",
-            "いま決まっている内容"
-            "（status は saved=反映済み / ai=AI の案 / edited=利用者が直した）：\n"
-            + json.dumps(state, ensure_ascii=False, indent=1)
-            + edited,
-            f"利用者の言葉：\n{user_text.strip()}",
-            "答え方：まず利用者への返事を書く（短く。まとめの中身は返事に繰り返さない。"
-            "画面は飾りを表示しないので、マークダウンの記号（** や #、[文字](URL)）は使わず、"
-            "URL はそのまま書く）。"
-            "欄の案を出すときは、返事の最後に次の形で書く（案がなければ書かない）。"
-            "value は文字列で、複数行は改行で区切る。"
-            "from は出どころ：you＝利用者の言葉をほぼそのまま / ai＝あなたが補った・言い換えた / "
-            "ask＝仮に置いたので確かめてほしい。why は ai と ask のときの短い理由（30字まで）。\n"
-            '<<<提案\n{"欄の名前": {"value": "値", "from": "ai", "why": "理由"}, '
-            '"choices": ["答えの候補", "…"]}\n提案>>>\n'
-            f"今の段階で決める欄：\n{fields}\n"
-            "ほかの段階の欄も、利用者の言葉から分かるものは案に入れてよい"
-            f"（使える欄：{'、'.join(FIELDS)}）。"
-            "choices は、あなたが聞いた質問への答えの候補（4つまで。なければ入れない）。"
-            f"文面の型で使える差し込み項目：{placeholders}",
-        ]
-    )
+    parts = [
+        "あなたは営業AI の「営業の設定」を、利用者と会話しながら一緒に決める係です。"
+        "AGENTS.md の決まりを守ってください。",
+        "決まり：会話だけをします（ファイルを書かない・コマンドで保存しない。保存は利用者が画面の"
+        "まとめの「これでいい」で行います）。確かめられないことは書かない。"
+        "利用者の言葉は短く、整っていないことが多い。足りないところは、利用者の言葉から考えて補い、"
+        "補ったことと理由を示して確かめてもらう（推測で事実を作らない）。"
+        "使える実績は、利用者が言ったことだけを書く。住所・電話番号などの送信者情報とパスワードは扱わない。一度に聞くのは1つか2つ。"
+        "短く、話しことばで。この依頼はアプリの画面から送られていて、途中で質問に答えられないので、"
+        "聞きたいことは返事の中で利用者に聞いてください。",
+        f"今の段階：{stage_name}。{STAGE_GUIDES.get(chat.stage, '')}",
+        mailguide.guide(for_template=True) if chat.stage == MAIL_STAGE else "",
+        "いま決まっている内容"
+        "（status は saved=反映済み / ai=AI の案 / edited=利用者が直した）：\n"
+        + json.dumps(state, ensure_ascii=False, indent=1)
+        + edited,
+        f"利用者の言葉：\n{user_text.strip()}",
+        "答え方：まず利用者への返事を書く（短く。まとめの中身は返事に繰り返さない。"
+        "画面は飾りを表示しないので、マークダウンの記号（** や #、[文字](URL)）は使わず、"
+        "URL はそのまま書く）。"
+        "欄の案を出すときは、返事の最後に次の形で書く（案がなければ書かない）。"
+        "value は文字列で、複数行は改行で区切る。"
+        "from は出どころ：you＝利用者の言葉をほぼそのまま / ai＝あなたが補った・言い換えた / "
+        "ask＝仮に置いたので確かめてほしい。why は ai と ask のときの短い理由（30字まで）。\n"
+        '<<<提案\n{"欄の名前": {"value": "値", "from": "ai", "why": "理由"}, '
+        '"choices": ["答えの候補", "…"]}\n提案>>>\n'
+        f"今の段階で決める欄：\n{fields}\n"
+        "ほかの段階の欄も、利用者の言葉から分かるものは案に入れてよい"
+        f"（使える欄：{'、'.join(FIELDS)}）。"
+        "choices は、あなたが聞いた質問への答えの候補（4つまで。なければ入れない）。"
+        f"文面の型で使える差し込み項目：{placeholders}",
+    ]
+    return "\n\n".join(p for p in parts if p)
 
 
 SOURCES = ("you", "ai", "ask")
@@ -635,6 +639,10 @@ def apply_fields(
         version = v or version
     if "signature" in keys:
         settings_mod.set_value(conn, "sender_signature", chat.draft.get("signature", ""))
+    if "template" in keys and chat.draft.get("template", "").strip():
+        from salesai import onboarding
+
+        onboarding.mark(conn, onboarding.MAIL_KEY)  # はじめの準備：メールの文面を確かめた
     for k in keys:
         chat.status[k] = "saved"
     _save(conn, chat, clock)
@@ -899,12 +907,16 @@ def unsaved(chat: Chat) -> list[str]:
 
 def mail_preview(conn: sqlite3.Connection, chat: Chat) -> str:
     """文面の型と署名で、実際に送られる形の見本を作る（相手は架空の会社）。"""
-    template = chat.draft.get("template", "").strip()
+    return preview_from(conn, chat.draft.get("template", ""), chat.draft.get("signature", ""))
+
+
+def preview_from(conn: sqlite3.Connection, template: str, signature: str) -> str:
+    """文面の型と署名から、送られる形の見本を作る（相手は架空の会社）。"""
+    template = template.strip()
     if not template:
         return ""
     cfg = settings_mod.load_send_settings(conn)
     sender = cfg.sender
-    signature = chat.draft.get("signature", "")
     from dataclasses import replace
 
     sender = replace(sender, signature=signature)

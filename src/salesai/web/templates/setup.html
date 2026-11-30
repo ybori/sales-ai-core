@@ -1,29 +1,26 @@
 {% extends "base.html" %}
-{% block title %}初回セットアップ{% endblock %}
+{% block title %}送信の準備{% endblock %}
 {% block main %}
-<h2>初回セットアップ</h2>
+<h2>送信の準備</h2>
 {% if setup_done %}
 <div class="panel" style="border-color: var(--ok)">
-  <h3>セットアップが完了しました</h3>
-  <p>次は、営業の設定（自社のこと・狙う相手・文面と署名）を決めます。AI と会話しながら決めることも、自分で入れることもできます。決めたら、ホームの「リストを集める」を押してください。</p>
-  {% if not routine_registered and not in_app %}<p class="hint">毎日の作業を自動にするには、AI に「セットアップして」と伝えて、定期実行を登録してください。</p>{% endif %}
-  <div class="actions"><a class="btn primary" href="/strategy/ai">AI と会話して営業の設定を決める</a><a class="btn" href="/strategy">自分で入れる</a><a class="btn" href="/home">ホームへ</a></div>
+  <h3>送信の準備ができました</h3>
+  <p>最初は試験なので、送信の操作をしても実際には送りません。本番にするときは、設定の「送り方」で切り替えます。</p>
+  <div class="actions">{% if not onboard[2] %}<a class="btn primary" href="/start">はじめの準備に戻る</a>{% else %}<a class="btn primary" href="/home">ホームへ</a>{% endif %}<a class="btn" href="/settings#send-mode">送り方・上限を見る</a></div>
 </div>
 {% else %}
-<p class="lead">上から順に登録してください。送信者情報と送信アドレスがそろうまで、他の画面には進めません。</p>
+<p class="lead">送るときに必要です。上限・送信時間帯は既定のままで始められます（あとで設定で変えられます）。</p>
 {% endif %}
 <form method="post" action="/setup/sender" class="panel">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="back" value="/setup">
+  {% if not setup_done %}<input type="hidden" name="test_mode_present" value="1"><input type="hidden" name="test_mode" value="1">{% endif %}
   <h3>1. 送信者情報 {% if s.sender_name and s.sender_company and s.sender_address and s.sender_contact %}<span class="tag ok">登録済み</span>{% endif %}</h3>
   {% include "_sender_fields.html" %}
-  <h3 class="section-title">2. 上限と送信時間帯</h3>
-  {% include "_limit_fields.html" %}
-  {% include "_mode_field.html" %}
   <div class="actions"><button class="primary" type="submit">保存する</button></div>
 </form>
 <div class="panel">
-  <h3>3. 送信アドレス {% if accounts %}<span class="tag ok">{{ accounts|length }} 件登録済み</span>{% endif %}</h3>
+  <h3>2. 送信アドレス {% if accounts %}<span class="tag ok">{{ accounts|length }} 件登録済み</span>{% endif %}</h3>
   {% if accounts %}
   <div class="table-wrap"><table><tr><th>アドレス</th><th class="num">1日上限</th><th></th></tr>
   {% for a in accounts %}<tr><td>{{ a.address }}</td><td class="num">{{ a.daily_cap }} 通</td>

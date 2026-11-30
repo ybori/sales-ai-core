@@ -71,7 +71,7 @@ def test_run_page_links_to_what_it_made(home: Paths, conn: sqlite3.Connection) -
     # リストへ：この作業で増えた分だけ、新しい順で出る
     link = page.split('href="/leads?since=', 1)[1].split('"', 1)[0].replace("&amp;", "&")
     lst = client.get("/leads?since=" + link).text
-    assert "AI の作業で登録したリードだけを表示しています" in lst
+    assert "AI の作業で登録した相手だけを表示しています" in lst
     assert new[0]["company"] in lst and new[1]["company"] in lst and old["company"] not in lst
     assert lst.index(new[1]["company"]) < lst.index(new[0]["company"])  # 新しい順
     # ホームの「最近の依頼」にも、結果が出る
@@ -97,5 +97,5 @@ def test_failed_run_points_to_ai_settings_and_reports_link(
 def test_home_tasks_ask_before_starting(home: Paths, conn: sqlite3.Connection) -> None:
     _ready(conn)
     page = TestClient(create_app(home, token="t")).get("/home").text
-    assert page.count('onsubmit="return !this.dataset.confirm || confirm(') >= 3
+    assert page.count('onsubmit="return !this.dataset.confirm || confirm(') >= 2
     assert "AI がリストを集めます" in page and "承認するまで送られません" in page

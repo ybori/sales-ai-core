@@ -16,7 +16,7 @@
     <p class="run-now"><span class="run-dot {{ 'off' if run.status != 'running' }}"></span><span>{{ prog.now }}</span></p>
     <p class="run-sub">
       {% if prog.show_counts %}<span>調べた <b>{{ prog.checked }}</b> 社</span><span>外した <b>{{ prog.rejected }}</b> 社</span>{% endif %}
-      {% if outcome.drafts and run.task != 'draft' %}<span>下書き <b>{{ outcome.drafts }}</b> 件</span>{% endif %}
+      {% if outcome.drafts and run.task != 'draft' %}<span>文面 <b>{{ outcome.drafts }}</b> 件</span>{% endif %}
       {% if prog.elapsed %}<span>{{ '経過' if run.status == 'running' else 'かかった時間' }} <b>{{ prog.elapsed }}</b></span>{% endif %}
     </p>
     <div class="actions">
@@ -27,7 +27,7 @@
         {% if run.status not in ('done', 'stopped') %}<a class="btn {{ 'primary' if not outcome.links }}" href="/ai">AI ツールの接続を確かめる</a>{% endif %}
       {% endif %}
     </div>
-    {% if run.status == 'done' and not outcome.links %}<p class="hint">リスト・下書き・営業の設定に、増えたものや変わったものはありませんでした。下の「AI の報告」を確かめてください。</p>{% endif %}
+    {% if run.status == 'done' and not outcome.links %}<p class="hint">リスト・文面・営業の設定に、増えたものや変わったものはありませんでした。下の「AI の報告」を確かめてください。</p>{% endif %}
     <details class="run-log"><summary>詳しい記録（うまくいかなかったときに）</summary>
       <p class="hint">始めた時刻 {{ run.started_at|localtime }}{% if run.finished_at %} ・ 終わった時刻 {{ run.finished_at|localtime }}{% endif %}。会社名・宛先・本文は表示しません。</p>
       <ol>{% for e in run.events %}<li>{{ e.text }} <span class="hint">{{ e.at|localtime }}</span></li>{% else %}<li class="hint">まだ記録はありません</li>{% endfor %}</ol>

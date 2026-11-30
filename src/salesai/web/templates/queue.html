@@ -1,51 +1,47 @@
 {% extends "base.html" %}
-{% block title %}{{ draft_status_labels.get(status, '承認待ち') }}{% endblock %}
+{% block title %}承認・送信{% endblock %}
 {% block main %}
-<div class="page-head"><h2>{{ draft_status_labels.get(status, '承認待ち') }}</h2></div>
+<div class="page-head"><h2>承認・送信</h2></div>
 <nav class="tabs">
-  {% for key, label in [('draft','承認待ち'),('approved','承認済み（送信待ち）'),('redo_requested','再作成依頼中'),('rejected','却下'),('failed','送信失敗'),('sent','送信済み')] %}
-  {% if key in ('draft', 'approved') or tabs[key] or status == key %}<a href="/queue?status={{ key }}" class="{{ 'on' if status == key }}">{{ label }}<span class="count">{{ tabs[key] }}</span></a>{% endif %}
+  {% for key, label in [('draft','承認待ち'),('approved','送信待ち'),('redo_requested','作り直し中'),('rejected','却下'),('failed','送信失敗'),('sent','送信済み')] %}
+  {% if key in ('draft', 'approved') or tabs[key] or status == key %}<a href="/queue?status={{ key }}" class="{{ 'on' if status == key }}" {% if status == key %}aria-current="page"{% endif %}>{{ label }}<span class="count">{{ tabs[key] }}</span></a>{% endif %}
   {% endfor %}
 </nav>
-{% if not routine_registered and not in_app %}<p class="notice">毎日の作業（リスト収集・文面案・返信の確認など）の定期実行が、まだ登録されていません。このフォルダを Claude Code か Codex で開き、「セットアップして」と伝えると登録されます。<a href="/settings#routine">設定の「定期実行」</a></p>{% endif %}
+<div class="sendbar" id="send-panel">
+  <span>{% if job.running %}<span class="spinner"></span> 送信しています{% elif tabs.approved %}送信待ち <strong>{{ tabs.approved }}</strong> 件{% else %}送信待ちはありません。承認すると、ここから送れます{% endif %}</span>
+  <div class="actions">
+    <button class="small" hx-post="/send/preview" hx-target="#send-result" hx-disabled-elt="this" {{ 'disabled' if job.running or not tabs.approved }}>送る前に確かめる</button>
+    <form method="post" action="/send/start" onsubmit="return confirm('{{ '試験モードで送信します（実際には送りません）' if test_mode else '本番の送信を開始します。送信待ちの ' ~ tabs.approved ~ ' 件が実際に送られます。よろしいですか？' }}')">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="small {{ 'primary' if test_mode else 'send-live' }}" type="submit" {{ 'disabled' if job.running or not tabs.approved }}>{{ '送信中…' if job.running else ('送信を開始（試験）' if test_mode else '送信を開始') }}</button>
+    </form>
+  </div>
+</div>
+<div id="send-result" class="send-result">
+  {% if job.running %}<div class="panel" hx-get="/send/status" hx-trigger="load" hx-swap="innerHTML"><span class="send-status"><span class="spinner"></span>送信しています…</span></div>
+  {% elif job.last %}{% set rep = job.last %}{% include "_send_result.html" %}{% endif %}
+  {% if job.error %}<div class="flash ng" style="margin:12px 0 0">送信中にエラーが起きました: {{ job.error }}</div>{% endif %}
+</div>
 {% if status == 'sent' %}
 <div class="actions" style="margin:-4px 0 12px">
   <a class="btn small {{ 'primary' if not only_auto }}" href="/queue?status=sent">すべて<span class="count">{{ tabs.sent }}</span></a>
   <a class="btn small {{ 'primary' if only_auto }}" href="/queue?status=sent&auto=1">自動で承認・送信したもの<span class="count">{{ auto_sent }}</span></a>
 </div>
 {% endif %}
-{% if status == 'approved' %}
-<div class="panel" id="send-panel">
-  <h3>送信</h3>
-  <p class="hint">「事前判定」で、送る件数と送らない理由を先に確かめられます。</p>
-  <div class="actions">
-    <button hx-post="/send/preview" hx-target="#send-result" hx-disabled-elt="this" {{ 'disabled' if job.running or not tabs.approved }}>事前判定</button>
-    <form method="post" action="/send/start" onsubmit="return confirm('{{ '試験モードで送信します（実際には送りません）' if test_mode else '本番の送信を開始します。承認済みの ' ~ tabs.approved ~ ' 件が実際に送られます。よろしいですか？' }}')">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button class="{{ 'primary' if test_mode else 'send-live' }}" type="submit" {{ 'disabled' if job.running or not tabs.approved }}>{{ '送信中…' if job.running else ('送信を開始（試験モード）' if test_mode else '送信を開始') }}</button>
-    </form>
-  </div>
-  <div id="send-result">
-    {% if job.running %}<div class="panel" hx-get="/send/status" hx-trigger="load" hx-swap="innerHTML"><span class="send-status"><span class="spinner"></span>送信しています…</span></div>
-    {% elif job.last %}{% set rep = job.last %}{% include "_send_result.html" %}{% endif %}
-    {% if job.error %}<div class="flash ng" style="margin:12px 0 0">送信中にエラーが起きました: {{ job.error }}</div>{% endif %}
-  </div>
-</div>
-{% endif %}
 {% if not items and not current %}
 <div class="panel empty">
   {% if status == 'draft' %}
-    {% if tabs.approved %}承認待ちの下書きはありません。承認済みの {{ tabs.approved }} 件は送信を待っています。<br><a class="btn primary" href="/queue?status=approved">承認済み（送信待ち）へ</a>
-    {% elif tabs.redo_requested %}承認待ちの下書きはありません。作り直しを頼んだ {{ tabs.redo_requested }} 件は、AI が書き直すとここに戻ります（夜の作業か、ホームの「文面を作る」）。
-    {% else %}承認待ちの下書きはありません。ホームの「リストを集める」「文面を作る」を押すと、AI が用意します。<br><a class="btn" href="/home">ホームへ</a>{% endif %}
-  {% elif status == 'approved' %}送信を待っている下書きはありません。
-  {% else %}この状態の下書きはありません。{% endif %}
+    {% if tabs.approved %}承認待ちの文面はありません。送信待ちの {{ tabs.approved }} 件は、上の「送信を開始」で送れます。
+    {% elif tabs.redo_requested %}承認待ちの文面はありません。作り直しを頼んだ {{ tabs.redo_requested }} 件は、AI が書き直すとここに戻ります（毎晩の準備か、ホームの「文面を作る」）。
+    {% else %}承認待ちの文面はありません。ホームの「リストを集める」「文面を作る」を押すと、AI が用意します。<br><a class="btn" href="/home">ホームへ</a>{% endif %}
+  {% elif status == 'approved' %}送信待ちの文面はありません。
+  {% else %}この状態の文面はありません。{% endif %}
 </div>
 {% else %}
 <div class="three">
-  <nav class="panel list" aria-label="下書きの一覧">
+  <nav class="panel list" aria-label="文面の一覧">
     {% for d in items %}
-    <a href="/queue?status={{ status }}{{ '&auto=1' if only_auto }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {{ 'aria-current="true"' if current and current.id == d.id }}>{{ d.company }}{% if d.approved_by == 'auto' %} <span class="tag warn" style="font-size:11px">自動</span>{% endif %}<small>{{ d.subject }}</small></a>
+    <a href="/queue?status={{ status }}{{ '&auto=1' if only_auto }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {% if current and current.id == d.id %}aria-current="true"{% endif %}>{{ d.company }}{% if d.approved_by == 'auto' %} <span class="tag warn" style="font-size:11px">自動</span>{% endif %}<small>{{ d.subject }}</small></a>
     {% endfor %}
   </nav>
   {% if current %}
@@ -69,12 +65,13 @@
     <label for="body">本文 <span class="count" data-for="body" data-max="{{ body_max }}"></span></label>
     <textarea class="body" id="body" name="body" {{ '' if editable else 'readonly' }}>{{ edits.body if edits else current.body_final }}</textarea>
     {% if current.channel == 'form' %}<p class="help">フォームの文字数の上限から、署名の分を引いた文字数まで書けます。</p>{% endif %}
+    {% if advice and editable %}<div class="advice"><b>見直すとよい点</b><ul>{% for a in advice %}<li>{{ a }}</li>{% endfor %}</ul></div>{% endif %}
     {% if editable %}
     <p class="help over-msg" hidden style="color:var(--ng)">文字数が上限を超えています。短くしてから保存・承認してください。</p>
     <div class="actions">
       {% if current.status == 'draft' %}<button class="approve" type="submit" formaction="/drafts/{{ current.id }}/approve" title="この文面で承認する">承認</button>{% endif %}
       <button type="submit">保存</button>
-      <button class="danger push" type="submit" formaction="/drafts/{{ current.id }}/reject" formnovalidate onclick="return confirm('この下書きを却下しますか？')">却下</button>
+      <button class="danger push" type="submit" formaction="/drafts/{{ current.id }}/reject" formnovalidate onclick="return confirm('この文面を却下しますか？')">却下</button>
     </div>
     {% if current.status == 'approved' %}<p class="help">承認済みです。編集して保存すると承認待ちに戻り、もう一度承認が必要になります。</p>{% endif %}
     {% if current.status == 'draft' %}
@@ -111,7 +108,7 @@
     {% endif %}
     {% if footer %}
     <details class="panel">
-      <summary>{{ '末尾に付く署名' if current.channel == 'form' else '末尾に付く送信者情報（固定フッター）' }}</summary>
+      <summary>{{ '末尾に付く署名' if current.channel == 'form' else '末尾に付く送信者情報' }}</summary>
       <pre class="footer-preview" style="margin-top:8px">{{ footer.strip() }}</pre>
     </details>
     {% else %}<p class="flash ng">送信者情報が未設定のため送信できません。</p>{% endif %}
