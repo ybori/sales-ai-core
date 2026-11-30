@@ -91,7 +91,7 @@ def test_rejects_wrong_files(payload: bytes, code: str) -> None:
 def test_invalid_contents_restore_previous(home: Paths, conn: sqlite3.Connection) -> None:
     before = {p.name: p.read_text("utf-8") for p in home.strategy.glob("*.md")}
     files = profile_io.export(home.strategy, 1)["files"]
-    files["scoring.md"] = files["scoring.md"].replace(": 30", ": 99")  # 合計が 100 にならない
+    files["scoring.md"] = files["scoring.md"].replace(": 25", ": 99")  # 合計が 100 にならない
     data = json.dumps({"format": profile_io.FORMAT, "format_version": 1, "files": files}).encode()
     with pytest.raises(ValidationError):
         profile_io.import_files(conn, home.profile, home.strategy, data)
