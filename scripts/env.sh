@@ -13,3 +13,9 @@ export UV_PYTHON_BIN_DIR="$SALESAI_TOOLS/python-bin"
 export UV_TOOL_DIR="$SALESAI_TOOLS/uv-tools"
 export UV_TOOL_BIN_DIR="$SALESAI_TOOLS/bin"
 export PLAYWRIGHT_BROWSERS_PATH="$SALESAI_TOOLS/browsers"
+# 利用者の PC では、開発用の道具（検査・テスト）を入れず、PC に元からある Python も使わない
+# （uv が .tools/python に入れた Python だけを使う。PC の Python を消したり上げたりしても壊れない）
+export UV_NO_DEV=1
+export UV_MANAGED_PYTHON=1
+# CI で確かめている版（.github/workflows）。新しすぎる版は、部品の用意が追いつかないことがある
+export UV_PYTHON=3.12

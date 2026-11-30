@@ -61,6 +61,10 @@ def _tool_env(root: Path) -> dict[str, str]:
         "UV_PYTHON_INSTALL_DIR": str(tools / "python"),
         "UV_PYTHON_BIN_DIR": str(tools / "python-bin"),
         "PLAYWRIGHT_BROWSERS_PATH": str(tools / "browsers"),
+        # 開発用の道具を入れず、uv が .tools/python に入れた Python だけを使う（scripts/env.*）
+        "UV_NO_DEV": "1",
+        "UV_MANAGED_PYTHON": "1",
+        "UV_PYTHON": "3.12",
     }
     return {k: v for k, v in env.items() if not os.environ.get(k)}
 
