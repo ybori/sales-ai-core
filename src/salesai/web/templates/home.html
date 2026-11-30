@@ -16,7 +16,7 @@
   <p class="hint">押すと、{{ ai_label }} が裏で作業します。承認と本番の送信は、人が行います。</p>
   <div class="tasks" style="margin-top:12px">
     {% for key, label in tasks %}
-    <form method="post" action="/ai/run">
+    <form method="post" action="/ai/run" data-confirm="{{ task_confirm.get(key, '') }}" onsubmit="return !this.dataset.confirm || confirm(this.dataset.confirm)">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="task" value="{{ key }}"><input type="hidden" name="screen" value="ホーム">
       <button type="submit" class="task ai" {{ 'disabled' if running }}><strong>{{ label }}</strong><span class="hint">{{ task_notes[key] }}</span></button>
@@ -66,6 +66,7 @@
   <table><tbody>
   {% for r in runs %}
     <tr><td><a href="/ai/runs/{{ r.id }}">{{ r.label }}</a></td><td class="hint">{{ r.started_at|localtime }}</td>
+      <td>{% if r.outcome.links %}<a href="{{ r.outcome.links[0][0] }}">{{ r.outcome.summary or r.outcome.links[0][1] }}</a>{% elif r.outcome.summary %}{{ r.outcome.summary }}{% endif %}</td>
       <td>{% if r.status == 'running' %}<span class="tag warn">作業中</span>{% elif r.status == 'done' %}<span class="tag ok">完了</span>{% elif r.status == 'stopped' %}<span class="tag muted">止めました</span>{% else %}<span class="tag ng">止まりました</span>{% endif %}</td></tr>
   {% endfor %}
   </tbody></table>

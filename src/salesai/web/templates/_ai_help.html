@@ -1,0 +1,35 @@
+<div id="aihelp" class="aihelp" {% if pending %}hx-get="/ai/help/part" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
+  <div class="aihelp-log" id="aihelp-log">
+    {% for m in msgs %}
+      {% if m.role == 'note' %}<p class="aiset-note">{{ m.text }}</p>
+      {% elif m.role == 'user' %}<div class="bubble me"><span class="who">あなた</span><span class="txt">{{ m.text }}</span></div>
+      {% elif m.text %}<div class="bubble ai"><span class="who">AI</span><span class="txt">{{ m.text }}</span>
+        {% if m.action %}<div class="aihelp-action">
+          <p class="hint">AI がこの作業をしてよいか確かめています：</p>
+          <p class="aihelp-do">{{ m.action }}</p>
+          {% if m.done_run_id %}<p class="hint">頼みました（<a href="/ai/runs/{{ m.done_run_id }}">作業の記録</a>）</p>
+          {% elif m.id != last_id %}<p class="hint">前に確かめた作業です（実行するときは、もう一度伝えてください）</p>
+          {% elif not pending %}<form hx-post="/ai/help/do" hx-target="#aihelp" hx-swap="outerHTML"><input type="hidden" name="message_id" value="{{ m.id }}"><button type="submit" class="primary">この内容で実行する</button></form>{% endif %}
+        </div>{% endif %}
+        {% if m.run_id in do_runs %}<p class="hint aihelp-links">
+          {% for href, label in outcomes.get(m.run_id, {}).get('links', []) %}<a href="{{ href }}">{{ label }}</a><br>{% endfor %}
+          <a href="/ai/runs/{{ m.run_id }}">作業の記録を見る</a></p>{% endif %}
+      </div>
+      {% elif m.run_status == 'running' %}<div class="bubble ai"><span class="who">AI</span><span class="send-status"><span class="spinner"></span>{{ '作業しています…' if m.run_id in do_runs else '考えています…' }}{% if m.run_last %}（{{ m.run_last }}）{% endif %}</span>
+        <button type="button" class="link" hx-post="/ai/help/stop" hx-target="#aihelp" hx-swap="outerHTML">止める</button></div>
+      {% endif %}
+    {% else %}
+      <p class="hint">今見ている画面（{{ screen_title }}）のことも、AI に伝わります。質問や相談には、読むだけで答えます。設定を変えるなどの作業は、AI が確かめてから、あなたが「この内容で実行する」を押したときだけ行います。</p>
+    {% endfor %}
+  </div>
+  {% if error %}<p class="flash ng" role="alert">{{ error }}</p>{% endif %}
+  <form class="aihelp-compose" hx-post="/ai/help/say" hx-target="#aihelp" hx-swap="outerHTML">
+    <input type="hidden" name="screen" value="" class="aihelp-screen">
+    <textarea name="text" rows="3" required placeholder="{{ 'AI の答えを待っています…' if pending else '例：この画面の見方を教えて / 文面の案を3つ出して' }}" {{ 'disabled' if pending }}></textarea>
+    <div class="actions">
+      <button type="submit" class="primary" {{ 'disabled' if pending }}>送る</button>
+      {% if msgs %}<button type="button" hx-post="/ai/help/new" hx-target="#aihelp" hx-swap="outerHTML" {{ 'disabled' if pending }}>新しい会話</button>{% endif %}
+      <button type="button" class="ai-fab-close">閉じる</button>
+    </div>
+  </form>
+</div>

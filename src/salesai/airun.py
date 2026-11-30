@@ -47,6 +47,7 @@ TASKS: dict[str, tuple[str, str]] = {
     ),
     "monthly": ("月次の集計", "routine スキルの「毎月」の手順で、その月の実績を集計してください。"),
     "ask": ("AI に質問", ""),
+    "ask_do": ("AI の窓で頼んだ作業", ""),
     "chat": ("営業の設定を AI と決める", ""),
 }
 
@@ -323,9 +324,9 @@ class Runner:
             )
         if task not in TASKS:
             raise StateError("unknown_task", "頼めない作業です")
-        if task == "chat" and not prompt.strip():
+        if task in ("chat", "ask_do") and not prompt.strip():
             raise StateError("empty_question", "AI に伝えることを書いてください")
-        if task == "ask" and not question.strip():
+        if task == "ask" and not question.strip() and not prompt.strip():
             raise StateError("empty_question", "質問・依頼を書いてください")
         cmd = self.find(tool)
         if cmd is None:
@@ -461,6 +462,71 @@ def get_run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any] | None:
         ).fetchall()
     ]
     return out
+
+
+#: 作業ごとの、結果を見る場所（DB の増え方で分からない作業）
+RESULT_PAGES = {
+    "report": ("/report", "レポートを見る"),
+    "weekly": ("/report", "レポートを見る"),
+    "monthly": ("/report", "レポートを見る"),
+    "sheet": ("/export/sheets.xlsx", "スプレッドシート用のファイルを取り出す（.xlsx）"),
+}
+
+
+def outcome(conn: sqlite3.Connection, run: dict[str, Any], now: str = "") -> dict[str, Any]:
+    """作業のあいだに増えたもの（リード・外した会社・下書き・営業の設定の版）と、見る場所。
+
+    AI の報告の文ではなく、DB の記録から数える。
+    """
+    start = str(run.get("started_at") or "")
+    end = str(run.get("finished_at") or now or "9999")
+
+    def count(sql: str) -> int:
+        return int(conn.execute(sql, (start, end)).fetchone()[0] or 0)
+
+    leads = count("SELECT COUNT(*) FROM leads WHERE created_at >= ? AND created_at <= ?")
+    sendable = count(
+        "SELECT COUNT(*) FROM leads WHERE created_at >= ? AND created_at <= ?"
+        " AND eligibility = 'ok'"
+    )
+    rejects = count("SELECT COUNT(*) FROM lead_rejects WHERE created_at >= ? AND created_at <= ?")
+    drafts = count("SELECT COUNT(*) FROM drafts WHERE created_at >= ? AND created_at <= ?")
+    versions = [
+        int(r[0])
+        for r in conn.execute(
+            "SELECT version FROM strategy_versions WHERE created_at >= ? AND created_at <= ?"
+            " ORDER BY version",
+            (start, end),
+        )
+    ]
+    links: list[tuple[str, str]] = []
+    if leads:
+        links.append((f"/leads?since={start}&sort=new", f"登録したリード {leads} 件をリストで見る"))
+    if drafts:
+        links.append(("/queue", f"作った下書き {drafts} 件を承認待ちで見る"))
+    if versions:
+        links.append(("/history", f"営業の設定の変更（v{versions[-1]}）を変更の履歴で見る"))
+    page = RESULT_PAGES.get(str(run.get("task") or ""))
+    if page and run.get("status") == "done":
+        links.append(page)
+    parts = []
+    if leads:
+        parts.append(f"登録 {leads}（送信対象 {sendable}）")
+    if rejects:
+        parts.append(f"外した {rejects}")
+    if drafts:
+        parts.append(f"下書き {drafts}")
+    if versions:
+        parts.append(f"営業の設定を v{versions[-1]} に変更")
+    return {
+        "leads": leads,
+        "sendable": sendable,
+        "rejects": rejects,
+        "drafts": drafts,
+        "versions": versions,
+        "links": links,
+        "summary": "・".join(parts),
+    }
 
 
 def recent_runs(conn: sqlite3.Connection, limit: int = 10) -> list[dict[str, Any]]:

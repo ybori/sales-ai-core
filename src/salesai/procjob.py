@@ -64,8 +64,13 @@ class ProcJob:
         argv: list[str],
         env: dict[str, str] | None = None,
         cwd: Path | None = None,
+        close_stdin: bool = False,
     ) -> bool:
-        """始める。すでに動いていれば False。"""
+        """始める。すでに動いていれば False。
+
+        close_stdin なら、入力をすぐ閉じる（入力の終わりを待つコマンドが止まらないように。
+        Codex の exec は、端末につながっていないと、入力の終わりまで読んでから動く）。
+        """
         with self._lock:
             if self.running:
                 return False
@@ -90,6 +95,8 @@ class ProcJob:
                 self.returncode = -1
                 return True
             self._proc = proc
+            if close_stdin and proc.stdin is not None:
+                proc.stdin.close()
         threading.Thread(target=self._read, args=(proc,), daemon=True).start()
         return True
 
