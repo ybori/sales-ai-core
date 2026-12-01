@@ -6,6 +6,7 @@ AI ができるのは put（作成と、再作成依頼への書き直し）だ�
 
 from __future__ import annotations
 
+import difflib
 import re
 import sqlite3
 from datetime import datetime
@@ -294,3 +295,88 @@ def edit(
     )
     audit(conn, actor, "draft.edit", str(draft_id), f"{d['status']} -> {new}")
     return get_draft(conn, draft_id)
+
+
+# ---- 人の直しを、次の文面作りに生かす --------------------------------------------------------
+
+#: 文面を作る AI に渡す、最近の直しの数
+RECENT_EDITS = 5
+RECENT_REDOS = 10
+_DIFF_LINES = 30
+
+
+def recent_edits(conn: sqlite3.Connection, limit: int = RECENT_EDITS) -> list[dict[str, Any]]:
+    """人が AI の案から直した文面（新しい順）。件名の直しと、本文の差分（足した行・消した行）。"""
+    rows = conn.execute(
+        "SELECT id, subject_ai, subject, body_ai, body_final FROM drafts"
+        " WHERE status IN ('approved', 'sending', 'sent', 'failed')"
+        " AND (body_ai != body_final OR subject_ai != subject)"
+        " ORDER BY updated_at DESC, id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    out = []
+    for r in rows:
+        lines = [
+            line
+            for line in difflib.unified_diff(
+                r["body_ai"].splitlines(), r["body_final"].splitlines(), lineterm="", n=0
+            )
+            if line[:1] in "+-" and not line.startswith(("---", "+++"))
+        ]
+        out.append(
+            {
+                "draft_id": r["id"],
+                "subject": None
+                if r["subject_ai"] == r["subject"]
+                else {"ai": r["subject_ai"], "final": r["subject"]},
+                "body_changes": lines[:_DIFF_LINES],
+            }
+        )
+    return out
+
+
+def recent_redo_comments(conn: sqlite3.Connection, limit: int = RECENT_REDOS) -> list[str]:
+    """人が書き直しを頼んだときのコメント（新しい順。同じものは1つにする）。"""
+    rows = conn.execute(
+        "SELECT detail FROM audit_log WHERE action = 'draft.redo' AND detail != ''"
+        " ORDER BY id DESC LIMIT ?",
+        (limit * 3,),
+    ).fetchall()
+    out: list[str] = []
+    for r in rows:
+        text = str(r["detail"]).strip()
+        if text and text not in out and not text.startswith(OUTDATED_REDO_PREFIX):
+            out.append(text)
+    return out[:limit]
+
+
+# ---- 前の版の型で作った下書き ----------------------------------------------------------------
+
+#: まとめて書き直しを頼むときのコメントの頭（人の直しの傾向には数えない）
+OUTDATED_REDO_PREFIX = "営業の設定が新しくなったので"
+
+
+def outdated_drafts(conn: sqlite3.Connection) -> dict[str, list[int]]:
+    """承認待ちのうち、前の版の営業の設定で作ったもの。人が直したものは分けて返す。"""
+    current = strategy.current_version(conn)
+    rows = conn.execute(
+        "SELECT id, body_ai, body_final, subject_ai, subject FROM drafts"
+        " WHERE status = 'draft' AND strategy_version < ? ORDER BY id",
+        (current,),
+    ).fetchall()
+    edited = [
+        r["id"] for r in rows if r["body_ai"] != r["body_final"] or r["subject_ai"] != r["subject"]
+    ]
+    return {"untouched": [r["id"] for r in rows if r["id"] not in edited], "edited": edited}
+
+
+def redo_outdated(conn: sqlite3.Connection, actor: str = "user") -> int:
+    """前の版で作った承認待ち（人が直していないもの）に、新しい版で書き直す依頼を付ける。"""
+    ids = outdated_drafts(conn)["untouched"]
+    comment = (
+        f"{OUTDATED_REDO_PREFIX}（版 {strategy.current_version(conn)}）、"
+        "今の文面の型と方針で書き直してください"
+    )
+    for draft_id in ids:
+        request_redo(conn, draft_id, comment, actor=actor)
+    return len(ids)

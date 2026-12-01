@@ -33,15 +33,15 @@
       </details>
     {% elif f.kind == 'limits' %}
       <div class="row">
-        <label>件名 <input type="number" name="limits_subject" min="5" max="200" value="{{ values[f.key].subject }}" required> 文字以内</label>
-        <label>本文 <input type="number" name="limits_body" min="50" max="5000" value="{{ values[f.key].body }}" required> 文字以内</label>
+        <label class="unit-field">件名<span class="unit"><input type="number" name="limits_subject" min="5" max="200" value="{{ values[f.key].subject }}" required>文字以内</span></label>
+        <label class="unit-field">本文<span class="unit"><input type="number" name="limits_body" min="50" max="5000" value="{{ values[f.key].body }}" required>文字以内</span></label>
       </div>
     {% elif f.kind == 'instagram' %}
       <div class="row">
         {% for rule, label in instagram_labels.items() %}<label><input type="radio" name="{{ f.key }}" value="{{ rule }}" {{ 'checked' if values[f.key] == rule }}> {{ label }}</label>{% endfor %}
       </div>
     {% elif f.kind == 'cap' %}
-      <label><input type="number" name="{{ f.key }}" min="1" max="1000" value="{{ values[f.key] }}" required> 件まで</label>
+      <label class="unit-field"><span class="unit"><input type="number" name="{{ f.key }}" min="1" max="1000" value="{{ values[f.key] }}" required aria-label="{{ f.label }}">件まで</span></label>
     {% endif %}
   </div>
   {% endfor %}
@@ -50,12 +50,13 @@
 
 <div class="panel">
   <h3>書き出し・読み込み</h3>
-  <p class="hint">営業の設定（狙う相手・文面の方針・採点・参考アカウント・文面の型）を1つのファイルにして、別の PC や入れ直したときに読み込めます。パスワード・リスト・送信の記録は含めません。保存のたびの控えは、作業フォルダの profile/versions/ にも残っています。</p>
-  <div class="actions">
-    <a class="btn" href="/strategy/export">書き出す</a>
-    <form hx-post="/strategy/import" hx-encoding="multipart/form-data" hx-target="next .import-out" hx-disabled-elt="find button" class="row">
-      <input type="file" name="file" accept=".json,application/json" required>
-      <button type="submit">読み込む（新しい版にする）</button>
+  <p class="hint">営業の設定（狙う相手・文面の方針・採点・参考アカウント・文面の型）を1つのファイルにして、別の PC や入れ直したときに読み込めます。パスワード・リスト・送信の記録は含めません。前の版は、上の「変更の履歴」からいつでも戻せます。</p>
+  <div class="io-grid">
+    <div><h4>書き出す</h4><a class="btn" href="/strategy/export">ファイルに書き出す</a></div>
+    <form hx-post="/strategy/import" hx-encoding="multipart/form-data" hx-target="next .import-out" hx-disabled-elt="find button">
+      <h4>読み込む</h4>
+      <div class="file-pick"><input type="file" name="file" accept=".json,application/json" required aria-label="読み込むファイル">
+      <button type="submit">読み込む（新しい版にする）</button></div>
     </form>
     <div class="import-out"></div>
   </div>

@@ -1,0 +1,184 @@
+"""文面の改善の流れ。
+
+- 週次の振り返りで AI が作った変更は、改善案として取っておき、確定しない（strategy/ は今の版に戻す）
+- 人がホームで差分を見て「この内容で更新する」を押したときだけ、新しい版になる
+  （AI 用の確定のコマンドはない）
+- 文面を作る AI に、最近の人の直しと書き直しの依頼を渡す
+- 前の版で作った承認待ちは、人が直していないものだけ、まとめて書き直しを頼める
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+
+from salesai import cli, drafts, proposals, strategy
+from salesai.errors import StateError, ValidationError
+from salesai.paths import Paths
+from salesai.web import server
+from tests.conftest import add_lead
+
+TOKEN = "t"
+
+
+def _template(home: Paths) -> str:
+    return (home.strategy / "templates" / "default.md").read_text(encoding="utf-8")
+
+
+def _edit_template(home: Paths, extra: str) -> None:
+    path = home.strategy / "templates" / "default.md"
+    path.write_text(path.read_text(encoding="utf-8") + extra, encoding="utf-8")
+
+
+def _draft(conn: sqlite3.Connection, n: int) -> dict[str, object]:
+    lead = add_lead(conn, n)
+    return drafts.put_draft(
+        conn,
+        {"lead_id": lead["id"], "subject": f"件名{n}", "body": f"本文{n}です。"},
+        strategy.Limits(40, 500),
+    )
+
+
+def test_propose_keeps_the_change_aside_and_restores_strategy(
+    home: Paths, conn: sqlite3.Connection
+) -> None:
+    before = _template(home)
+    with pytest.raises(StateError):
+        proposals.propose(conn, home.profile, home.strategy, "変更なし")
+    _edit_template(home, "\n最後に一言、季節のあいさつを添える。\n")
+    with pytest.raises(ValidationError):
+        proposals.propose(conn, home.profile, home.strategy, " ")
+    p = proposals.propose(conn, home.profile, home.strategy, "締めに季節のあいさつを足す")
+    # 確定はしない。strategy/ は今の版のまま（人の保存や、次の文面作りに混ぜない）
+    assert strategy.current_version(conn) == 1
+    assert _template(home) == before
+    assert not strategy.strategy_changes(conn, home.profile, home.strategy)
+    assert proposals.pending(conn)["id"] == p["id"]
+    lines = proposals.diff(home.profile, p)[0]["lines"]
+    assert {"kind": "add", "text": "最後に一言、季節のあいさつを添える。"} in lines
+    # 新しい案が出たら、前の案は置き換わる
+    _edit_template(home, "\n別の案\n")
+    p2 = proposals.propose(conn, home.profile, home.strategy, "別の案")
+    assert proposals.get(conn, p["id"])["status"] == "replaced"
+    assert proposals.pending(conn)["id"] == p2["id"]
+
+
+def test_apply_makes_a_new_version_and_dismiss_or_stale_close_it(
+    home: Paths, conn: sqlite3.Connection
+) -> None:
+    _edit_template(home, "\n追記A\n")
+    p = proposals.propose(conn, home.profile, home.strategy, "追記A")
+    version = proposals.apply(conn, home.profile, home.strategy, p["id"])
+    assert version == strategy.current_version(conn) == 2
+    assert "追記A" in _template(home)
+    assert proposals.get(conn, p["id"])["status"] == "applied"
+    assert proposals.pending(conn) is None
+    with pytest.raises(StateError):
+        proposals.apply(conn, home.profile, home.strategy, p["id"])
+
+    _edit_template(home, "\n追記B\n")
+    p = proposals.propose(conn, home.profile, home.strategy, "追記B")
+    proposals.dismiss(conn, p["id"])
+    assert proposals.get(conn, p["id"])["status"] == "dismissed"
+    with pytest.raises(StateError):
+        proposals.dismiss(conn, p["id"])
+
+    # 案を作ったあとに版が変わったら、古い案として外す
+    _edit_template(home, "\n追記C\n")
+    p = proposals.propose(conn, home.profile, home.strategy, "追記C")
+    _edit_template(home, "\n人の直し\n")
+    strategy.commit(conn, home.profile, home.strategy, "人の直し", actor="user")
+    with pytest.raises(StateError) as e:
+        proposals.apply(conn, home.profile, home.strategy, p["id"])
+    assert e.value.code == "proposal_stale"
+    assert proposals.pending(conn) is None
+    assert proposals.get(conn, p["id"])["status"] == "stale"
+
+
+def test_ai_can_propose_but_not_apply(home: Paths, conn: sqlite3.Connection) -> None:
+    _edit_template(home, "\n追記\n")
+    assert cli.main(["strategy", "propose", "--note", "追記する", "--json"]) == 0
+    assert proposals.pending(conn) is not None and strategy.current_version(conn) == 1
+    for args in (["strategy", "apply", "1"], ["strategy", "proposal", "apply", "1"]):
+        with pytest.raises(SystemExit):
+            cli.main(args)
+
+
+def test_home_shows_the_proposal_and_people_apply_it(home: Paths, conn: sqlite3.Connection) -> None:
+    client = TestClient(server.create_app(home, token=TOKEN), base_url="http://127.0.0.1")
+    assert "営業の設定の改善案" not in client.get("/home").text
+    old = _draft(conn, 1)
+    _edit_template(home, "\n締めに季節のあいさつ\n")
+    p = proposals.propose(conn, home.profile, home.strategy, "締めに季節のあいさつを足す")
+    page = client.get("/home").text
+    assert "営業の設定の改善案" in page and "締めに季節のあいさつを足す" in page
+    assert '<span class="add">+ 締めに季節のあいさつ</span>' in page
+    r = client.post(
+        f"/strategy/proposal/{p['id']}/apply",
+        data={"csrf_token": TOKEN},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "%E7%89%88" in r.headers["location"]  # 「版」
+    assert strategy.current_version(conn) == 2
+    # 前の版で作った承認待ちは、承認・送信の画面で知らせる
+    queue = client.get("/queue").text
+    assert "前の版の営業の設定で作った文面" in queue and "1 件を新しい型で書き直す" in queue
+    assert old["strategy_version"] == 1
+    # 見送り・決まった案・知らない操作
+    r = client.post(
+        f"/strategy/proposal/{p['id']}/dismiss", data={"csrf_token": TOKEN}, follow_redirects=False
+    )
+    assert "error=" in r.headers["location"]
+    r = client.post(
+        f"/strategy/proposal/{p['id']}/other", data={"csrf_token": TOKEN}, follow_redirects=False
+    )
+    assert r.status_code == 404
+    _edit_template(home, "\n次の案\n")
+    p2 = proposals.propose(conn, home.profile, home.strategy, "次の案")
+    r = client.post(
+        f"/strategy/proposal/{p2['id']}/dismiss", data={"csrf_token": TOKEN}, follow_redirects=False
+    )
+    assert r.status_code == 303 and proposals.pending(conn) is None
+
+
+def test_outdated_drafts_are_rewritten_only_if_untouched(
+    home: Paths, conn: sqlite3.Connection
+) -> None:
+    keep = _draft(conn, 1)
+    redo = _draft(conn, 2)
+    drafts.edit(
+        conn, int(keep["id"]), "件名1（人が直した）", "本文1です。", strategy.Limits(40, 500)
+    )
+    _edit_template(home, "\n新しい方針\n")
+    strategy.commit(conn, home.profile, home.strategy, "新しい方針", actor="user")
+    old = drafts.outdated_drafts(conn)
+    assert old == {"untouched": [redo["id"]], "edited": [keep["id"]]}
+    client = TestClient(server.create_app(home, token=TOKEN), base_url="http://127.0.0.1")
+    r = client.post("/drafts/redo_outdated", data={"csrf_token": TOKEN}, follow_redirects=False)
+    assert r.status_code == 303
+    assert drafts.get_draft(conn, int(redo["id"]))["status"] == "redo_requested"
+    assert drafts.get_draft(conn, int(keep["id"]))["status"] == "draft"
+    # まとめての依頼は、人の直しの傾向には数えない
+    assert drafts.recent_redo_comments(conn) == []
+
+
+def test_draft_guide_passes_recent_edits_and_redo_comments(
+    home: Paths, conn: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    d = _draft(conn, 1)
+    drafts.edit(
+        conn, int(d["id"]), "短い件名", "本文1です。\n最後に一言。", strategy.Limits(40, 500)
+    )
+    drafts.approve(conn, int(d["id"]))
+    d2 = _draft(conn, 2)
+    drafts.request_redo(conn, int(d2["id"]), "もっと短く")
+    assert cli.main(["draft", "guide", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)["data"]
+    edit = out["recent_edits"][0]
+    assert edit["subject"] == {"ai": "件名1", "final": "短い件名"}
+    assert "+最後に一言。" in edit["body_changes"]
+    assert out["recent_redo_comments"] == ["もっと短く"]

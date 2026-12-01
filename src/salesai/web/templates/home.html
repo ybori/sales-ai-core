@@ -10,6 +10,28 @@
   <div class="stat"><span>今週の返信</span><strong>{{ numbers.replies_week }}</strong></div>
 </div>
 
+{% if proposal %}
+<div class="panel proposal">
+  <h3>営業の設定の改善案 <span class="tag ai">AI の振り返り</span></h3>
+  <p>{{ proposal.note }}</p>
+  <details>
+    <summary>変わるところを見る（{{ proposal_diff|length }} ファイル）</summary>
+    {% for f in proposal_diff %}
+    <div class="proposal-file"><p class="hint">{{ f.file }}{% if f.deleted %}（消す）{% endif %}</p>
+      <pre class="diff">{% for l in f.lines %}<span class="{{ l.kind }}">{{ {'add': '+ ', 'del': '- ', 'keep': '  ', 'hunk': ''}[l.kind] }}{{ l.text }}</span>
+{% endfor %}</pre></div>
+    {% endfor %}
+  </details>
+  <div class="actions">
+    <form method="post" action="/strategy/proposal/{{ proposal.id }}/apply" onsubmit="return confirm('この内容で営業の設定を更新します（新しい版になり、あとで戻せます）。よろしいですか？')">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="primary">この内容で更新する</button></form>
+    <form method="post" action="/strategy/proposal/{{ proposal.id }}/dismiss">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">見送る</button></form>
+  </div>
+  <p class="hint">更新すると、次に作る文面から新しい型で作ります。戻すときは「営業の設定」の変更の履歴から戻せます。</p>
+</div>
+{% endif %}
+
 <div class="panel">
   <h3>AI に頼む</h3>
   {% if ai_tool %}

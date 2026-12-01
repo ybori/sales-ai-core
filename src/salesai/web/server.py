@@ -46,6 +46,7 @@ from salesai import (
     procjob,
     profile_io,
     progress,
+    proposals,
     report,
     rules,
     scheduler,
@@ -796,9 +797,39 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             sched_logs=sched.logs(conn),
             sched_busy=scheduler.JOB_LABELS.get(sched.busy, ""),
             auto_update=settings_mod.get(conn, "auto_update") == "1",
+            proposal=(prop := proposals.pending(conn)),
+            proposal_diff=proposals.diff(paths.profile, prop) if prop else [],
             msg=msg,
             error=error,
         )
+
+    @app.post("/strategy/proposal/{proposal_id}/{action}")
+    def strategy_proposal(
+        proposal_id: int, action: str, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        """週次の振り返りで AI が出した改善案を、人が確定する・見送る（AI 用のコマンドはない）。"""
+        try:
+            if action == "apply":
+                version = proposals.apply(
+                    conn, paths.profile, paths.strategy, proposal_id, now=clock()
+                )
+                old = drafts.outdated_drafts(conn)
+                n = len(old["untouched"]) + len(old["edited"])
+                more = (
+                    f"承認待ちの {n} 件は前の版で作った文面です。"
+                    "承認・送信の画面で書き直しを頼めます"
+                    if n
+                    else "次に作る文面から、新しい型で作ります"
+                )
+                return flash_redirect(
+                    "/home", msg=f"営業の設定を版 {version} に更新しました。{more}"
+                )
+            if action == "dismiss":
+                proposals.dismiss(conn, proposal_id, now=clock())
+                return flash_redirect("/home", msg="改善案を見送りました")
+        except SalesAIError as e:
+            return flash_redirect("/home", error=_error_text(e))
+        raise HTTPException(status_code=404)
 
     # ---- 営業の設定（FR-18）-----------------------------------------------------------
 
@@ -1597,6 +1628,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             )
         body_max = drafts.body_limit(conn, current, _limits()) if current else 0
         link_domains = sender.tracked_domains(conn, accs)
+        outdated = drafts.outdated_drafts(conn) if status == "draft" else None
         tabs = {
             s: conn.execute("SELECT COUNT(*) FROM drafts WHERE status = ?", (s,)).fetchone()[0]
             for s in QUEUE_STATUSES
@@ -1624,6 +1656,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             diff_subject=_diff(current["subject_ai"], current["subject"]) if current else "",
             advice=mailguide.check(current["subject"], current["body_final"]) if current else [],
             job=job,
+            outdated=outdated,
+            strategy_now=strategy.current_version(conn),
             edits=edits if current and edits else None,
             only_auto=only_auto,
             auto_sent=auto_sent,
@@ -1636,6 +1670,16 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         )
         response.status_code = status_code
         return response
+
+    @app.post("/drafts/redo_outdated")
+    def drafts_redo_outdated(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        """前の版で作った承認待ち（人が直していないもの）を、新しい型で書き直してもらう。"""
+        n = drafts.redo_outdated(conn)
+        return flash_redirect(
+            "/queue",
+            msg=f"{n} 件の書き直しを頼みました。AI が書き直すと、承認待ちに戻ります"
+            "（毎晩の準備か、ホームの「文面を作る」）",
+        )
 
     @app.post("/drafts/{draft_id}/{action}")
     async def draft_action(

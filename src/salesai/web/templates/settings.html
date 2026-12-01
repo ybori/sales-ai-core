@@ -114,7 +114,7 @@
       <span class="hint">通</span>
       <input type="password" name="password" placeholder="新しいパスワード（変更する場合のみ）" autocomplete="new-password" style="flex:1;min-width:200px" aria-label="新しいパスワード">
       <button type="submit" class="small">更新</button></form></td>
-    <td class="nowrap"><div class="cell-row">
+    <td class="nowrap"><div class="cell-stack account-actions">
       <button class="small" hx-post="/setup/test" hx-vals='{"account_id": "{{ a.id }}"}' hx-target="next .test-out" hx-disabled-elt="this">接続テスト</button>
       <button class="small" hx-post="/settings/account/{{ a.id }}/self_test" hx-target="next .test-out" hx-disabled-elt="this" hx-confirm="{{ a.address }} 自身に、テストメールを1通送ります（営業先には送りません）。よろしいですか？" title="このアドレス自身に、営業のメールと同じ形のテストメールを1通送る">自分宛てにテスト送信</button>
       <form method="post" action="/settings/account/{{ a.id }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
