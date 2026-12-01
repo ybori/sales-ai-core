@@ -77,3 +77,23 @@ def test_cli_guide_and_put_returns_advice(
     assert cli.main(["--home", str(home.home), "--json", "draft", "put", "--data", data]) == 0
     saved = json.loads(capsys.readouterr().out)["data"]["drafts"][0]
     assert any("重要" in a for a in saved["advice"])
+
+
+def test_times_in_subject_is_flagged() -> None:
+    assert any("何倍" in a for a in mailguide.check("問い合わせが3倍に", "本文"))
+
+
+def test_guide_tells_how_to_introduce_yourself(
+    home: Paths, conn: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """送信者情報が空なら仮の名前を作らせず、決まっていればその名前で名乗らせる。"""
+    from tests.conftest import set_sender
+
+    assert cli.main(["--home", str(home.home), "--json", "draft", "guide"]) == 0
+    out = json.loads(capsys.readouterr().out)["data"]
+    assert out["sender"] == {"company": "", "name": ""}
+    assert "仮の名前" in out["guide"] and "と申します。」と書く" not in out["guide"]
+    set_sender(conn)
+    assert cli.main(["--home", str(home.home), "--json", "draft", "guide"]) == 0
+    out = json.loads(capsys.readouterr().out)["data"]
+    assert "「テスト株式会社の山田 太郎と申します。」と書く" in out["guide"]

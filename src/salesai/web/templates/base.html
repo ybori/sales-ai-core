@@ -13,13 +13,13 @@
     <h1>営業AI</h1>
     {% set here = request.url.path %}
     {% if not onboard[2] %}<a href="/start" class="{{ 'on' if here.startswith('/start') }}">はじめの準備 <span class="badge ai" title="済んだ手順">{{ onboard[0] }}/{{ onboard[1] }}</span></a>{% endif %}
-    <a href="/home" class="{{ 'on' if here.startswith('/home') }}">ホーム</a>
+    <a href="/home" class="{{ 'on' if here.startswith(('/home', '/ai/runs')) }}">ホーム</a>
     <a href="/queue" class="{{ 'on' if here.startswith('/queue') }}">承認・送信 {% if counts.queue %}<span class="badge" title="確かめていない文面">{{ counts.queue }}</span>{% endif %}</a>
     <a href="/leads" class="{{ 'on' if here.startswith('/leads') }}">リスト</a>
     <a href="/report" class="{{ 'on' if here.startswith('/report') }}">レポート {% if counts.pending %}<span class="badge warn">要確認 {{ counts.pending }}</span>{% endif %}</a>
     <hr>
     <a href="/strategy/ai" class="{{ 'on' if here.startswith(('/strategy', '/templates', '/history')) }}">営業の設定</a>
-    <a href="/settings" class="{{ 'on' if here.startswith(('/settings', '/ai', '/setup')) }}">設定</a>
+    <a href="/settings" class="{{ 'on' if here.startswith(('/settings', '/ai', '/setup')) and not here.startswith('/ai/runs') }}">設定</a>
   </nav>
   <main>
     {% if setup_done %}

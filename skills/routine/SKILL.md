@@ -34,7 +34,8 @@ description: 定期実行用の手順。夜（アプリから。収集・採点�
    - 最後の行の JSON の `message` を、要約の先頭に書く（「最新版です」「最新版に更新しました」「自動では更新しません（理由）」など）。
    - `updated` が true なら、このファイル（`skills/routine/SKILL.md`）を読み直してから、次の手順に進む（手順が変わっていることがある）。
    - 更新できなかったとき（`updated` が false）も、止まらずに今の版で次の手順に進む。
-1. 診断: `uv run salesai doctor --json`。不合格があれば作業を止め、`hint` を記録して終わる。
+1. 診断: `uv run salesai doctor --json`。不合格（`level` が error）があれば作業を止め、`hint` を記録して終わる。
+   注意（warn）では止めない。`keychain` の注意は AI ツールの制限のせいで、リスト集めと文面作りには関係しない。
 2. 返信の確認: check-replies の手順（`uv run salesai replies sync --json`）。返信があった相手は `uv run salesai deal set --json --data '{"lead_id": N, "status": "replied"}'` で記録する。
 3. 新規の収集と類似アカウント発掘（送れる枠に届くまで）:
    1. `uv run salesai lead today --json` で、今日の目標と進み具合を見る。

@@ -127,3 +127,30 @@ def test_connect_page_login_and_check(
     check = next(c for c in calls if c["args"][:1] == ["exec"])
     assert "--sandbox" in check["args"] and "read-only" in check["args"]
     assert Path(check["cwd"]).resolve() == home.home.resolve()
+
+
+def test_install_output_is_folded_unless_it_failed() -> None:
+    """入れるときの細かな出力は畳んでおき、うまくいかなかったときだけ開く。ログインの出力は出す。"""
+    from jinja2 import Environment, FileSystemLoader
+
+    from salesai.web import server
+
+    env = Environment(
+        loader=FileSystemLoader(Path(server.__file__).parent / "templates"), autoescape=True
+    )
+    env.filters["linkify"] = lambda s: s
+    tpl = env.get_template("_ai_job.html")
+    lines = ["added 120 packages in 3s"]
+    job = {"label": "Codex を入れています", "running": False, "returncode": 0, "lines": lines}
+    html = tpl.render(job=job)
+    assert "<details >" in html and "詳しい記録" in html and "コードを貼り付け" not in html
+    html = tpl.render(job={**job, "returncode": 1})
+    assert "<details open>" in html
+    login = {
+        "label": "Codex にログインしています",
+        "running": True,
+        "returncode": None,
+        "lines": lines,
+    }
+    html = tpl.render(job=login)
+    assert "<details" not in html and "added 120 packages" in html and "コードを貼り付け" in html

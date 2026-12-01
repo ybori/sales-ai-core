@@ -275,9 +275,15 @@ def test_t22_release_update_rolls_back_when_sync_fails(
     root, _ = installed
     monkeypatch.setenv("FAKE_UV_FAIL", "sync")
     gh = FakeGitHub("0.2.0", NEW)
+    monkeypatch.delenv("SALESAI_APP", raising=False)
     out = au.update(root, fetch=gh.fetch, download=gh.download)
     assert out["updated"] is False and "元の版に戻しました" in str(out["message"])
+    assert "「はじめる」" in str(out["message"])
     assert (root / "src" / "app.py").read_text("utf-8") == "v1"
+    # アプリから動いているときは、アプリの利用者に関係のない「はじめる」の案内を出さない
+    monkeypatch.setenv("SALESAI_APP", "1")
+    out = au.update(root, fetch=gh.fetch, download=gh.download)
+    assert "元の版に戻しました" in str(out["message"]) and "はじめる" not in str(out["message"])
     assert (root / "old_only.txt").exists() and not (root / "src" / "new.py").exists()
     assert 'version = "0.1.0"' in (root / "pyproject.toml").read_text("utf-8")
     assert not list((root / ".tools").glob("update-*"))  # 控えは片付ける
@@ -287,9 +293,9 @@ def test_release_update_refuses_bad_downloads(installed: tuple[Path, Path]) -> N
     root, _ = installed
     gh = FakeGitHub("0.2.0", NEW)
     gh.sha = "0" * 64
-    assert "SHA-256" in str(au.update(root, fetch=gh.fetch, download=gh.download)["message"])
+    assert "壊れていた" in str(au.update(root, fetch=gh.fetch, download=gh.download)["message"])
     gh2 = FakeGitHub("0.2.0", {"../evil.txt": "x"})
-    assert "危ないパス" in str(au.update(root, fetch=gh2.fetch, download=gh2.download)["message"])
+    assert "危ない場所" in str(au.update(root, fetch=gh2.fetch, download=gh2.download)["message"])
     gh3 = FakeGitHub("0.2.0", NEW)
     gh3.fail_download = True
     assert "ダウンロードできなかった" in str(
@@ -309,7 +315,7 @@ def test_release_update_other_cases(installed: tuple[Path, Path]) -> None:
 
     assert "ネットワーク" in str(au.update(root, fetch=offline)["message"])
     no_assets = lambda repo: {"tag_name": "v0.3.0", "assets": []}  # noqa: E731
-    assert "配布物が見つからない" in str(au.update(root, fetch=no_assets)["message"])
+    assert "ファイルが見つからない" in str(au.update(root, fetch=no_assets)["message"])
     assert au._version_tuple("v1.10.0") > au._version_tuple("1.9.9")
 
 

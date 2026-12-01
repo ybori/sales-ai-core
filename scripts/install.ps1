@@ -11,7 +11,7 @@ Write-Host "[[step:uv]]"
 # PC に元からある uv は使わない（古い版や、ほかの機種用の uv が入っていることがあるため）。
 # いつもこのフォルダの uv を使う
 if (-not (Test-Path (Join-Path $env:SALESAI_TOOLS "bin\uv.exe"))) {
-  Write-Host "uv を導入します（このフォルダの .tools\bin に入れます）…"
+  Write-Host "準備に使う道具を入れます…"
   New-Item -ItemType Directory -Force -Path (Join-Path $env:SALESAI_TOOLS "bin") | Out-Null
   # UV_UNMANAGED_INSTALL：指定した場所に入れ、PATH やユーザーの環境変数を変えない
   $env:UV_UNMANAGED_INSTALL = Join-Path $env:SALESAI_TOOLS "bin"
@@ -35,5 +35,5 @@ $ErrorActionPreference = "Continue"
 uv cache prune --ci 2>&1 | Out-Null
 $ErrorActionPreference = "Stop"
 Write-Host ""
-Write-Host "導入が終わりました。次のコマンドで診断します: .\salesai.cmd doctor"
+Write-Host "準備が終わりました。"
 exit 0

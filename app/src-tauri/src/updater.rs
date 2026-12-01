@@ -32,7 +32,7 @@ pub async fn check_once(app: &AppHandle) -> bool {
         .dialog()
         .message(format!(
             "新しい営業AI のアプリ（v{}）があります。更新しますか？\n\n\
-             更新のあと、アプリを開き直します。データと営業ロジックはそのまま残ります。",
+             更新のあと、アプリを開き直します。データと営業の設定はそのまま残ります。",
             update.version
         ))
         .title("アプリの更新")

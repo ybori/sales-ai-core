@@ -42,7 +42,9 @@
     <a href="/settings#routine">変える</a>
   </p>
   {% if routine_on and not in_app %}<p class="hint">毎晩の準備は、営業AI のアプリが動いているときに行います（ブラウザで開いているときは行いません）。</p>{% endif %}
-  {% if routine_on and sched_logs.night and sched_logs.night.status not in ('done', 'skipped') %}
+  {% if routine_on and sched_logs.night and sched_logs.night.routine_stopped %}
+  <p class="notice" style="margin:12px 0 0">前回の毎晩の準備は、AI が手順の途中で止めました。上の理由を確かめてください。直らないときは、AI に「夜の作業をして」と頼むと、同じ手順をやり直します。</p>
+  {% elif routine_on and sched_logs.night and sched_logs.night.status not in ('done', 'skipped') %}
   <p class="notice" style="margin:12px 0 0">前回の毎晩の準備は済みませんでした。夜も PC の電源を入れたまま（電源につないでいるときはスリープしない設定）にしてください。止まっていたときは、次に PC とアプリが動いたときに1回だけ行います。</p>
   {% endif %}
 </div>

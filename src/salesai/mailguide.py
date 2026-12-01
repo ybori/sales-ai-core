@@ -67,6 +67,19 @@ def guide(for_template: bool = False) -> str:
     return "\n".join(p for p in parts if p)
 
 
+def self_intro(company: str, name: str) -> str:
+    """名乗りの決まり（送信者情報から。空のときに仮の名前を作らせない）。"""
+    company, name = company.strip(), name.strip()
+    if company and name:
+        return f"名乗り: 「{company}の{name}と申します。」と書く。"
+    return (
+        "名乗り: 送信者の会社名・名前がまだ設定されていない。名前は書かず、"
+        "「初めてご連絡いたします。」のあとに、何をしている者かだけを1文で書く"
+        "（「〜のお手伝いをしております。」）。仮の名前や「〜担当」のような名乗りを作らない"
+        "（送るときは、末尾に送信者情報が必ず付く）。"
+    )
+
+
 SUBJECT_SOFT_MAX = 30
 BODY_SOFT_MAX = 400
 _NG_SUBJECT_WORDS = ("無料", "至急", "重要")
@@ -103,6 +116,6 @@ def check(subject: str, body: str) -> list[str]:
     for word, why in _NG_BODY:
         if word in text:
             out.append(why)
-    if _TIMES_RE.search(text):
+    if _TIMES_RE.search(text) or _TIMES_RE.search(subject):
         out.append("「何倍」のような効果の誇示は避けます")
     return out

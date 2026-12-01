@@ -86,6 +86,23 @@ def due_jobs(now_local: datetime, cfg: dict[str, str], last: dict[str, str]) -> 
     return out
 
 
+def _last_routine_id(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT COALESCE(MAX(id), 0) FROM routine_runs").fetchone()
+    return int(row[0])
+
+
+def _stopped_routine(conn: sqlite3.Connection, kind: str, after_id: int) -> str | None:
+    """この AI の作業で記録された定期実行が「途中で停止」なら、その要約を返す。"""
+    row = conn.execute(
+        "SELECT status, summary FROM routine_runs WHERE kind = ? AND id > ?"
+        " ORDER BY id DESC LIMIT 1",
+        (kind, after_id),
+    ).fetchone()
+    if row is None or row[0] != "stopped":
+        return None
+    return str(row[1] or "")
+
+
 @contextlib.contextmanager
 def keep_awake() -> Iterator[None]:
     """作業のあいだ、OS にスリープを止めるよう頼む（終わったら元に戻す）。"""
@@ -229,6 +246,7 @@ class Scheduler:
             }
         # 人が頼んだ作業が動いていれば、終わるまで待つ
         self.runner.wait(AI_TIMEOUT)
+        before = _last_routine_id(conn)
         try:
             run_id = self.runner.start(tool, task, screen=airun.TASKS[task][0])
         except Exception as e:
@@ -237,11 +255,21 @@ class Scheduler:
         if self.runner.running:
             self.runner.stop()
         run = airun.get_run(conn, run_id) or {}
-        return {
+        log: dict[str, Any] = {
             "status": run.get("status", "failed"),
             "run_id": run_id,
             "message": run.get("error") or "AI の作業が終わりました",
         }
+        # AI が手順の途中で止めたとき（routine finish --status stopped）は、その理由を出す。
+        # AI ツール自体は正常に終わるので、ここで見ないと「済み」に見えてしまう
+        stopped = _stopped_routine(conn, task, before)
+        if stopped is not None and log["status"] == "done":
+            log.update(
+                status="stopped",
+                routine_stopped=True,
+                message=f"途中で止まりました：{stopped}" if stopped else "途中で止まりました",
+            )
+        return log
 
     def _night(self, conn: sqlite3.Connection) -> dict[str, Any]:
         with self.awake():

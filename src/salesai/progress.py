@@ -73,7 +73,17 @@ def goal_for(conn: sqlite3.Connection, task: str, now: datetime) -> tuple[int, s
         )
     pending = leads.pending_drafts(conn)
     waiting = pending["email"] + pending["form"]
-    todo = sum(max(capacity[k] - pending[k], 0) for k in ("email", "form"))
+    # 文面を作れる相手（送信対象。まだ送っていない下書きのある相手も含む）より多くは作れない
+    stock = leads.sendable_stock(conn)
+    todo = sum(max(min(capacity[k], stock[k]) - pending[k], 0) for k in ("email", "form"))
+    full = sum(max(capacity[k] - pending[k], 0) for k in ("email", "form"))
+    if todo < full:
+        have = stock["email"] + stock["form"]
+        return todo, (
+            f"今日作る数：{todo} 件（文面を作れる相手 {have} 件"
+            f" − まだ送っていない下書き {waiting} 件。"
+            f"{cap_text}。もっと作るには、先にリストを集めます）"
+        )
     return todo, f"今日作る数：{todo} 件（{cap_text} − まだ送っていない下書き {waiting} 件）"
 
 

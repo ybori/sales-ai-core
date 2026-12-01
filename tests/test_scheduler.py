@@ -246,3 +246,63 @@ def test_schedule_times_on_home(home: Paths, conn: sqlite3.Connection) -> None:
 def test_keep_awake_is_safe() -> None:
     with scheduler.keep_awake():
         pass
+
+
+class _StopsRoutine:
+    """AI ツールは正常に終わるが、手順の途中で routine finish --status stopped を記録した。"""
+
+    running = False
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.conn = conn
+
+    def wait(self, timeout: float) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+    def start(self, tool: str, task: str, screen: str = "") -> int:
+        out = routine.start(self.conn, kind=task)
+        routine.finish(self.conn, out["run_id"], "stopped", "診断で止めました")
+        return 1
+
+
+def test_night_shows_routine_stopped_by_ai(
+    home: Paths, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 前の晩の「途中で停止」は、この晩の結果に混ぜない
+    old = routine.start(conn, kind="night")
+    routine.finish(conn, old["run_id"], "stopped", "前の晩")
+    monkeypatch.setattr(airun, "get_run", lambda c, rid: {"status": "done"})
+    settings.set_value(conn, "ai_tool", "codex")
+    settings.set_value(conn, "auto_update", "0")
+    now = datetime(2026, 12, 2, 1, 0, tzinfo=UTC)
+    spy = Spy()
+    sched = scheduler.Scheduler(
+        home,
+        _StopsRoutine(conn),  # type: ignore[arg-type]
+        lambda: now,
+        update=spy.update,
+        sync_replies=spy.sync,
+        send=spy.send,
+        awake=spy.awake,
+    )
+    sched._put(conn, "sched_last_morning", scheduler.period_key("morning", date(2026, 12, 2)))
+    for job in ("weekly", "monthly"):
+        sched._put(conn, f"sched_last_{job}", scheduler.period_key(job, date(2026, 12, 2)))
+    assert sched.tick() == ["night"]
+    log = sched.logs(conn)["night"]
+    assert log["status"] == "stopped" and log["routine_stopped"]
+    assert log["message"] == "途中で止まりました：診断で止めました"
+    settings.set_value(conn, "routine_enabled", "1")
+    page = TestClient(create_app(home, token="t")).get("/home")
+    assert "AI が手順の途中で止めました" in page.text and "診断で止めました" in page.text
+
+
+def test_night_done_when_routine_finished(home: Paths, conn: sqlite3.Connection) -> None:
+    before = scheduler._last_routine_id(conn)
+    out = routine.start(conn, kind="night")
+    routine.finish(conn, out["run_id"], "done", "下書き 3 件")
+    assert scheduler._stopped_routine(conn, "night", before) is None
+    assert scheduler._stopped_routine(conn, "weekly", before) is None

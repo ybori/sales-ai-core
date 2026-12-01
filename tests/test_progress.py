@@ -106,3 +106,24 @@ def test_finished_below_goal_says_so() -> None:
     out["sendable"] = 12
     v = progress.view(run, out, "2026-11-30T00:11:00+00:00")
     assert v["percent"] == 100 and "届きませんでした" not in v["now"]
+
+
+def test_draft_goal_is_capped_by_leads_that_can_get_one(conn: sqlite3.Connection) -> None:
+    """送れる枠より相手が少ないときは、作れる相手の数を目標にする（バーが半分で終わらない）。"""
+    from datetime import UTC, datetime
+
+    from salesai import drafts, strategy
+    from tests.conftest import add_lead
+
+    _ready(conn)
+    now = datetime(2026, 12, 1, 1, 0, tzinfo=UTC)
+    first = add_lead(conn, 1)
+    for n in (2, 3):
+        add_lead(conn, n)
+    goal, note = progress.goal_for(conn, "draft", now)
+    assert goal == 3 and "文面を作れる相手 3 件" in note and "先にリストを集めます" in note
+    drafts.put_draft(
+        conn, {"lead_id": first["id"], "subject": "件名", "body": "本文"}, strategy.Limits(20, 100)
+    )
+    goal, note = progress.goal_for(conn, "draft", now)
+    assert goal == 2 and "まだ送っていない下書き 1 件" in note

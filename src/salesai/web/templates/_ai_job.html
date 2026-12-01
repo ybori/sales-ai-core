@@ -3,16 +3,23 @@
   <h3>{% if job.running %}<span class="spinner"></span>{% endif %}{{ job.label }}</h3>
   {% if not job.running %}
     {% if job.returncode == 0 %}<p class="tag ok">終わりました</p>
-    {% else %}<p class="tag ng">止まりました（{{ job.returncode }}）。下の記録を確かめて、もう一度試してください</p>{% endif %}
+    {% else %}<p class="tag ng">止まりました。下の記録を確かめて、もう一度試してください</p>{% endif %}
   {% endif %}
-  {% if job.lines %}<pre class="diff-text" style="max-height:260px;overflow:auto">{% for line in job.lines[-80:] %}{{ line|linkify }}
-{% endfor %}</pre>{% endif %}
-  {% if job.running %}
+  {% set login = 'ログイン' in job.label %}
+  {% if job.lines and login %}<pre class="diff-text" style="max-height:260px;overflow:auto">{% for line in job.lines[-80:] %}{{ line|linkify }}
+{% endfor %}</pre>
+  {% elif job.lines %}{# 入れるときの細かな出力は、うまくいかなかったときだけ見ればよい #}
+  <details {{ 'open' if not job.running and job.returncode != 0 }}><summary class="hint">詳しい記録（うまくいかなかったときに）</summary>
+  <pre class="diff-text" style="max-height:260px;overflow:auto">{% for line in job.lines[-80:] %}{{ line|linkify }}
+{% endfor %}</pre></details>{% endif %}
+  {% if job.running and login %}
   <form hx-post="/ai/job/input" hx-target="#ai-job" hx-swap="outerHTML" class="row">
     <label class="hint">ブラウザに表示されたコードを貼り付けるよう求められたときだけ使います
       <input name="text" autocomplete="off" style="min-width:260px"></label>
     <button type="submit" class="small">送る</button>
   </form>
+  {% endif %}
+  {% if job.running %}
   <button type="button" class="small danger" hx-post="/ai/job/stop" hx-target="#ai-job" hx-swap="outerHTML">止める</button>
   {% endif %}
 </div>

@@ -432,3 +432,17 @@ def test_routine_commands_and_doctor(home: Paths, capsys: pytest.CaptureFixture[
     assert run(capsys, "routine", "start")[1]["data"]["run"] is False
     checks = {c["name"]: c for c in run(capsys, "doctor")[1]["data"]["checks"]}
     assert "オフ" in checks["routine"]["detail"]
+
+
+def test_doctor_keychain_unavailable_is_a_warning(
+    home: Paths, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AI ツールの制限の中ではキーチェーンが使えない。夜の作業を止めないよう、注意にとどめる。"""
+    from salesai import credentials
+
+    run(capsys, "init")
+    monkeypatch.setattr(credentials, "selftest", lambda: (False, "KeyringError: denied"))
+    code, out = run(capsys, "doctor")
+    assert code == 0 and out["data"]["ok"], out
+    kc = {c["name"]: c for c in out["data"]["checks"]}["keychain"]
+    assert kc["level"] == "warn" and "リスト集めと文面作りは続けられます" in kc["hint"]
