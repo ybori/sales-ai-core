@@ -46,7 +46,7 @@
   </form>
   <dl class="facts" style="margin-top:12px">
     <dt>前回</dt><dd>{% if sched_logs.night %}{{ sched_logs.night.at|localtime }}　{{ sched_logs.night.message }}{% else %}まだ動いていません{% endif %}</dd>
-    <dt>自動更新</dt><dd>{{ 'オン（毎晩の準備の最初に、新しい版があれば更新します）' if routine.auto_update else 'オフ' }}{% if sched_logs.night and sched_logs.night['update'] %}　<span class="hint">{{ sched_logs.night['update'] }}</span>{% endif %}</dd>
+    <dt>自動更新</dt><dd>{{ 'オン（新しい版が出たら、作業していないときに自動で更新します）' if routine.auto_update else 'オフ' }}{% if sched_logs.night and sched_logs.night['update'] %}　<span class="hint">{{ sched_logs.night['update'] }}</span>{% endif %}</dd>
     <dt>今の版</dt><dd>v{{ code_version or app_version }}</dd>
   </dl>
   {% if routine.overdue %}<p class="notice" style="margin-top:12px">毎晩の準備が2日以上済んでいません。夜も PC の電源を入れたまま（スリープしない設定）で、アプリを開いておいてください。</p>{% endif %}

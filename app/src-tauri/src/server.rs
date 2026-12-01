@@ -67,6 +67,38 @@ pub fn wait_ready(port: u16, timeout: Duration) -> bool {
     false
 }
 
+/// 管理画面から JSON を受け取る（127.0.0.1 だけ。外への通信はしない）。
+pub fn get_json(port: u16, path: &str) -> Option<serde_json::Value> {
+    use std::io::{Read, Write};
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .ok()?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .ok()?;
+    write!(
+        stream,
+        "GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nAccept: application/json\r\n\r\n"
+    )
+    .ok()?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).ok()?;
+    parse_json_response(&raw)
+}
+
+/// HTTP の応答から、200 のときの本文の JSON を取り出す。
+pub fn parse_json_response(raw: &[u8]) -> Option<serde_json::Value> {
+    let text = std::str::from_utf8(raw).ok()?;
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    let status = head.lines().next()?;
+    if status.split_whitespace().nth(1)? != "200" {
+        return None;
+    }
+    serde_json::from_str(body).ok()
+}
+
 /// 動いている管理画面。止めるときは子のプロセスごと止める。
 pub struct Server {
     child: Child,
@@ -105,6 +137,15 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_json_only_from_ok_responses() {
+        let ok = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"busy\":false}";
+        assert_eq!(parse_json_response(ok).unwrap()["busy"], false);
+        let ng = b"HTTP/1.1 400 Bad Request\r\n\r\n{\"busy\":false}";
+        assert!(parse_json_response(ng).is_none());
+        assert!(parse_json_response(b"garbage").is_none());
+    }
 
     #[test]
     fn free_port_is_usable() {

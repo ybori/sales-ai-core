@@ -296,7 +296,7 @@ def main() -> int:  # pragma: no cover - 管理画面のボタンから別の処
             print(f"対処: {e.hint}", flush=True)
         return 1
     print(f"入れた場所: {out['path']}", flush=True)
-    print("次に「ログイン」を押してください。", flush=True)
+    print("次に「ブラウザでログイン」を押してください。", flush=True)
     return 0
 
 

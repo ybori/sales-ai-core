@@ -436,9 +436,32 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     CHECK_PROMPT = "営業AI からの接続の確認です。「OK」とだけ答えてください。"
 
     def ai_job_view(request: Request) -> HTMLResponse:
-        return templates.TemplateResponse(
-            request, "_ai_job.html", {"request": request, "job": ai_job.snapshot()}
-        )
+        job = ai_job.snapshot()
+        resp = templates.TemplateResponse(request, "_ai_job.html", {"request": request, "job": job})
+        if job.get("label") and not job.get("running") and request.headers.get("HX-Request"):
+            # 終わったら画面全体を読み直す（「入っています」やログインのボタンを出すため。
+            # 読み直した画面は待ち受けをしないので、繰り返さない）
+            resp.headers["HX-Refresh"] = "true"
+        return resp
+
+    @app.get("/app/state")
+    def app_state(conn: sqlite3.Connection = Depends(get_conn)) -> dict[str, Any]:
+        """アプリが自分を更新してよいかを確かめる（作業の途中で開き直さないため）。"""
+        busy = [
+            name
+            for name, on in (
+                ("AI の作業", runner.running),
+                ("AI ツールの導入・ログイン", ai_job.running),
+                ("送信", job.running),
+                ("毎晩の準備", bool(sched.busy)),
+            )
+            if on
+        ]
+        return {
+            "busy": bool(busy),
+            "doing": busy,
+            "auto_update": settings_mod.get(conn, "auto_update") == "1",
+        }
 
     @app.get("/ai", response_class=HTMLResponse)
     def ai_page(
@@ -1998,8 +2021,10 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         settings_mod.set_value(conn, "auto_update", "1" if on else "0")
         return flash_redirect(
             "/settings",
-            msg="自動更新をオンにしました（毎晩の準備の最初に、最新版を確かめます）"
+            msg="自動更新をオンにしました（新しい版が出たら、作業していないときに更新します）"
             if on
+            else "自動更新をオフにしました（新しい版が出たら、更新するかをお聞きします）"
+            if os.environ.get("SALESAI_APP") == "1"
             else "自動更新をオフにしました（更新は「はじめる」のメニュー 3 で行います）",
         )
 
