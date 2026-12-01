@@ -65,7 +65,7 @@ code { font-family: var(--mono); font-size: 12px; background: var(--sunken); bor
   font-variant-numeric: tabular-nums; }
 .badge.warn { background: var(--warn-mark); }
 
-main { padding: 0 32px 72px; min-width: 0; max-width: 1560px; }
+main { padding: 0 32px 104px; min-width: 0; max-width: 1560px; }
 main > :first-child:not(.mode-band) { margin-top: 28px; }
 
 /* ---- 本番か試験か：どの画面でも上端に出す ---- */
@@ -236,7 +236,7 @@ ins { background: var(--ok-weak); color: var(--ok); text-decoration: none; }
 .empty .btn { margin-top: 12px; }
 
 /* ---- 数字 ---- */
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: var(--gap); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: var(--gap); }
 .panel .stats { margin-bottom: 0; }
 .stat { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
 .panel .stat { background: var(--sunken); }
@@ -582,3 +582,26 @@ html { scroll-behavior: smooth; }
 .diff .hunk { color: var(--muted); display: block; }
 .notice.outdated { justify-content: space-between; align-items: center; }
 .notice.outdated form { flex: none; }
+
+/* レイアウトの崩れの直し（2026-12-01 の全ページ調査）
+ * 数と単位の欄：入力欄は数字の幅だけにし、単位（文字以内・件まで）を同じ行に置く */
+.unit-field .unit { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-weight: 400; }
+.unit-field .unit input { width: 120px; flex: none; }
+.row > label { margin-top: 0; }
+/* ボタンの並びのあとに、説明や枠が続くときは間をあける */
+.actions + .help, .actions + .hint, .actions + p { margin-top: 12px; }
+main > form > .actions:last-child { margin-bottom: 24px; }
+/* 書き出しと読み込みを、左右（狭いときは上下）に並べる */
+.io-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px 24px; margin-top: 12px; align-items: start; }
+.io-grid h4 { margin: 0 0 8px; font-size: 14px; }
+.io-grid .import-out { grid-column: 1 / -1; }
+.io-grid .import-out:empty { display: none; }
+.file-pick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.file-pick input[type=file] { max-width: 100%; font-size: 13px; }
+/* 表の中の小さなフォーム：選ぶ欄と保存は同じ行に、入力欄は残りの幅に広げる */
+td > form.cell-row { flex-wrap: nowrap; }
+td > form.cell-row input[type=text] { min-width: 0; }
+td > form.cell-row button { flex: none; }
+/* 送信アドレスの行の操作は、幅によらず縦に並べる */
+.account-actions { align-items: stretch; }
+.account-actions form, .account-actions button { width: 100%; }
