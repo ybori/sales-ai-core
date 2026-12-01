@@ -442,3 +442,20 @@ def test_signature_field_checks() -> None:
     thin = rules.LINE_STYLES["thin"][1]
     assert rules.signature_line(replace(SENDER, line="custom")) == thin
     assert rules.signature_line(replace(SENDER, line="??")) == thin
+
+
+@pytest.mark.parametrize(
+    ("sent", "bounced", "verdict"),
+    [
+        (0, 0, "ok"),
+        (20, 1, "ok"),  # 送った数が少ないうちは、1通で注意にしない
+        (20, 2, "warn"),
+        (100, 2, "ok"),
+        (100, 3, "warn"),
+        (40, 3, "stop"),
+        (100, 5, "stop"),
+    ],
+)
+def test_bounce_verdict(sent: int, bounced: int, verdict: str) -> None:
+    """届かなかった割合のしきい値（#6）：割合と数の両方を満たしたときだけ、注意・停止にする。"""
+    assert rules.bounce_verdict(sent, bounced) == verdict

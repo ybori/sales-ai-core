@@ -51,7 +51,10 @@ def test_admin_ui_shows_terms_until_agreed(home: Paths, conn: sqlite3.Connection
     r = client.get("/queue", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/terms"
     page = client.get("/terms")
-    assert "送信者" in page.text and "同意して始める" in page.text
+    assert "同意して始める" in page.text
+    # 先に読んでほしいこと・メールサービスの規約・責任の範囲（故意または重大な過失を除く）
+    for phrase in ("メールの送り主は、あなたです", "メールサービスの規約", "故意または重大な過失"):
+        assert phrase in page.text, phrase
     # htmx の部分更新と静的ファイルは止めない
     assert client.get("/static/app.css").status_code == 200
     assert client.post("/terms", data={"ok": "1"}, follow_redirects=False).status_code == 403

@@ -223,6 +223,15 @@ ins { background: var(--ok-weak); color: var(--ok); text-decoration: none; }
 .test-result { list-style: none; padding: 0; margin: 0; }
 .test-result li { padding: 2px 0; }
 .test-result .ok { color: var(--ok); } .test-result .ng { color: var(--live); }
+.test-result .warn { color: var(--warn); }
+.test-result .hint { color: var(--muted); }
+.test-result .auth-check { margin-top: 6px; }
+.account-note td { padding-top: 0; border-top: 0; }
+.account-pause { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; white-space: normal; }
+.account-pause form { flex: none; }
+.flash.warn { background: var(--warn-weak); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.flash.warn::before { content: "!"; }
+.flash a.nowrap, .flash .nowrap { white-space: nowrap; }
 .empty { color: var(--muted); padding: 32px 24px; text-align: center; }
 .empty .btn { margin-top: 12px; }
 
@@ -555,3 +564,8 @@ html { scroll-behavior: smooth; }
 .footer-sample { margin-top: 16px; }
 .footer-sample .footer-preview { margin: 4px 0 0; font-size: 13px; line-height: 1.7; }
 .mail-tail { color: var(--muted); border-top: 1px dashed var(--line-strong); margin-top: 0; border-radius: 0 0 8px 8px; }
+
+/* 利用条件の「先に読んでほしい4つのこと」 */
+.terms-key { border-color: var(--line-strong); }
+.terms-key ol { margin: 0; padding-left: 1.4em; display: grid; gap: 6px; }
+.terms-key strong { margin-right: .3em; }

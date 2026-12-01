@@ -8,6 +8,7 @@ deliver() は rules.Clearance を引数に取る。固定ルールを通って�
 from __future__ import annotations
 
 import hashlib
+import re
 import smtplib
 import ssl
 from collections.abc import Callable
@@ -122,3 +123,49 @@ def check_connection(config: SmtpConfig, smtp_factory: SmtpFactory | None = None
             client.quit()
         except smtplib.SMTPException:
             client.close()
+
+
+# ---- 送信の失敗の分け方（#6） ---------------------------------------------------------------
+
+_ADDR_RE = re.compile(r"<?[^\s<>@]+@[^\s<>@]+>?")
+#: 宛先ごとの拒否でも、これを含むなら送信アドレス側の問題（評判・ポリシー・上限）とみなす
+_ACCOUNT_HINTS = re.compile(r"(5\.7\.|4\.7\.|spam|policy|block|rate|limit|quota|reputation)", re.I)
+
+
+def _response_text(code: int, message: bytes | str) -> str:
+    text = message.decode("utf-8", "replace") if isinstance(message, bytes) else str(message)
+    return f"{code} " + _ADDR_RE.sub("（アドレス）", " ".join(text.split()))[:160]
+
+
+def failure_kind(exc: BaseException) -> str:
+    """送信の失敗を分ける。
+
+    recipient：その宛先だけの問題（存在しないアドレスなど）。宛先を停止リストに入れ、次へ進む。
+    account：送信アドレス側の問題（ログイン・上限・評判による拒否）。そのアドレスは、その日は止める。
+    connection：つながらない。今回の送信は、そのアドレスでは止める。
+    other：それ以外。
+    """
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        replies = list(exc.recipients.values())
+        if replies and all(
+            500 <= code < 600 and not _ACCOUNT_HINTS.search(_response_text(code, msg))
+            for code, msg in replies
+        ):
+            return "recipient"
+        return "account"
+    if isinstance(exc, (smtplib.SMTPResponseException, smtplib.SMTPSenderRefused)):
+        return "account"
+    if isinstance(exc, OSError):  # 切断・タイムアウト・接続できない（smtplib の例外を含む）
+        return "connection"
+    return "other"
+
+
+def describe_failure(exc: BaseException) -> str:
+    """失敗の要点（宛先のアドレスは伏せる）。"""
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        replies = list(exc.recipients.values())
+        return "宛先を断られました: " + " / ".join(_response_text(c, m) for c, m in replies)
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return f"{type(exc).__name__}: " + _response_text(exc.smtp_code, exc.smtp_error)
+    text = _ADDR_RE.sub("（アドレス）", " ".join(str(exc).split()))
+    return f"{type(exc).__name__}: {text[:160]}"

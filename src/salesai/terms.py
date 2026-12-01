@@ -14,7 +14,7 @@ from salesai.clock import Clock, iso, system_clock
 from salesai.errors import StateError
 
 #: 利用条件の版。中身を変えたら上げる（もう一度同意してもらう）
-VERSION = "2026-11-29"
+VERSION = "2026-12-01"
 
 KEY_AT = "terms_agreed_at"
 KEY_VERSION = "terms_version"

@@ -21,6 +21,7 @@ from typing import Any
 
 from salesai import __version__, db, drafts, leads, mailguide, sender, settings, strategy
 from salesai import accounts as accounts_mod
+from salesai.clock import system_clock
 from salesai.errors import SalesAIError, StateError, ValidationError
 from salesai.paths import Paths, get_paths
 
@@ -743,10 +744,35 @@ def cmd_account_add(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
 
 def cmd_account_list(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     conn = _open(paths)
-    rows = [a.public_dict() for a in accounts_mod.list_accounts(conn)]
+    from salesai import deliverability
+
+    now = system_clock()
+    rows = []
+    for a in accounts_mod.list_accounts(conn):
+        h = deliverability.health(conn, a)
+        rows.append(
+            {
+                **a.public_dict(),
+                "paused": a.paused_at(now),
+                "bounce": f"{h['bounced']}/{h['sent']}（{h['verdict']}）",
+            }
+        )
     return {"accounts": rows}, _table(
-        rows, ["id", "address", "kind", "host", "daily_cap", "enabled"]
+        rows, ["id", "address", "kind", "host", "daily_cap", "enabled", "paused", "bounce"]
     )
+
+
+def cmd_account_auth_check(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    """テスト送信で届いたメールの、SPF・DKIM・DMARC の判定と、届いた場所を読む（読むだけ）。"""
+    from salesai import deliverability
+
+    out = deliverability.check_auth(_open(paths), args.id)
+    if not out["found"]:
+        return out, "テストメールが見つかりません。1分ほど待ってから、もう一度確かめてください"
+    lines = [f"届いた場所: {'受信トレイ' if out['folder'] == 'inbox' else '迷惑メールのフォルダ'}"]
+    lines += [f"{k.upper()}: {v}" for k, v in out["results"].items()]
+    lines += [f"対処（{k.upper()}）: {v}" for k, v in out["advice"].items()]
+    return out, "\n".join(lines)
 
 
 def cmd_account_test_send(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
@@ -940,6 +966,13 @@ def build_parser() -> argparse.ArgumentParser:
         "test-send",
         cmd_account_test_send,
         "送信アドレス自身にテストメールを1通送る（営業先には送らない。1日3通まで）",
+        acc,
+    )
+    p.add_argument("--id", type=int, required=True, help="送信アドレスの id（account list）")
+    p = add(
+        "auth-check",
+        cmd_account_auth_check,
+        "テスト送信で届いたメールの、送信ドメインの認証（SPF・DKIM・DMARC）を読む",
         acc,
     )
     p.add_argument("--id", type=int, required=True, help="送信アドレスの id（account list）")
