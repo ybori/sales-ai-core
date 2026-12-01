@@ -569,3 +569,16 @@ html { scroll-behavior: smooth; }
 .terms-key { border-color: var(--line-strong); }
 .terms-key ol { margin: 0; padding-left: 1.4em; display: grid; gap: 6px; }
 .terms-key strong { margin-right: .3em; }
+
+/* 営業の設定の改善案（週次の振り返り）と、前の版で作った下書き */
+.proposal { border-color: var(--ai-line); }
+.proposal h3 { display: flex; align-items: center; gap: 8px; }
+.proposal-file { margin-top: 8px; }
+.diff { margin: 4px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--sunken);
+  font-size: 12px; line-height: 1.6; white-space: pre-wrap; max-height: 360px; overflow: auto; }
+.diff .add { color: var(--ok); background: var(--ok-weak); display: block; }
+.diff .del { color: var(--live); background: var(--live-weak); display: block; text-decoration: line-through; }
+.diff .keep { color: var(--muted); display: block; }
+.diff .hunk { color: var(--muted); display: block; }
+.notice.outdated { justify-content: space-between; align-items: center; }
+.notice.outdated form { flex: none; }

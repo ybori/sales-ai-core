@@ -623,7 +623,20 @@ def cmd_draft_guide(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     conn = _open(paths)
     who = settings.load_send_settings(conn).sender
     text = mailguide.guide(for_template=False) + "\n" + mailguide.self_intro(who.company, who.name)
-    return {"guide": text, "sender": {"company": who.company, "name": who.name}}, text
+    # 人が最近直したところと、書き直しの依頼。同じ直しを先回りするために読む
+    edits = drafts.recent_edits(conn)
+    redos = drafts.recent_redo_comments(conn)
+    out = {
+        "guide": text,
+        "sender": {"company": who.company, "name": who.name},
+        "recent_edits": edits,
+        "recent_redo_comments": redos,
+    }
+    if edits or redos:
+        text += (
+            f"\n\n最近の人の直し: {len(edits)} 件、書き直しの依頼: {len(redos)} 件（--json で読む）"
+        )
+    return out, text
 
 
 def cmd_draft_list(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
@@ -698,6 +711,17 @@ def cmd_strategy_commit(args: argparse.Namespace, paths: Paths) -> tuple[Any, st
     conn = _open(paths)
     v = strategy.commit(conn, paths.profile, paths.strategy, args.note, code_home=paths.home)
     return {"version": v}, f"営業ロジックをバージョン {v} として確定しました"
+
+
+def cmd_strategy_propose(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
+    """strategy/ の変更を改善案として取っておく（確定しない。確定は人が管理画面で行う）。"""
+    from salesai import proposals
+
+    p = proposals.propose(_open(paths), paths.profile, paths.strategy, args.note)
+    return {"proposal_id": p["id"], "files": sorted(p["files"])}, (
+        "改善案として取っておきました（まだ確定していません）。"
+        "管理画面のホームで、あなたが差分を見て「この内容で更新する」を押すと、新しい版になります"
+    )
 
 
 def cmd_strategy_rollback(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
@@ -937,6 +961,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dir", help="検査するフォルダ（既定: プロファイルの strategy/）")
     p = add("commit", cmd_strategy_commit, "新バージョンとして確定", st)
     p.add_argument("--note", required=True, help="変更内容の説明")
+    p = add(
+        "propose",
+        cmd_strategy_propose,
+        "変更を改善案として取っておく（確定は人が管理画面で行う。定期実行の振り返りで使う）",
+        st,
+    )
+    p.add_argument("--note", required=True, help="改善案の説明（何を、なぜ変えるか）")
     p = add("rollback", cmd_strategy_rollback, "指定バージョンに戻す", st)
     p.add_argument("version", type=int)
     add("list", cmd_strategy_list, "バージョンの一覧", st)

@@ -28,6 +28,14 @@
   <a class="btn small {{ 'primary' if only_auto }}" href="/queue?status=sent&auto=1">自動で承認・送信したもの<span class="count">{{ auto_sent }}</span></a>
 </div>
 {% endif %}
+{% if outdated and (outdated.untouched or outdated.edited) %}
+<div class="notice outdated" role="status">
+  <span>承認待ちのうち {{ outdated.untouched|length + outdated.edited|length }} 件は、前の版の営業の設定で作った文面です（今は版 {{ strategy_now }}）。{% if outdated.edited %}人が直した {{ outdated.edited|length }} 件は、そのままにします。{% endif %}</span>
+  {% if outdated.untouched %}<form method="post" action="/drafts/redo_outdated" onsubmit="return confirm('{{ outdated.untouched|length }} 件を、今の型で AI に書き直してもらいます。よろしいですか？')">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="small">{{ outdated.untouched|length }} 件を新しい型で書き直す</button></form>{% endif %}
+</div>
+{% endif %}
 {% if not items and not current %}
 <div class="panel empty">
   {% if status == 'draft' %}
@@ -41,7 +49,7 @@
 <div class="three">
   <nav class="panel list" aria-label="文面の一覧">
     {% for d in items %}
-    <a href="/queue?status={{ status }}{{ '&auto=1' if only_auto }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {% if current and current.id == d.id %}aria-current="true"{% endif %}>{{ d.company }}{% if d.approved_by == 'auto' %} <span class="tag warn" style="font-size:11px">自動</span>{% endif %}<small>{{ d.subject }}</small></a>
+    <a href="/queue?status={{ status }}{{ '&auto=1' if only_auto }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {% if current and current.id == d.id %}aria-current="true"{% endif %}>{{ d.company }}{% if status == 'draft' and d.strategy_version is defined and d.strategy_version < strategy_now %} <span class="tag muted" style="font-size:11px" title="前の版の営業の設定で作った文面">前の版</span>{% endif %}{% if d.approved_by == 'auto' %} <span class="tag warn" style="font-size:11px">自動</span>{% endif %}<small>{{ d.subject }}</small></a>
     {% endfor %}
   </nav>
   {% if current %}

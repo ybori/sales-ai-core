@@ -227,6 +227,7 @@ uv は PATH を変えない入れ方（`UV_UNMANAGED_INSTALL`）で `.tools/bin`
 | `salesai report` | 集計を返す | report スキル、improve-logic スキル |
 | `salesai strategy validate` | 営業ロジックの形式を検査 | improve-logic スキル |
 | `salesai strategy commit` | 新バージョンとして確定し、写しを残す（開発用の環境で、コードに差分があれば拒否） | improve-logic スキル |
+| `salesai strategy propose` | 変更を改善案として取っておき、strategy/ を今の版に戻す（確定は人が管理画面のホームで行う。AI 用の確定のコマンドはない） | routine スキル（毎週）、improve-logic スキル |
 | `salesai strategy rollback` | 指定バージョンに戻す | improve-logic スキル |
 | `salesai ui` | 管理画面を起動してブラウザで開く | setup スキル、テスター |
 | `salesai export-logs` | 伏せ字済みの診断ファイルを書き出す | テスター |
@@ -318,7 +319,7 @@ uv は PATH を変えない入れ方（`UV_UNMANAGED_INSTALL`）で `.tools/bin`
 | send | 送信前の件数と上限を伝え、実行し、結果を要約する | send |
 | check-replies | 返信を取り込み、対応が必要なものを伝える | replies sync |
 | report | 集計を読み、気づきを添えて伝える | report |
-| improve-logic | 指示と集計、人の修正差分をもとに `profile/strategy/` を書き換え、差分を見せて確定する | report、strategy validate / commit / rollback |
+| improve-logic | 指示と集計、人の修正差分をもとに `profile/strategy/` を書き換え、差分を見せて確定する（定期実行の振り返りでは改善案として取っておき、人がホームで確定する） | report、strategy validate / commit / propose / rollback |
 | update | 最新版を取得し、移行と診断を行う（アプリ版ではアプリが更新し、AI は案内だけ） | init、doctor |
 | routine | 定期実行（夜の作業・朝の送信・週次・月次）の手順に従う | routine、lead today、send ほか |
 | mail-setup | 送信アドレスの設定を、メールサービスに合わせて案内する | account detect / test-send |
