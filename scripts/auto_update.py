@@ -131,7 +131,7 @@ def update_git(root: Path = ROOT) -> dict[str, object]:
     if (root / "data" / "salesai.db").is_file():
         backup = _run([*uv, "run", "salesai", "backup"], root)
         if backup.returncode != 0:
-            return {**result, "message": "DB の控えを取れなかったため、更新を見送りました"}
+            return {**result, "message": "データの控えを取れなかったため、更新を見送りました"}
     if _git(root, "merge", "--ff-only", "--quiet", "@{u}").returncode != 0:
         return {**result, "message": "最新版を取り込めませんでした（早送りできません）"}
     new_head = _git(root, "rev-parse", "HEAD").stdout.strip()
@@ -144,8 +144,7 @@ def update_git(root: Path = ROOT) -> dict[str, object]:
         _run([*uv, "sync", "--frozen", "--no-dev"], root)
         return {
             **result,
-            "message": "依存の更新に失敗したため、元の版に戻しました。"
-            "管理画面を閉じてから、「はじめる」のメニュー 3 で更新してください",
+            "message": _rolled_back(),
         }
     notes = _after_update(uv, root)
     message = f"最新版に更新しました（{behind} 件の変更）"
@@ -159,12 +158,30 @@ def _after_update(uv: list[str], root: Path) -> list[str]:
     notes = []
     browser = [*uv, "run", "python", "-m", "playwright", "install", "--only-shell", "chromium"]
     if _run(browser, root).returncode != 0:
-        notes.append("ブラウザ（フォーム送信用）の更新に失敗しました")
+        notes.append("問い合わせフォームに送るためのブラウザを新しくできませんでした")
     if _run([*uv, "run", "salesai", "init"], root).returncode != 0:
         notes.append(
-            "DB の移行かスキルの配置に失敗しました（「はじめる」のメニュー 4 で診断してください）"
+            "データの置き場所を新しくできませんでした（続くときは、設定の画面の"
+            "「診断ファイルを書き出す」で書き出したファイルを開発者に送ってください）"
         )
     return notes
+
+
+def _in_app() -> bool:
+    """営業AI のアプリから動いているか（「はじめる」のメニューの案内を出さない）。"""
+    return os.environ.get("SALESAI_APP") == "1"
+
+
+def _rolled_back() -> str:
+    if _in_app():
+        return (
+            "新しい版に必要な部品をそろえられなかったため、元の版に戻しました。"
+            "営業AI はこのまま使えます。次の晩にもう一度試します"
+        )
+    return (
+        "新しい版に必要な部品をそろえられなかったため、元の版に戻しました。"
+        "管理画面を閉じてから、「はじめる」のメニュー 3 で更新してください"
+    )
 
 
 # ---- 公開リリースから -------------------------------------------------------------------
@@ -232,7 +249,7 @@ def _read_release(data: bytes) -> dict[str, tuple[bytes, bool]]:
                 continue
             parts = Path(name).parts
             if name.startswith(("/", "\\")) or ".." in parts or ":" in parts[0]:
-                raise ValueError(f"配布物に危ないパスがあります: {info.filename}")
+                raise ValueError(f"危ない場所の指定があります: {info.filename}")
             out[name] = (z.read(info), bool((info.external_attr >> 16) & 0o111))
     return out
 
@@ -264,28 +281,38 @@ def update_from_release(
     zip_url = assets.get(f"salesai-{version}.zip")
     sha_url = assets.get(f"salesai-{version}.zip.sha256")
     if not zip_url or not sha_url:
-        return {**result, "message": f"{tag} の配布物が見つからないため、更新を見送りました"}
+        return {
+            **result,
+            "message": f"新しい版（{tag}）のファイルが見つからないため、更新を見送りました",
+        }
     try:
         data = download(str(zip_url))
         expected = download(str(sha_url)).decode("utf-8").split()[0].lower()
     except (urllib.error.URLError, OSError, ValueError):
-        return {**result, "message": "配布物をダウンロードできなかったため、更新を見送りました"}
+        return {
+            **result,
+            "message": "新しい版をダウンロードできなかったため、更新を見送りました。"
+            "次の晩にもう一度試します",
+        }
     if hashlib.sha256(data).hexdigest() != expected:
         return {
             **result,
-            "message": "配布物の中身が確かめられなかった（SHA-256 が合わない）ため、"
-            "更新を見送りました",
+            "message": "ダウンロードしたファイルが壊れていた（照合が合わない）ため、"
+            "更新を見送りました。次の晩にもう一度試します",
         }
     try:
         files = _read_release(data)
     except (zipfile.BadZipFile, ValueError) as e:
-        return {**result, "message": f"配布物を読めなかったため、更新を見送りました（{e}）"}
+        return {
+            **result,
+            "message": f"ダウンロードしたファイルを読めなかったため、更新を見送りました（{e}）",
+        }
     files = {k: v for k, v in files.items() if not _protected(k)}
 
     uv = _uv(root)
     has_db = (root / "data" / "salesai.db").is_file()
     if has_db and _run([*uv, "run", "salesai", "backup"], root).returncode != 0:
-        return {**result, "message": "DB の控えを取れなかったため、更新を見送りました"}
+        return {**result, "message": "データの控えを取れなかったため、更新を見送りました"}
 
     installed_path = root / INSTALLED
     try:
@@ -327,11 +354,7 @@ def update_from_release(
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src, dest)
             _run([*uv, "sync", "--frozen", "--no-dev"], root)
-            return {
-                **result,
-                "message": "依存の更新に失敗したため、元の版に戻しました。"
-                "管理画面を閉じてから、「はじめる」のメニュー 3 で更新してください",
-            }
+            return {**result, "message": _rolled_back()}
     finally:
         shutil.rmtree(backup, ignore_errors=True)
 

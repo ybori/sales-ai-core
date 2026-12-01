@@ -23,8 +23,8 @@ description: 営業AIを初めて使うときのセットアップを、テス�
    - 導入のあとで `uv` が見つからないと言われたら、以降のコマンドは `uv run salesai` の代わりに、
      フォルダの直下の入口 `./salesai`（Windows は `.\salesai.cmd`）で実行する（中身は同じ）。
 3. 診断する: `uv run salesai doctor --json`
-   - `keychain` か `skills` が error なら、上の「AI ツールの制限で止まったとき」のとおり、制限の外で `uv run salesai init --json` と診断をやり直す。
-     許可が出せず keychain や skills が error のままなら、止まらずに先へ進み、手順5で管理画面を「はじめる」から開いてもらう
+   - `keychain` が ok でない（注意）か、`skills` が error なら、上の「AI ツールの制限で止まったとき」のとおり、制限の外で `uv run salesai init --json` と診断をやり直す。
+     許可が出せず keychain や skills が直らないままなら、止まらずに先へ進み、手順5で管理画面を「はじめる」から開いてもらう
      （「はじめる」のメニュー 2 が、初期設定とスキルの配置もやり直す）。**テスターにコマンドを打ってもらうよう頼まない。**
    - それ以外で `level` が error の項目があれば、`hint` を伝えて止まる。
    - `sender_info`・`accounts`・`routine` の「注意」は、このあとの手順と管理画面で解消する。

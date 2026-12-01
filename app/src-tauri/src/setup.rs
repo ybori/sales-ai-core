@@ -16,11 +16,11 @@ pub const PROTECTED: [&str; 7] = [
 
 /// 画面に出す手順。導入スクリプトの `[[step:…]]` の目印と対応する。
 pub const STEPS: [(&str, &str); 5] = [
-    ("extract", "営業AI の本体を作業フォルダに置く"),
-    ("uv", "準備の道具（uv）を入れる"),
-    ("deps", "Python と必要な部品をそろえる"),
-    ("browser", "フォーム営業用のブラウザを入れる"),
-    ("init", "データの置き場所とスキルを用意する"),
+    ("extract", "営業AI を作業フォルダに置く"),
+    ("uv", "準備に使う道具を入れる"),
+    ("deps", "動かすための部品をそろえる"),
+    ("browser", "問い合わせフォームに送るためのブラウザを入れる"),
+    ("init", "データの置き場所を用意する"),
 ];
 
 #[derive(Clone, Serialize, Debug, PartialEq)]
@@ -65,14 +65,18 @@ fn is_protected(rel: &Path) -> bool {
 
 /// 配布物（ZIP）を作業フォルダに展開する。利用者の場所には書かない。入れたファイルの一覧を返す。
 pub fn extract(zip_path: &Path, ws: &Path) -> Result<Vec<String>, String> {
-    let file = fs::File::open(zip_path).map_err(|e| format!("配布物を開けませんでした: {e}"))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| format!("配布物を読めませんでした: {e}"))?;
+    let file = fs::File::open(zip_path)
+        .map_err(|e| format!("営業AI のファイルを開けませんでした: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| format!("営業AI のファイルを読めませんでした: {e}"))?;
     // 先に全体を確かめてから書く（途中で危ないパスに気づいて半端に残らないように）
     for i in 0..archive.len() {
         let entry = archive.by_index(i).map_err(|e| e.to_string())?;
         if !entry.is_dir() && strip_prefix(entry.name()).is_none() {
-            return Err(format!("配布物に危ないパスがあります: {}", entry.name()));
+            return Err(format!(
+                "営業AI のファイルに危ない場所の指定があります: {}",
+                entry.name()
+            ));
         }
     }
     fs::create_dir_all(ws).map_err(|e| format!("作業フォルダを作れませんでした: {e}"))?;
@@ -247,14 +251,15 @@ pub fn run(bundle: &Path, ws: &Path, emit: &(dyn Fn(Event) + Sync)) -> Result<()
     let files = extract(bundle, ws)?;
     remove_stale(ws, &old_files, &files);
     let version = version_of(bundle).unwrap_or_default();
-    write_installed(ws, &version, &files).map_err(|e| format!("一覧を書けませんでした: {e}"))?;
+    write_installed(ws, &version, &files)
+        .map_err(|e| format!("置いたファイルの記録を書けませんでした: {e}"))?;
     emit(Event::Line {
         text: format!("{} 個のファイルを置きました", files.len()),
     });
 
     let mut child = install_command(ws)
         .spawn()
-        .map_err(|e| format!("導入を始められませんでした: {e}"))?;
+        .map_err(|e| format!("準備を始められませんでした: {e}"))?;
     let stderr = child.stderr.take();
     let stdout = child.stdout.take();
     std::thread::scope(|s| {
@@ -276,7 +281,7 @@ pub fn run(bundle: &Path, ws: &Path, emit: &(dyn Fn(Event) + Sync)) -> Result<()
     });
     let status = child.wait().map_err(|e| e.to_string())?;
     if !status.success() {
-        return Err("準備の途中で止まりました。インターネットにつながっているか確かめて、もう一度試してください。続くときは、下の記録を開発者に送ってください".into());
+        return Err("準備の途中で止まりました。インターネットにつながっているか確かめて、もう一度試してください。続くときは、下の「詳しい記録」を開発者に送ってください".into());
     }
     if !crate::workspace::is_ready(ws) {
         return Err(
@@ -404,7 +409,7 @@ mod tests {
             ],
         );
         let ws = dir.path().join("ws");
-        assert!(extract(&zip_path, &ws).unwrap_err().contains("危ないパス"));
+        assert!(extract(&zip_path, &ws).unwrap_err().contains("危ない場所"));
         assert!(!ws.exists());
     }
 

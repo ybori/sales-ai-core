@@ -68,6 +68,8 @@ def test_run_page_links_to_what_it_made(home: Paths, conn: sqlite3.Connection) -
     assert "登録 2（送信対象" in page and "下書き 1" in page and f"営業の設定を v{v} に変更" in page
     assert "登録したリード 2 件をリストで見る" in page and 'href="/queue"' in page
     assert 'href="/history"' in page
+    # AI の作業の画面では、メニューの「ホーム」を選んだ状態にする（設定ではない）
+    assert 'href="/home" class="on"' in page and 'href="/settings" class="on"' not in page
     # リストへ：この作業で増えた分だけ、新しい順で出る
     link = page.split('href="/leads?since=', 1)[1].split('"', 1)[0].replace("&amp;", "&")
     lst = client.get("/leads?since=" + link).text

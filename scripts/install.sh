@@ -11,7 +11,7 @@ echo "[[step:uv]]"
 # PC に元からある uv は使わない（古い版や、Apple シリコンの Mac に Intel 用の uv が入っていると、
 # Intel 用の Python が入ってしまうため）。いつもこのフォルダの uv を使う
 if [ ! -x "$SALESAI_TOOLS/bin/uv" ]; then
-  echo "uv を導入します（このフォルダの .tools/bin に入れます）…"
+  echo "準備に使う道具を入れます…"
   mkdir -p "$SALESAI_TOOLS/bin"
   # UV_UNMANAGED_INSTALL：指定した場所に入れ、PATH やシェルの設定ファイルを変えない
   curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL="$SALESAI_TOOLS/bin" sh
@@ -25,4 +25,4 @@ uv run salesai init
 # 導入に使った一時保存を整理する（.venv はそのまま動く）
 uv cache prune --ci >/dev/null 2>&1 || true
 echo ""
-echo "導入が終わりました。次のコマンドで診断します: ./salesai doctor"
+echo "準備が終わりました。"

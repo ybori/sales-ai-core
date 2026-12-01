@@ -189,9 +189,12 @@ def _doctor_checks(paths: Paths, network: bool) -> list[dict[str, Any]]:
         "keychain",
         ok,
         detail,
-        "OS のキーチェーンが使えません。AI ツールの中で動かしているなら、"
-        "ツールの制限（サンドボックス）の外で実行する許可を出してやり直すか、"
-        "「はじめる」から開いて確かめてください",
+        "OS のキーチェーンが使えないため、送信と返信の確認はできません"
+        "（リスト集めと文面作りは続けられます）。AI ツールの中で動かしているときは、"
+        "ツールの制限（サンドボックス）で使えないことがあります。"
+        "送信と返信の確認は営業AI のアプリが行います",
+        # 夜の作業（AI ツールの中）でも止めない。送信と返信の確認はアプリが行う
+        level="warn",
     )
 
     missing_skills = []
@@ -616,8 +619,10 @@ def cmd_draft_put(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
 
 
 def cmd_draft_guide(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
-    text = mailguide.guide(for_template=False)
-    return {"guide": text}, text
+    conn = _open(paths)
+    who = settings.load_send_settings(conn).sender
+    text = mailguide.guide(for_template=False) + "\n" + mailguide.self_intro(who.company, who.name)
+    return {"guide": text, "sender": {"company": who.company, "name": who.name}}, text
 
 
 def cmd_draft_list(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
