@@ -564,3 +564,8 @@ html { scroll-behavior: smooth; }
 .footer-sample { margin-top: 16px; }
 .footer-sample .footer-preview { margin: 4px 0 0; font-size: 13px; line-height: 1.7; }
 .mail-tail { color: var(--muted); border-top: 1px dashed var(--line-strong); margin-top: 0; border-radius: 0 0 8px 8px; }
+
+/* 利用条件の「先に読んでほしい4つのこと」 */
+.terms-key { border-color: var(--line-strong); }
+.terms-key ol { margin: 0; padding-left: 1.4em; display: grid; gap: 6px; }
+.terms-key strong { margin-right: .3em; }
