@@ -433,6 +433,9 @@ def test_signature_field_checks() -> None:
     assert rules.line_custom_problem("https://evil.example/") and rules.line_custom_problem(
         "a@b.jp"
     )
+    assert "1行" in (rules.line_custom_problem("━━\n━━") or "")
+    long_url = "https://x.jp/" + "a" * rules.URL_MAX
+    assert f"{rules.URL_MAX} 文字" in (rules.url_problem(long_url) or "")
     # 空の「自分で入れる」や知らない形は、細い線にする
     from dataclasses import replace
 
