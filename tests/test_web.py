@@ -775,39 +775,16 @@ def test_sheet_export_and_feedback_buttons(client: TestClient, conn: sqlite3.Con
     setup_done(conn)
     lead = add_lead(conn, 1)
     page = client.get("/leads").text
-    assert "スプレッドシート用に書き出す" in page and "評価を取り込む" in page
+    # リストの画面は書き出すだけ（評価の取り込みは、AI の sheet-sync とコマンドで行う）
+    assert "書き出す（.xlsx）" in page and "取り込む" not in page
     assert "/export/sheets.xlsx" in client.get("/report").text
     r = client.get("/export/sheets.xlsx")
     assert r.status_code == 200 and "spreadsheetml" in r.headers["content-type"]
     assert "attachment" in r.headers["content-disposition"]
     wb = load_workbook(io.BytesIO(r.content))
-    ws = wb["営業リスト"]
-    header = [c.value for c in ws[1]]
-    ws.cell(2, header.index("クライアント評価") + 1).value = "営業したい"
-    buf = io.BytesIO()
-    wb.save(buf)
-    headers = {"X-CSRF-Token": TOKEN}
-    files = {"file": ("シート.xlsx", buf.getvalue(), "application/octet-stream")}
-    r = client.post("/leads/feedback", files=files, headers=headers)
-    assert "1 件取り込みました" in r.text and "営業したい 1件" in r.text
-    assert leads.get_lead(conn, int(lead["id"]))["client_eval"] == "want"
-    # 評価のない行だけ・読めないファイル・ファイルなし
-    empty = {"file": ("a.csv", "ID,クライアント評価\n1,\n".encode(), "text/csv")}
-    assert (
-        "評価が入っている行がありませんでした"
-        in client.post("/leads/feedback", files=empty, headers=headers).text
-    )
-    bad = {"file": ("a.txt", b"x", "text/plain")}
-    assert "flash ng" in client.post("/leads/feedback", files=bad, headers=headers).text
-    skipped = {"file": ("a.csv", "ID,クライアント評価\n999,営業したい\n".encode(), "text/csv")}
-    assert (
-        "取り込めなかった行 1 件"
-        in client.post("/leads/feedback", files=skipped, headers=headers).text
-    )
-    r = client.post("/leads/feedback", data={"x": "1"}, headers=headers)
-    assert "ファイルを選んでください" in r.text
-    # トークンがなければ受け付けない
-    assert client.post("/leads/feedback", files=bad).status_code == 403
+    assert "クライアント評価" in [c.value for c in wb["営業リスト"][1]]
+    assert leads.get_lead(conn, int(lead["id"]))["client_eval"] in ("", None)
+    assert client.post("/leads/feedback", headers={"X-CSRF-Token": TOKEN}).status_code in (404, 405)
 
 
 def test_link_tracking_settings_and_queue_note(
