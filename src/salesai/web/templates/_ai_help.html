@@ -19,13 +19,27 @@
         <button type="button" class="link" hx-post="/ai/help/stop" hx-target="#aihelp" hx-swap="outerHTML">止める</button></div>
       {% endif %}
     {% else %}
-      <p class="hint">今見ている画面（{{ screen_title }}）のことも、AI に伝わります。質問や相談には、読むだけで答えます。設定を変えるなどの作業は、AI が確かめてから、あなたが「この内容で実行する」を押したときだけ行います。</p>
+      <div class="aihelp-intro">
+        <div class="aihelp-way">
+          <strong><span class="aihelp-icon" aria-hidden="true">?</span>聞く</strong>
+          <p class="hint">画面の見方、言葉の意味、文面の案など。読むだけで答えるので、何も変わりません。</p>
+        </div>
+        <div class="aihelp-way">
+          <strong><span class="aihelp-icon" aria-hidden="true">→</span>頼む</strong>
+          <p class="hint">設定を変える、リストを集めるなど。</p>
+          <ol class="aihelp-flow" aria-label="頼んだときの流れ">
+            <li>あなたが頼む</li><li>AI が内容を見せる</li><li>あなたが「この内容で実行する」を押す</li>
+          </ol>
+          <p class="hint">押すまでは、何もしません。</p>
+        </div>
+        <p class="hint">今見ている画面（<span class="aihelp-screen-name">{{ screen_title }}</span>）のことも、AI に伝わります。</p>
+      </div>
     {% endfor %}
   </div>
   {% if error %}<p class="flash ng" role="alert">{{ error }}</p>{% endif %}
   <form class="aihelp-compose" hx-post="/ai/help/say" hx-target="#aihelp" hx-swap="outerHTML">
     <input type="hidden" name="screen" value="" class="aihelp-screen">
-    <textarea name="text" rows="3" required placeholder="{{ 'AI の答えを待っています…' if pending else '例：この画面の見方を教えて / 文面の案を3つ出して' }}" {{ 'disabled' if pending }}></textarea>
+    <textarea name="text" rows="3" required placeholder="{{ 'AI の答えを待っています…' if pending else '例：この画面の見方を教えて（Ctrl＋Enter で送る）' }}" {{ 'disabled' if pending }}></textarea>
     <div class="actions">
       <button type="submit" class="primary" {{ 'disabled' if pending }}>送る</button>
       {% if msgs %}<button type="button" hx-post="/ai/help/new" hx-target="#aihelp" hx-swap="outerHTML" {{ 'disabled' if pending }}>新しい会話</button>{% endif %}

@@ -88,7 +88,7 @@ def test_screens_open_before_sending_is_set_up(
     for path in ("/home", "/queue", "/leads", "/report", "/history"):
         page = client.get(path, follow_redirects=False)
         assert page.status_code == 200, path
-        assert "はじめの準備" in page.text and "続きへ戻る" in page.text, path
+        assert "次にやること（" in page.text and "続ける" in page.text, path
 
 
 def test_setup_screen_flow(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -775,39 +775,16 @@ def test_sheet_export_and_feedback_buttons(client: TestClient, conn: sqlite3.Con
     setup_done(conn)
     lead = add_lead(conn, 1)
     page = client.get("/leads").text
-    assert "スプレッドシート用に書き出す" in page and "評価を取り込む" in page
+    # リストの画面は書き出すだけ（評価の取り込みは、AI の sheet-sync とコマンドで行う）
+    assert "書き出す（.xlsx）" in page and "取り込む" not in page
     assert "/export/sheets.xlsx" in client.get("/report").text
     r = client.get("/export/sheets.xlsx")
     assert r.status_code == 200 and "spreadsheetml" in r.headers["content-type"]
     assert "attachment" in r.headers["content-disposition"]
     wb = load_workbook(io.BytesIO(r.content))
-    ws = wb["営業リスト"]
-    header = [c.value for c in ws[1]]
-    ws.cell(2, header.index("クライアント評価") + 1).value = "営業したい"
-    buf = io.BytesIO()
-    wb.save(buf)
-    headers = {"X-CSRF-Token": TOKEN}
-    files = {"file": ("シート.xlsx", buf.getvalue(), "application/octet-stream")}
-    r = client.post("/leads/feedback", files=files, headers=headers)
-    assert "1 件取り込みました" in r.text and "営業したい 1件" in r.text
-    assert leads.get_lead(conn, int(lead["id"]))["client_eval"] == "want"
-    # 評価のない行だけ・読めないファイル・ファイルなし
-    empty = {"file": ("a.csv", "ID,クライアント評価\n1,\n".encode(), "text/csv")}
-    assert (
-        "評価が入っている行がありませんでした"
-        in client.post("/leads/feedback", files=empty, headers=headers).text
-    )
-    bad = {"file": ("a.txt", b"x", "text/plain")}
-    assert "flash ng" in client.post("/leads/feedback", files=bad, headers=headers).text
-    skipped = {"file": ("a.csv", "ID,クライアント評価\n999,営業したい\n".encode(), "text/csv")}
-    assert (
-        "取り込めなかった行 1 件"
-        in client.post("/leads/feedback", files=skipped, headers=headers).text
-    )
-    r = client.post("/leads/feedback", data={"x": "1"}, headers=headers)
-    assert "ファイルを選んでください" in r.text
-    # トークンがなければ受け付けない
-    assert client.post("/leads/feedback", files=bad).status_code == 403
+    assert "クライアント評価" in [c.value for c in wb["営業リスト"][1]]
+    assert leads.get_lead(conn, int(lead["id"]))["client_eval"] in ("", None)
+    assert client.post("/leads/feedback", headers={"X-CSRF-Token": TOKEN}).status_code in (404, 405)
 
 
 def test_link_tracking_settings_and_queue_note(
@@ -852,3 +829,44 @@ def test_auto_update_switch_and_updated_banner(
     fresh = TestClient(app, base_url="http://127.0.0.1:8765")
     page = fresh.get("/settings").text
     assert "新しい版（v0.2.0）に更新されました" in page and "v0.1.0" in page
+
+
+def _hint(page: str) -> str:
+    m = re.search(r'<div class="ai-hint[^"]*" id="ai-hint".*?</div>', page, re.S)
+    return m.group(0) if m else ""
+
+
+def test_ai_hint_shows_the_next_step_until_setup_is_done(client: TestClient) -> None:
+    """設定が終わるまでは、どの画面でも次にやることを出し続ける（閉じても次の画面でまた出る）。"""
+    for path in ("/home", "/leads", "/settings"):
+        hint = _hint(client.get(path).text)
+        assert "次にやること（" in hint and 'data-persist="1"' in hint and "hidden" not in hint
+        assert 'href="/start"' in hint, path
+    # はじめの準備の画面そのものでは出さない
+    assert _hint(client.get("/start").text) == ""
+
+
+def test_ai_hint_after_setup_depends_on_the_screen(
+    client: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """設定が終わったら、困りそうな画面でだけ出す。AI ができないことは勧めない。"""
+    from salesai import onboarding
+
+    monkeypatch.setattr(
+        onboarding, "steps", lambda c, d: [{"done": True, "skipped": False, "now": False}]
+    )
+    monkeypatch.setattr(settings, "setup_complete", lambda c: True)
+    # AI ツールとつなぐ前は、つなぐ案内だけ
+    hint = _hint(client.get("/leads").text)
+    assert 'href="/ai"' in hint and "data-persist" not in hint
+
+    settings.set_value(conn, "ai_tool", "claude")
+    assert "どんな相手を集めるか" in _hint(client.get("/leads").text)
+    assert "何を書けばよいか" in _hint(client.get("/settings").text)
+    assert _hint(client.get("/queue").text) == ""  # 承認待ちがなければ出さない
+    add_lead(conn, 1)
+    assert _hint(client.get("/leads").text) == ""
+    set_sender(conn)
+    assert _hint(client.get("/settings").text) == ""
+    for page in (client.get(p).text for p in ("/leads", "/settings", "/home")):
+        assert not re.search("パスワード|承認して|自動送信|同意", _hint(page))

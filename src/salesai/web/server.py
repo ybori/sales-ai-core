@@ -319,6 +319,36 @@ def _linkify(text: str) -> Markup:
     return Markup("".join(out))  # noqa: S704
 
 
+#: 右下の AI に添える吹き出し（key は、閉じたことを覚える名前）。AI ができないこと（パスワード・
+#: 承認・送信・自動送信・利用条件の同意）は勧めない
+AI_HINTS: dict[str, dict[str, str]] = {
+    "settings-sender": {
+        "key": "settings-sender",
+        "text": "署名や送信者情報に何を書けばよいか、AI に聞けます",
+        "go": "聞いてみる",
+        "prompt": "送信者情報の欄に何を書けばよいか、1つずつ教えて",
+    },
+    "leads-empty": {
+        "key": "leads-empty",
+        "text": "どんな相手を集めるか、AI に相談できます",
+        "go": "相談する",
+        "prompt": "どんな相手を集めるとよいか、営業の設定を見て相談したい",
+    },
+    "queue-drafts": {
+        "key": "queue-drafts",
+        "text": "「この文面を短くして」など、文面の直しを AI に頼めます",
+        "go": "頼んでみる",
+        "prompt": "承認待ちの文面を見て、直したほうがよいところを教えて",
+    },
+    "connect": {
+        "key": "connect",
+        "text": "AI ツールとつなぐと、分からないことを AI に聞いたり、作業を頼んだりできます",
+        "go": "AI ツールとつなぐ",
+        "href": "/ai",
+    },
+}
+
+
 def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clock) -> FastAPI:
     """管理画面を作る。clock はテストで時刻を固定するために渡す。"""
     token = token or secrets.token_urlsafe(32)
@@ -363,6 +393,56 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         finally:
             conn.close()
 
+    def ai_hint(
+        conn: sqlite3.Connection,
+        path: str,
+        queue: int,
+        ai_selected: bool,
+        steps: list[dict[str, Any]],
+    ) -> dict[str, str] | None:
+        """右下の AI に添える吹き出しを1つ選ぶ。
+
+        設定が終わるまでは、次にやることを出し続ける（閉じても、次の画面でまた出す）。
+        終わったあとは、困りそうな状態の画面でだけ出す（閉じたら、その画面では二度と出さない）。
+        """
+        now = next((st for st in steps if st["now"]), None)
+        if now is not None:
+            if path.startswith("/start"):
+                return None
+            return {
+                "key": f"step-{now['key']}",
+                "persist": "1",
+                "lead": f"次にやること（{now['n']}/{len(steps)}）",
+                "text": now["name"],
+                "sub": now["desc"],
+                "go": "続ける",
+                "href": "/start",
+            }
+        if not settings_mod.setup_complete(conn):
+            if path.startswith(("/setup", "/start")):
+                return None
+            return {
+                "key": "sending",
+                "persist": "1",
+                "lead": "次にやること",
+                "text": "送るには、送信者情報と送信アドレスの登録が要ります",
+                "go": "登録する",
+                "href": "/setup",
+            }
+        hint: dict[str, str] | None = None
+        if path == "/settings" and not all(
+            settings_mod.get(conn, k)
+            for k in ("sender_company", "sender_name", "sender_address", "sender_contact")
+        ):
+            hint = AI_HINTS["settings-sender"]
+        elif path == "/leads" and not conn.execute("SELECT 1 FROM leads LIMIT 1").fetchone():
+            hint = AI_HINTS["leads-empty"]
+        elif path == "/queue" and queue:
+            hint = AI_HINTS["queue-drafts"]
+        if hint is not None and not ai_selected:
+            return AI_HINTS["connect"]
+        return hint
+
     def render(request: Request, name: str, conn: sqlite3.Connection, **ctx: Any) -> HTMLResponse:
         counts = {
             # 人の判断を待っているもの（承認待ち）だけを数える。承認済みは送信の操作で扱う
@@ -386,8 +466,13 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             "code_updated": code.updated(),
             "code_new": code.current(),
             "ai_tool_selected": bool(settings_mod.get(conn, "ai_tool")),
-            "onboard": onboarding.progress(conn, paths.strategy),
         }
+        steps = onboarding.steps(conn, paths.strategy)
+        finished = sum(1 for st in steps if st["done"] or st["skipped"])
+        base["onboard"] = (finished, len(steps), finished == len(steps))
+        base["ai_hint"] = ai_hint(
+            conn, request.url.path, counts["queue"], bool(base["ai_tool_selected"]), steps
+        )
         base.update(ctx)
         return templates.TemplateResponse(request, name, base)
 
@@ -1806,41 +1891,6 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
         )
-
-    @app.post("/leads/feedback", response_class=HTMLResponse)
-    async def leads_feedback(
-        request: Request, conn: sqlite3.Connection = Depends(get_conn)
-    ) -> Response:
-        """シートからダウンロードしたファイルの「クライアント評価」を取り込む。"""
-        form = await request.form()
-        upload = form.get("file")
-        try:
-            if upload is None or isinstance(upload, str) or not upload.filename:
-                raise SalesAIError("no_file", "ファイルを選んでください")
-            data = await upload.read(sheets.FEEDBACK_MAX_BYTES + 1)
-            result = sheets.apply_feedback(conn, sheets.read_feedback(upload.filename, data))
-        except SalesAIError as e:
-            return HTMLResponse(f'<p class="flash ng">{html.escape(_error_text(e))}</p>')
-        if not result["imported"] and not result["skipped"]:
-            return HTMLResponse(
-                '<p class="flash ng">評価が入っている行がありませんでした。'
-                "「クライアント評価」の列に「営業したい」などが入っているか確かめてください</p>"
-            )
-        parts = "・".join(f"{k} {v}件" for k, v in result["by_evaluation"].items())
-        out = (
-            f'<p class="flash ok">評価を {result["imported"]} 件取り込みました'
-            f"{'（' + html.escape(parts) + '）' if parts else ''}。"
-            "画面を再読み込みすると反映されます</p>"
-        )
-        if result["skipped"]:
-            items = "".join(f"<li>{html.escape(s)}</li>" for s in result["skipped"][:20])
-            more = len(result["skipped"]) - 20
-            out += (
-                '<div class="notice"><strong>取り込めなかった行 '
-                f"{len(result['skipped'])} 件</strong>"
-                f"<ul>{items}</ul>{f'<p>ほか {more} 件</p>' if more > 0 else ''}</div>"
-            )
-        return HTMLResponse(out)
 
     # ---- 文面の型 ------------------------------------------------------------------------
 

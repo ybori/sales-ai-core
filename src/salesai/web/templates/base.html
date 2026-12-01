@@ -28,8 +28,6 @@
       <a href="/settings">切り替える</a>
     </div>
     {% endif %}
-    {% if not onboard[2] and not request.url.path.startswith(('/start', '/terms')) %}<div class="back-start" role="status">はじめの準備 {{ onboard[0] }}/{{ onboard[1] }} <a href="/start">続きへ戻る</a></div>
-    {% elif onboard[2] and not setup_done and not request.url.path.startswith(('/setup', '/terms', '/start')) %}<div class="notice" role="status">送るには、送信者情報と送信アドレスの登録が要ります。<a href="/setup">登録する</a></div>{% endif %}
     {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
     {% if error %}<div class="flash ng" role="alert">{{ error }}</div>{% endif %}
     {% if code_updated %}<div class="notice" role="status">営業AI が新しい版（v{{ code_new }}）に更新されました。{% if in_app %}アプリを終了して開き直すと、新しい版の画面になります{% else %}管理画面を閉じて、もう一度開いてください{% endif %}（データは消えていません）。</div>{% endif %}
@@ -38,9 +36,17 @@
 </div>
 {% if not request.url.path.startswith('/terms') %}
 <div class="ai-fab">
-  <button type="button" id="ai-fab-open" class="primary" aria-expanded="false" aria-controls="ai-fab-panel" title="AI に質問・依頼する">AI</button>
+  {% if ai_hint %}<div class="ai-hint{{ ' next' if ai_hint.persist }}" id="ai-hint" data-key="{{ ai_hint.key }}"{% if ai_hint.persist %} data-persist="1"{% else %} hidden{% endif %} role="note">
+    <button type="button" class="ai-hint-close" aria-label="この案内を閉じる">×</button>
+    {% if ai_hint.lead %}<p class="ai-hint-lead">{{ ai_hint.lead }}</p>{% endif %}
+    <p class="ai-hint-text">{{ ai_hint.text }}</p>
+    {% if ai_hint.sub %}<p class="ai-hint-sub">{{ ai_hint.sub }}</p>{% endif %}
+    {% if ai_hint.href %}<a class="ai-hint-go" href="{{ ai_hint.href }}">{{ ai_hint.go }} →</a>
+    {% else %}<button type="button" class="ai-hint-go link" data-prompt="{{ ai_hint.prompt }}">{{ ai_hint.go }} →</button>{% endif %}
+  </div>{% endif %}
+  <button type="button" id="ai-fab-open" class="primary" aria-expanded="false" aria-controls="ai-fab-panel" title="AI に聞く・頼む" aria-label="AI に聞く・頼む"><svg class="ai-face" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path fill="#fff" d="M13 27c0-9 7-15 19-15s19 6 19 15v7c0 8-6 14-15 15l-8 6v-6c-9-1-15-7-15-15z"/><circle cx="25" cy="31" r="3.2" fill="#2453c4"/><circle cx="39" cy="31" r="3.2" fill="#2453c4"/><path d="M25 39c4 3 10 3 14 0" fill="none" stroke="#2453c4" stroke-width="3.5" stroke-linecap="round"/><path class="ai-face-arc" d="M17 21c4-5 9-7 15-7s11 2 15 7" fill="none" stroke="#c8d6ff" stroke-width="3" stroke-linecap="round"/></svg></button>
   <div id="ai-fab-panel" class="panel" hidden data-screen="{{ self.title() }}（{{ request.url.path }}）">
-    <h3>AI に質問・相談する</h3>
+    <h3>AI に聞く・頼む</h3>
     {% if ai_tool_selected %}
     <div id="aihelp"><p class="hint">読み込んでいます…</p></div>
     {% else %}
@@ -53,13 +59,30 @@
 (function () {
   var open = document.getElementById('ai-fab-open'), panel = document.getElementById('ai-fab-panel');
   var screen = panel.dataset.screen || '';
+  var hint = document.getElementById('ai-hint'), prompt = '';
+  // 吹き出し：閉じたか AI の窓を開いたら、その画面では二度と出さない（この PC に覚える）
+  function hintKey() { return hint ? 'salesai-ai-hint-' + hint.dataset.key : ''; }
+  function hintSeen() { try { return localStorage.getItem(hintKey()) === '1'; } catch (e) { return false; } }
+  // 次の手順の案内（data-persist）は、閉じてもこの画面の間だけ。次の画面でまた出す
+  function hideHint() { if (!hint) return; hint.hidden = true; if (hint.dataset.persist) return; try { localStorage.setItem(hintKey(), '1'); } catch (e) {} }
+  if (hint && !hint.dataset.persist && !hintSeen()) hint.hidden = false;
+  if (hint) hint.addEventListener('click', function (e) {
+    var t = e.target;
+    if (t.classList.contains('ai-hint-close')) hideHint();
+    else if (t.classList.contains('ai-hint-go')) { hideHint(); if (t.dataset.prompt) { prompt = t.dataset.prompt; set(true); } }
+  });
   function focusText() { var t = panel.querySelector('textarea:not([disabled])'); if (t) t.focus(); }
   function fill() {
     panel.querySelectorAll('.aihelp-screen').forEach(function (i) { i.value = screen; });
+    var ta = panel.querySelector('textarea:not([disabled])');
+    if (prompt && ta) { ta.value = prompt; prompt = ''; }
+    var name = screen.split('（')[0];
+    if (name) panel.querySelectorAll('.aihelp-screen-name').forEach(function (s) { s.textContent = name; });
     var log = document.getElementById('aihelp-log'); if (log) log.scrollTop = log.scrollHeight;
   }
   function set(v) {
     panel.hidden = !v; open.setAttribute('aria-expanded', v ? 'true' : 'false');
+    if (v) hideHint();
     if (v && document.getElementById('aihelp')) {
       // 開くたびに会話を読み直す（答えが出ていれば、それも入る）
       htmx.ajax('GET', '/ai/help/part', { target: '#aihelp', swap: 'outerHTML' });
