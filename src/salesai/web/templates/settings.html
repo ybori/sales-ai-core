@@ -101,7 +101,13 @@
     <tr><th>アドレス</th><th>状態</th><th>1日上限・パスワードの変更</th><th></th></tr>
   {% for a in accounts %}
   <tr><td>{{ a.address }}</td>
-    <td><span class="tag {{ 'ok' if a.enabled else 'ng' }}">{{ '有効' if a.enabled else '無効' }}</span></td>
+    <td>{% set h = health[a.id] %}{% set paused = a.enabled and a.paused_at(now) %}
+      {% if not a.enabled %}<span class="tag ng">無効</span>
+      {% elif paused %}<span class="tag ng">止めています</span>
+      {% elif h.verdict == 'warn' %}<span class="tag warn">! 注意</span>
+      {% else %}<span class="tag ok">有効</span>{% endif %}
+      {% if h.sent %}<p class="hint nowrap">届かなかった {{ h.bounced }}/{{ h.sent }} 通</p>{% endif %}
+    </td>
     <td><form method="post" action="/settings/account/{{ a.id }}" class="cell-row">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="number" name="daily_cap" min="0" max="{{ hard_max }}" value="{{ a.daily_cap }}" style="width:84px" aria-label="1日上限">
@@ -113,6 +119,12 @@
       <button class="small" hx-post="/settings/account/{{ a.id }}/self_test" hx-target="next .test-out" hx-disabled-elt="this" hx-confirm="{{ a.address }} 自身に、テストメールを1通送ります（営業先には送りません）。よろしいですか？" title="このアドレス自身に、営業のメールと同じ形のテストメールを1通送る">自分宛てにテスト送信</button>
       <form method="post" action="/settings/account/{{ a.id }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="action" value="{{ 'disable' if a.enabled else 'enable' }}"><button type="submit" class="small {{ 'danger' if a.enabled }}">{{ '無効にする' if a.enabled else '有効にする' }}</button></form></div><div class="test-out" aria-live="polite" style="white-space:normal;margin-top:6px"></div></td></tr>
+  {% if paused %}<tr class="account-note"><td colspan="4"><div class="flash ng account-pause">
+    <span>{{ a.paused_reason }}</span>
+    <form method="post" action="/settings/account/{{ a.id }}" onsubmit="return confirm('このアドレスからの送信を再開します。止めた理由を確かめましたか？')">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="resume">
+      <button type="submit" class="small">再開する</button></form></div></td></tr>
+  {% elif a.enabled and h.verdict == 'warn' %}<tr class="account-note"><td colspan="4"><div class="flash warn account-pause">届かなかった割合が高めです（直近 {{ h.sent }} 通のうち {{ h.bounced }} 通、{{ h.rate }}%）。宛先の集め方を見直してください。もっと増えると、自動で止めます</div></td></tr>{% endif %}
   {% endfor %}
   </table></div>
   {% else %}<p class="hint">送信アドレスがありません。</p>{% endif %}

@@ -586,3 +586,27 @@ def evaluate(ctx: SendContext) -> Decision:
         _token=_TOKEN,
     )
     return Decision((), clearance)
+
+
+# ---- 届き方の見張り（#6） ---------------------------------------------------------------
+# 届かなかった割合が高いアドレスから送り続けると、送信アカウントが止められる。
+# 直近 BOUNCE_WINDOW 通のうち、届かなかった割合と数の両方で決める
+# （送った数が少ないうちに、1通で止まらないように）。
+
+BOUNCE_WINDOW = 100
+BOUNCE_WARN_RATE = 0.03
+BOUNCE_WARN_MIN = 2
+BOUNCE_STOP_RATE = 0.05
+BOUNCE_STOP_MIN = 3
+
+
+def bounce_verdict(sent: int, bounced: int) -> str:
+    """直近の送信数と、そのうち届かなかった数から、ok / warn（注意）/ stop（止める）を返す。"""
+    if sent <= 0:
+        return "ok"
+    rate = bounced / sent
+    if bounced >= BOUNCE_STOP_MIN and rate >= BOUNCE_STOP_RATE:
+        return "stop"
+    if bounced >= BOUNCE_WARN_MIN and rate >= BOUNCE_WARN_RATE:
+        return "warn"
+    return "ok"

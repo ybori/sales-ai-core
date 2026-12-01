@@ -36,6 +36,13 @@ class Account:
     warmup_stage: int
     enabled: bool
     created_at: datetime
+    paused_reason: str = ""
+    paused_until: datetime | None = None
+    health_since: datetime | None = None
+
+    def paused_at(self, now: datetime) -> bool:
+        """届き方の問題で止めているか（期限つきなら、その時刻を過ぎれば止めていない）。"""
+        return bool(self.paused_reason) and (self.paused_until is None or now < self.paused_until)
 
     def warmup_stage_at(self, now: datetime) -> int:
         """登録からの日数による慣らし段階と、保存された段階の大きい方。"""
@@ -54,6 +61,8 @@ class Account:
             "imap_port": self.imap_port,
             "daily_cap": self.daily_cap,
             "enabled": self.enabled,
+            "paused_reason": self.paused_reason,
+            "paused_until": iso(self.paused_until) if self.paused_until else None,
         }
 
 
@@ -72,6 +81,9 @@ def _row(r: sqlite3.Row) -> Account:
         warmup_stage=r["warmup_stage"],
         enabled=bool(r["enabled"]),
         created_at=parse_iso(r["created_at"]),
+        paused_reason=r["paused_reason"],
+        paused_until=parse_iso(r["paused_until"]) if r["paused_until"] else None,
+        health_since=parse_iso(r["health_since"]) if r["health_since"] else None,
     )
 
 
@@ -205,4 +217,37 @@ def set_enabled(
     acc = get_account(conn, account_id)
     conn.execute("UPDATE accounts SET enabled = ? WHERE id = ?", (int(enabled), account_id))
     audit(conn, actor, "account.enable" if enabled else "account.disable", acc.address)
+    return get_account(conn, account_id)
+
+
+def pause(
+    conn: sqlite3.Connection,
+    account_id: int,
+    reason: str,
+    until: datetime | None = None,
+    now: datetime | None = None,
+    actor: str = "system",
+) -> Account:
+    """送信アドレスを止める（until まで。None なら、人が再開するまで）。"""
+    acc = get_account(conn, account_id)
+    conn.execute(
+        "UPDATE accounts SET paused_reason = ?, paused_until = ? WHERE id = ?",
+        (reason, iso(until) if until else None, account_id),
+    )
+    audit(conn, actor, "account.pause", acc.address, reason, now=now)
+    return get_account(conn, account_id)
+
+
+def resume(
+    conn: sqlite3.Connection, account_id: int, now: datetime | None = None, actor: str = "user"
+) -> Account:
+    """止めた送信アドレスを再開する。届かなかった割合は、ここから数え直す。"""
+    acc = get_account(conn, account_id)
+    stamp = now or system_clock()
+    conn.execute(
+        "UPDATE accounts SET paused_reason = '', paused_until = NULL, health_since = ?"
+        " WHERE id = ?",
+        (iso(stamp), account_id),
+    )
+    audit(conn, actor, "account.resume", acc.address, now=stamp)
     return get_account(conn, account_id)

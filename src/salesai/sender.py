@@ -20,7 +20,18 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from salesai import accounts as accounts_mod
-from salesai import connectivity, credentials, formfill, formmap, linktag, mailer, rules, terms
+from salesai import (
+    connectivity,
+    credentials,
+    deliverability,
+    formfill,
+    formmap,
+    linktag,
+    mailer,
+    rules,
+    terms,
+)
+from salesai import replies as replies_mod
 from salesai import settings as settings_mod
 from salesai.clock import Clock, iso, parse_iso, system_clock
 from salesai.db import audit
@@ -51,6 +62,8 @@ class Item:
     reasons: list[dict[str, str]] = field(default_factory=list)
     account: str = ""
     error: str = ""
+    #: 送信に失敗したときの分け方（mailer.failure_kind。recipient / account / connection / other）
+    failure: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -339,7 +352,10 @@ def run(
         # 利用条件に同意するまで、本番の送信はしない（FR-27）
         terms.require(conn)
     supp_emails, supp_domains = _suppressions(conn)
-    accs = accounts_mod.list_accounts(conn, enabled_only=True)
+    # 届き方の問題で止めているアドレス（#6）からは送らない
+    accs = [
+        a for a in accounts_mod.list_accounts(conn, enabled_only=True) if not a.paused_at(clock())
+    ]
     domains = tracked_domains(conn, accs)
     # 自分のサイトへのリンクに、アクセス解析用の目印を付ける（署名はフッターに入るので先に付ける）
     cfg = replace(
@@ -451,6 +467,9 @@ def run(
             state.sent_domains |= {row["domain"], rules.recipient_key(clearance.recipient)}
             if not dry_run and not preview:
                 state.last_sent_at = clock()
+        if item.failure and _stop_account(conn, account, item, cfg.timezone, clock()):
+            # 送信アドレス側の問題では、断られ続けて送信アカウントが止められる前に止める（#6）
+            accs = [a for a in accs if a.id != account.id]
         items.append(item)
 
     if not preview:
@@ -591,7 +610,7 @@ def _send_one(
     try:
         password = "" if dry_run else password_lookup(account.address)
         if password is None:
-            raise RuntimeError(
+            raise _KeychainMissing(
                 f"{account.address} のパスワードがキーチェーンにありません。"
                 "設定画面でパスワードを登録し直してください"
             )
@@ -606,7 +625,14 @@ def _send_one(
             clearance, composed, config, dry_run=dry_run, smtp_factory=smtp_factory
         )
     except Exception as e:  # 送信失敗は記録して次へ進む
-        item.error = f"{type(e).__name__}: {_safe(str(e))}"
+        item.failure = "account" if isinstance(e, _KeychainMissing) else mailer.failure_kind(e)
+        item.error = (
+            str(e) if isinstance(e, _KeychainMissing) else _safe(mailer.describe_failure(e))
+        )
+        if item.failure == "recipient":
+            # 存在しないアドレスなど。二度と送らず、届かなかった数に入れる
+            item.error = deliverability.RECIPIENT_REFUSED + item.error
+            replies_mod.add_suppression(conn, clearance.recipient, "email", "不達", now=clock())
         _finish(conn, send_id, row["id"], False, error=item.error, now=clock())
         return "failed"
     _finish(
@@ -619,6 +645,45 @@ def _send_one(
         now=clock(),
     )
     return "sent"
+
+
+class _KeychainMissing(RuntimeError):
+    """キーチェーンにパスワードがない（送信アドレス側の問題）。"""
+
+
+def _next_local_midnight(now: datetime, tz: str) -> datetime:
+    local = now.astimezone(ZoneInfo(tz)) + timedelta(days=1)
+    return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+
+
+def _stop_account(
+    conn: sqlite3.Connection,
+    account: accounts_mod.Account,
+    item: Item,
+    tz: str,
+    now: datetime,
+) -> bool:
+    """送信の失敗から、このアドレスを今回の送信で使わないか決める（使わないなら True）。
+
+    account：その日は止める（記録して、画面に出す）。connection：今回だけ使わない。
+    recipient：届かなかった割合を確かめ、高ければ止める（人が再開するまで）。
+    """
+    if item.failure == "account":
+        accounts_mod.pause(
+            conn,
+            account.id,
+            "送信を断られたため、今日はこのアドレスから送りません（"
+            + item.error[:120]
+            + "）。明日、自動で再開します",
+            until=_next_local_midnight(now, tz),
+            now=now,
+        )
+        return True
+    if item.failure == "connection":
+        return True
+    if item.failure == "recipient":
+        return bool(deliverability.check_health(conn, account.id, now)["verdict"] == "stop")
+    return False
 
 
 def _safe(message: str) -> str:
@@ -729,5 +794,5 @@ def send_self_test(
         raise SalesAIError(
             "self_test_failed", "テストメールを送れませんでした", hint=connectivity.explain(e)
         ) from e
-    audit(conn, "user", "account.self_test", str(account.id), "", now=now)
+    audit(conn, "user", "account.self_test", str(account.id), composed.message_id, now=now)
     return {"to": account.address, "message_id": composed.message_id, "sent_today": sent_today + 1}

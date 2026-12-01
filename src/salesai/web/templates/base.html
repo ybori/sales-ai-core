@@ -30,6 +30,7 @@
     {% endif %}
     {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
     {% if error %}<div class="flash ng" role="alert">{{ error }}</div>{% endif %}
+    {% for a in paused_accounts %}<div class="flash ng" role="alert">送信アドレス {{ a.address }} からの送信を止めています。{{ a.paused_reason }} <a class="nowrap" href="/settings#accounts">確かめる</a></div>{% endfor %}
     {% if code_updated %}<div class="notice" role="status">営業AI が新しい版（v{{ code_new }}）に更新されました。{% if in_app %}アプリを終了して開き直すと、新しい版の画面になります{% else %}管理画面を閉じて、もう一度開いてください{% endif %}（データは消えていません）。</div>{% endif %}
     {% block main %}{% endblock %}
   </main>

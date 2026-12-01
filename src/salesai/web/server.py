@@ -37,6 +37,7 @@ from salesai import (
     airun,
     aitools,
     db,
+    deliverability,
     drafts,
     formmap,
     leads,
@@ -466,6 +467,11 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             "code_updated": code.updated(),
             "code_new": code.current(),
             "ai_tool_selected": bool(settings_mod.get(conn, "ai_tool")),
+            "paused_accounts": [
+                a
+                for a in accounts_mod.list_accounts(conn, enabled_only=True)
+                if a.paused_at(clock())
+            ],
         }
         steps = onboarding.steps(conn, paths.strategy)
         finished = sum(1 for st in steps if st["done"] or st["skipped"])
@@ -1478,7 +1484,57 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 "受信トレイ（迷惑メールのフォルダも）で、届き方と末尾の表示を確かめてください"
                 f"（今日 {out['sent_today']}/{rules.SELF_TEST_MAX_PER_DAY} 通目）</li>"
             )
+            text += _auth_button(account_id, "1分ほど待ってから、届き方の判定を見る")
         return HTMLResponse(f'<ul class="test-result">{text}</ul>')
+
+    def _auth_button(account_id: int, label: str) -> str:
+        return (
+            f'<li class="auth-check"><button type="button" class="small"'
+            f' hx-post="/settings/account/{account_id}/auth_check"'
+            f' hx-target="closest .test-out" hx-disabled-elt="this">{html.escape(label)}'
+            "</button></li>"
+        )
+
+    @app.post("/settings/account/{account_id}/auth_check", response_class=HTMLResponse)
+    def account_auth_check(
+        account_id: int, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        """テスト送信で届いたメールの、送信ドメインの認証（SPF・DKIM・DMARC）と届いた場所を見せる。"""
+        try:
+            out = deliverability.check_auth(conn, account_id)
+        except SalesAIError as e:
+            return HTMLResponse(
+                f'<ul class="test-result"><li class="ng">{html.escape(_error_text(e))}</li></ul>'
+            )
+        if not out["found"]:
+            rows = (
+                '<li class="warn">テストメールが、まだ受信箱に見つかりません。'
+                "届くまで1分ほどかかることがあります</li>"
+                + _auth_button(account_id, "もう一度見る")
+            )
+            return HTMLResponse(f'<ul class="test-result">{rows}</ul>')
+        junk = out["folder"] == "junk"
+        place = (
+            "迷惑メールのフォルダ。相手にも迷惑メールとして届くおそれがあります"
+            if junk
+            else "受信トレイ"
+        )
+        rows = f'<li class="{"ng" if junk else "ok"}">届いた場所: {place}</li>'
+        names = {"spf": "SPF（送信元の確認）", "dkim": "DKIM（電子署名）", "dmarc": "DMARC（方針）"}
+        words = {"pass": "合格", "unknown": "判定なし"}
+        for key, verdict in out["results"].items():
+            cls = "ok" if verdict == "pass" else ("warn" if verdict == "unknown" else "ng")
+            word = words.get(verdict, f"不合格（{verdict}）")
+            advice = out["advice"].get(key, "")
+            tip = f'<br><span class="hint">{html.escape(advice)}</span>' if advice else ""
+            rows += f'<li class="{cls}">{names[key]}: {word}{tip}</li>'
+        if all(v == "unknown" for v in out["results"].values()):
+            rows += (
+                '<li class="hint">このメールサービスは、自分宛てのメールに判定を付けないことが'
+                "あります。その場合は、送信ドメインの DNS を管理している人に、上の3つが"
+                "設定されているか確かめてもらってください</li>"
+            )
+        return HTMLResponse(f'<ul class="test-result">{rows}</ul>')
 
     # ---- 承認待ち ----------------------------------------------------------------------
 
@@ -2036,6 +2092,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             link_default=link_default,
             link_params="&".join(f"{k}={v}" for k, v in linktag.PARAMS.items()),
             accounts=accounts_mod.list_accounts(conn),
+            health={a.id: deliverability.health(conn, a) for a in accounts_mod.list_accounts(conn)},
+            now=clock(),
             suppressions=supp,
             routine=routine_mod.status(conn),
             ai_label=aitools.LABELS.get(settings_mod.get(conn, "ai_tool"), ""),
@@ -2057,6 +2115,14 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         form = await request.form()
         try:
             action = str(form.get("action") or "update")
+            if action == "resume":
+                # 止めたアドレスの再開は、人が画面で決める（AI 用のコマンドはない）
+                acc = accounts_mod.resume(conn, account_id, now=clock())
+                return flash_redirect(
+                    "/settings",
+                    msg=f"{acc.address} からの送信を再開しました。"
+                    "届かなかった割合は、ここから数え直します",
+                )
             if action in ("enable", "disable"):
                 accounts_mod.set_enabled(conn, account_id, action == "enable")
                 done = (

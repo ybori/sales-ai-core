@@ -143,15 +143,22 @@ def sync(
         except Exception as e:
             result.errors.append(f"{acc.address}: {type(e).__name__}: {str(e)[:200]}")
             continue
+        bounced = False
         for uid, raw in messages:
             result.fetched += 1
             kind = ingest(conn, acc.id, uid, raw, now=now)
             if kind:
                 counts[kind] += 1
+                bounced = bounced or kind == "bounce"
                 if kind == "unsubscribe":
                     result.unsubscribed.append(inbox.from_address(inbox.parse(raw)))
             last = max(last, uid)
         _set_raw(conn, key, str(last))
+        if bounced:
+            # 届かなかった割合が高ければ、このアドレスを止める（#6）
+            from salesai import deliverability
+
+            deliverability.check_health(conn, acc.id, now)
     result.counts = counts
     result.needs_attention = [
         dict(r)

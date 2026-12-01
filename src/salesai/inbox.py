@@ -122,6 +122,67 @@ def fetch_since(
     return out
 
 
+#: 迷惑メールのフォルダの名前（\\Junk の印がないサービス向け）
+_JUNK_NAMES = re.compile(r"(spam|junk|迷惑)", re.IGNORECASE)
+_LIST_RE = re.compile(r'\((?P<flags>[^)]*)\) "?(?P<sep>[^"]*)"? (?P<name>.+)$')
+
+
+def _junk_folders(client: imaplib.IMAP4) -> list[str]:
+    typ, data = client.list()
+    if typ != "OK":
+        return []
+    out = []
+    for line in data:
+        text = line.decode("utf-8", "replace") if isinstance(line, bytes) else str(line)
+        m = _LIST_RE.match(text)
+        if not m:
+            continue
+        name = m.group("name").strip()
+        if "\\Junk" in m.group("flags") or _JUNK_NAMES.search(name):
+            out.append(name if name.startswith('"') else f'"{name}"')
+    return out
+
+
+def find_message(
+    config: ImapConfig, message_id: str, factory: ImapFactory | None = None
+) -> tuple[str, EmailMessage] | None:
+    """Message-ID でメールを探し、（届いた場所 inbox / junk, ヘッダー）を返す。既読にはしない。"""
+    client = (factory or _connect)(config)
+    try:
+        client.login(config.username, config.password)
+        for folder, kind in [(config.mailbox, "inbox")] + [
+            (f, "junk") for f in _junk_folders(client)
+        ]:
+            typ, _ = client.select(folder, readonly=True)
+            if typ != "OK":
+                continue
+            typ, data = client.uid("SEARCH", "HEADER", "Message-ID", message_id)
+            uids = (data[0] or b"").split() if typ == "OK" and data else []
+            if not uids:
+                continue
+            typ, parts = client.uid("FETCH", uids[-1].decode(), "(BODY.PEEK[HEADER])")
+            for part in parts if typ == "OK" else []:
+                if isinstance(part, tuple) and len(part) >= 2:
+                    return kind, parse(bytes(part[1]))
+    finally:
+        with contextlib.suppress(imaplib.IMAP4.error, OSError):
+            client.logout()
+    return None
+
+
+_AUTH_RE = re.compile(r"\b(spf|dkim|dmarc)\s*=\s*([a-z]+)", re.IGNORECASE)
+
+
+def auth_results(msg: EmailMessage) -> dict[str, str]:
+    """受け取った側が付けた認証の判定（pass / fail / none など）。付いていなければ「unknown」。"""
+    out: dict[str, str] = {}
+    for header in ("Authentication-Results", "ARC-Authentication-Results"):
+        for value in msg.get_all(header) or []:
+            for name, verdict in _AUTH_RE.findall(str(value)):
+                out.setdefault(name.lower(), verdict.lower())
+    return {k: out.get(k, "unknown") for k in ("spf", "dkim", "dmarc")}
+
+
 # ---- 解析と分類 ------------------------------------------------------------------------
 
 
