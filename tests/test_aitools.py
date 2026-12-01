@@ -118,8 +118,12 @@ def test_connect_page_login_and_check(
     client.post("/ai/login", data={"tool": "claude", "csrf_token": "t"})
     body = _wait(client, "Paste code here")
     assert 'href="https://example.com/oauth?state=x"' in body
+    hx = {"HX-Request": "true"}
+    assert "HX-Refresh" not in client.get("/ai/job", headers=hx).headers  # 動いているあいだ
     client.post("/ai/job/input", data={"text": "abc123", "csrf_token": "t"})
     _wait(client, "code received: 6 chars", "終わりました")
+    # 終わったら画面全体を読み直し、ログインの状態やボタンを新しくする
+    assert client.get("/ai/job", headers=hx).headers.get("HX-Refresh") == "true"
 
     client.post("/ai/check", data={"tool": "codex", "csrf_token": "t"})
     _wait(client, "Codex の接続を確かめています", "終わりました")
@@ -154,3 +158,14 @@ def test_install_output_is_folded_unless_it_failed() -> None:
     }
     html = tpl.render(job=login)
     assert "<details" not in html and "added 120 packages" in html and "コードを貼り付け" in html
+
+
+def test_app_state_tells_the_app_when_it_may_restart(home: Paths, conn: sqlite3.Connection) -> None:
+    """アプリは、作業の途中で自分を入れ替えないよう、ここで確かめる。"""
+    client = TestClient(create_app(home, token="t"))
+    out = client.get("/app/state").json()
+    assert out == {"busy": False, "doing": [], "auto_update": True}
+    settings.set_value(conn, "auto_update", "0")
+    client.app.state.send_job.running = True  # type: ignore[attr-defined]
+    out = client.get("/app/state").json()
+    assert out == {"busy": True, "doing": ["送信"], "auto_update": False}
