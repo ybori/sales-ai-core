@@ -20,7 +20,14 @@ DEFAULTS: dict[str, str] = {
     "sender_company": "",
     "sender_address": "",
     "sender_contact": "",
+    #: 署名の「その他」（営業時間など。署名のいちばん下）
     "sender_signature": "",
+    #: 部署・役職（署名で名前の前に入る）とウェブサイト
+    "sender_title": "",
+    "sender_url": "",
+    #: 署名を囲む線の形（rules.LINE_STYLES）と、「自分で入れる」ときの1行
+    "signature_line": "thin",
+    "signature_line_custom": "",
     "link_tracking": "1",
     "auto_update": "1",
     "tracked_domains": "",
@@ -163,6 +170,25 @@ def validate(key: str, value: str) -> str:
         if sig_problem := rules.signature_problem(value):
             raise ValidationError("invalid_signature", sig_problem)
         return value
+    if key == "sender_title":
+        value = value.strip()
+        if title_problem := rules.one_line_problem(value, "部署・役職", rules.TITLE_MAX):
+            raise ValidationError("invalid_signature", title_problem)
+        return value
+    if key == "sender_url":
+        value = value.strip()
+        if url_problem := rules.url_problem(value):
+            raise ValidationError("invalid_signature", url_problem)
+        return value
+    if key == "signature_line":
+        if value not in rules.LINE_STYLES:
+            raise ValidationError("invalid_signature", "線の形を選んでください")
+        return value
+    if key == "signature_line_custom":
+        value = value.strip()
+        if line_problem := rules.line_custom_problem(value):
+            raise ValidationError("invalid_signature", line_problem)
+        return value
     if key == "sender_contact" and value and (problem := rules.contact_problem(value)):
         raise ValidationError("invalid_sender", problem, hint="メールの末尾に必ず表示されます")
     if len(value) > 500:
@@ -222,6 +248,10 @@ def load_send_settings(conn: sqlite3.Connection) -> SendSettings:
             address=s["sender_address"],
             contact=s["sender_contact"],
             signature=s["sender_signature"],
+            title=s["sender_title"],
+            url=s["sender_url"],
+            line=s["signature_line"],
+            line_custom=s["signature_line_custom"],
         ),
         window=rules.SendWindow(
             start=_parse_time(s["window_start"], DEFAULTS["window_start"]),

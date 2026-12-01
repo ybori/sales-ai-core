@@ -107,10 +107,11 @@
     </div>
     {% endif %}
     {% if footer %}
-    <details class="panel">
-      <summary>{{ '末尾に付く署名' if current.channel == 'form' else '末尾に付く送信者情報' }}</summary>
-      <pre class="footer-preview" style="margin-top:8px">{{ footer.strip() }}</pre>
-    </details>
+    <div class="panel">
+      <h3>本文の下に付く署名</h3>
+      <p class="hint">相手には、本文のすぐ下にこのとおり付きます。<a href="/settings#sender">変える</a></p>
+      <pre class="footer-preview" style="margin-top:8px">{{ footer.strip('\n') }}</pre>
+    </div>
     {% else %}<p class="flash ng">送信者情報が未設定のため送信できません。</p>{% endif %}
   </div>
   {% endif %}

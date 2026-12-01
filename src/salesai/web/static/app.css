@@ -509,3 +509,18 @@ button.link { background: none; border: 0; padding: 0 4px; min-height: 0; color:
 .seg button.on::before { content: "✓ "; }
 html { scroll-behavior: smooth; }
 .panel[id] { scroll-margin-top: 12px; }
+
+/* 署名を囲む線（選べる形）と、入力中の見本 */
+.line-styles { border: 0; padding: 0; margin: 16px 0 0; }
+.line-styles legend { font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+.line-styles .seg-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+.line-style { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-strong); border-radius: 8px;
+  padding: 4px 10px; font-size: 13px; cursor: pointer; background: var(--card); margin: 0; }
+.line-style:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.line-style input { margin: 0; }
+.line-style code { font-size: 11px; color: var(--muted); letter-spacing: -1px; }
+.line-styles:not(:has(input[value="custom"]:checked)) #signature_line_custom { display: none; }
+#signature_line_custom { margin-top: 8px; }
+.footer-sample { margin-top: 16px; }
+.footer-sample .footer-preview { margin: 4px 0 0; font-size: 13px; line-height: 1.7; }
+.mail-tail { color: var(--muted); border-top: 1px dashed var(--line-strong); margin-top: 0; border-radius: 0 0 8px 8px; }

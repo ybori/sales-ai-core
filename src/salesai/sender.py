@@ -343,7 +343,12 @@ def run(
     domains = tracked_domains(conn, accs)
     # 自分のサイトへのリンクに、アクセス解析用の目印を付ける（署名はフッターに入るので先に付ける）
     cfg = replace(
-        cfg, sender=replace(cfg.sender, signature=linktag.tag_links(cfg.sender.signature, domains))
+        cfg,
+        sender=replace(
+            cfg.sender,
+            signature=linktag.tag_links(cfg.sender.signature, domains),
+            url=linktag.tag_links(cfg.sender.url, domains),
+        ),
     )
     now = clock()
     state = _load_state(conn, now, cfg.timezone, dry_run)

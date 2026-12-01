@@ -1,13 +1,40 @@
 <div class="row">
-  <div><label for="sender_name">送信者名</label><input type="text" id="sender_name" name="sender_name" value="{{ s.sender_name }}" required></div>
   <div><label for="sender_company">会社名</label><input type="text" id="sender_company" name="sender_company" value="{{ s.sender_company }}" required></div>
+  <div><label for="sender_title">部署・役職（任意）</label><input type="text" id="sender_title" name="sender_title" value="{{ s.sender_title }}" maxlength="40" placeholder="営業部 部長"></div>
 </div>
+<label for="sender_name">名前</label>
+<input type="text" id="sender_name" name="sender_name" value="{{ s.sender_name }}" required>
+<p class="help">署名では、部署・役職のあとに続けて「営業部 部長　山田 太郎」と入ります</p>
 <label for="sender_address">住所</label>
-<input type="text" id="sender_address" name="sender_address" value="{{ s.sender_address }}" required>
+<input type="text" id="sender_address" name="sender_address" value="{{ s.sender_address }}" required placeholder="〒100-0001 東京都千代田区…">
 <p class="help">メールの末尾に載ります（特定電子メール法で求められる表示）</p>
 <label for="sender_contact">連絡先</label>
-<input type="text" id="sender_contact" name="sender_contact" value="{{ s.sender_contact }}" required placeholder="03-0000-0000 / info@example.jp">
-<p class="help">電話番号・メールアドレスなど</p>
-<label for="sender_signature">署名に足す内容（任意）</label>
-<textarea id="sender_signature" name="sender_signature" class="signature" rows="3" maxlength="200" placeholder="営業部 部長&#10;https://www.example.jp/">{{ s.sender_signature }}</textarea>
-<p class="help">役職・部署・ウェブサイトなど（5行・200文字まで）。名前の下に入ります。会社名・名前・住所・お問い合わせ先・配信停止の案内は、自動で必ず入ります</p>
+<input type="text" id="sender_contact" name="sender_contact" value="{{ s.sender_contact }}" required placeholder="TEL 03-0000-0000 / info@example.jp">
+<p class="help">電話番号・メールアドレスなど、書いたとおりに載ります</p>
+<label for="sender_url">ウェブサイト（任意）</label>
+<input type="url" id="sender_url" name="sender_url" value="{{ s.sender_url }}" maxlength="200" placeholder="https://www.example.jp/">
+<details {{ 'open' if s.sender_signature }}><summary class="hint">署名に、ほかに載せたいこと（任意）</summary>
+  <label for="sender_signature">その他</label>
+  <textarea id="sender_signature" name="sender_signature" class="signature" rows="2" maxlength="200" placeholder="営業時間 平日 9:00〜18:00">{{ s.sender_signature }}</textarea>
+  <p class="help">署名のいちばん下に入ります（5行・200文字まで）</p>
+</details>
+
+<fieldset class="line-styles">
+  <legend>署名を囲む線</legend>
+  <div class="seg-wrap">
+  {% for key, (label, line) in line_styles.items() %}
+    <label class="line-style"><input type="radio" name="signature_line" value="{{ key }}" {{ 'checked' if (s.signature_line or 'thin') == key }}>
+      <span>{{ label }}</span>{% if line %}<code>{{ line[:12] }}</code>{% endif %}</label>
+  {% endfor %}
+  </div>
+  <input type="text" id="signature_line_custom" name="signature_line_custom" value="{{ s.signature_line_custom }}" maxlength="40" placeholder="◆━━━━━━━━━━━━◆（「自分で入れる」のとき。1行・40文字まで）" aria-label="自分で入れる線">
+  <p class="help">「ハイフン」と「イコール」は、相手のメールソフトがどれでも、くずれにくい形です。並びと、配信停止の案内は変わりません</p>
+</fieldset>
+
+<div class="footer-sample">
+  <p class="hint">相手に届くメールの末尾（見本）</p>
+  <div hx-post="/sender/preview" hx-trigger="load, input from:closest form delay:300ms, change from:closest form" hx-include="closest form" hx-swap="innerHTML">
+    <pre class="footer-preview">…</pre>
+  </div>
+  <p class="help">本文の下に、このとおり付きます。フォームで送るときは線を付けず、会社名・部署・役職・名前を1行にまとめます。</p>
+</div>

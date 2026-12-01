@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from salesai import aichat, airun, aitools, settings, strategy
+from salesai import aichat, airun, aitools, rules, settings, strategy
 from salesai.errors import ValidationError
 from salesai.paths import Paths
 from salesai.web.server import create_app
@@ -113,11 +113,11 @@ def test_conversation_four_stages(
     runner.wait(20)
     chat = aichat.refresh(conn, chat)
     preview = aichat.mail_preview(conn, chat)
-    assert preview.startswith("株式会社サンプル商事 ご担当者様") and "住所：" in preview
-    assert "研修事業部" in preview
+    assert preview.startswith("株式会社サンプル商事 ご担当者様") and rules.BASIS_NOTE in preview
+    assert "研修事業部\u3000" in preview  # 部署・役職は名前の前
     aichat.apply_stage(conn, chat, home.profile, home.strategy)
     assert strategy.list_templates(home.strategy)[0].body.startswith("{{company}} ご担当者様")
-    assert settings.get(conn, "sender_signature") == "研修事業部"
+    assert settings.get(conn, "sender_title") == "研修事業部"
 
 
 def test_parse_reply_and_guards(home: Paths, conn: sqlite3.Connection) -> None:

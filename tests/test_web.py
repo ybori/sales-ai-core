@@ -236,7 +236,7 @@ def test_m3_register_edit_approve_and_dry_run_send(
     # 送信アドレスは慣らし期間（1日10通）だが、1通なら送れる
     d = make_draft(conn)
     page = client.get(f"/queue?id={d['id']}")
-    assert "AIの本文です。" in page.text and "末尾に付く送信者情報" in page.text
+    assert "AIの本文です。" in page.text and "本文の下に付く署名" in page.text
     post(client, f"/drafts/{d['id']}/save", {"subject": "人の件名", "body": "人の本文です。"})
     page = client.get(f"/queue?id={d['id']}")
     assert "<ins>" in page.text  # AI案との差分
@@ -731,14 +731,38 @@ def test_signature_is_saved_and_previewed(client: TestClient, conn: sqlite3.Conn
     r = post(
         client,
         "/setup/sender",
-        {"back": "/settings", "sender_signature": "営業部 部長\r\nhttps://x.example.jp/"},
+        {
+            "back": "/settings",
+            "sender_title": "営業部 部長",
+            "sender_url": "https://x.example.jp/",
+            "sender_signature": "営業時間 平日\r\n",
+            "signature_line": "hyphen",
+        },
     )
     assert "msg=" in r.headers["location"]
-    assert settings.get(conn, "sender_signature") == "営業部 部長\nhttps://x.example.jp/"
+    assert settings.get(conn, "sender_title") == "営業部 部長"
+    assert settings.get(conn, "signature_line") == "hyphen"
     page = client.get("/settings").text
-    assert "メールの末尾（見本）" in page and "営業部 部長" in page
-    r = post(client, "/setup/sender", {"back": "/settings", "sender_signature": "a\n" * 6})
-    assert "error=" in r.headers["location"]
+    assert "相手に届くメールの末尾（見本）" in page and 'hx-post="/sender/preview"' in page
+    assert 'value="hyphen" checked' in page
+    # 見本は、保存の前から、入力中の値で送るときと同じ組み立てで出す
+    sample = post(
+        client,
+        "/sender/preview",
+        {"sender_title": "代表取締役", "sender_name": "鈴木", "signature_line": "equal"},
+    ).text
+    assert "代表取締役\u3000鈴木" in sample and "=" * 40 in sample
+    assert "営業時間 平日" in sample  # 送らなかった欄は保存済みの値
+    bad = post(client, "/sender/preview", {"sender_url": "x.jp", "sender_name": ""}).text
+    assert "https:// から始まる" in bad and "（名前）" in bad
+    for field, value in (
+        ("sender_signature", "a\n" * 6),
+        ("sender_url", "x.jp"),
+        ("signature_line", "rainbow"),
+        ("signature_line_custom", "https://evil.example/"),
+    ):
+        r = post(client, "/setup/sender", {"back": "/settings", field: value})
+        assert "error=" in r.headers["location"], field
 
 
 def test_sheet_export_and_feedback_buttons(client: TestClient, conn: sqlite3.Connection) -> None:
