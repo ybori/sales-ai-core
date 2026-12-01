@@ -52,8 +52,9 @@ FIELDS: dict[str, tuple[str, str]] = {
         "署名・住所・配信停止の案内は書かない",
     ),
     "signature": (
-        "署名に足す内容",
-        "役職・部署・URL など5行・200文字まで。会社名・名前・住所・連絡先は書かない",
+        "部署・役職",
+        "署名で名前の前に入る部署・役職（例「営業部 部長」）。1行・40文字まで。"
+        "会社名・名前・住所・連絡先は書かない。分からなければ利用者に聞き、決まらなければ空",
     ),
 }
 
@@ -136,7 +137,7 @@ STAGE_GUIDES = {
     ),
     3: (
         "ここまでの内容（自社のこと・狙う相手・探し方）をもとに、"
-        "メール本文の型と署名に足す内容の案を出す。"
+        "メール本文の型と、署名に入れる部署・役職の案を出す。"
         "最初の案は、狙う相手の区分・優先する条件・今声をかけたい合図から考える。"
         "そのあとは、利用者の言葉（もっと短く・丁寧に など）や、利用者が直した文面をもとに、"
         "文面の型を直した案を出し直す。出し直すたびに、何を変えたかを1行で書く。"
@@ -210,7 +211,7 @@ def current_values(conn: sqlite3.Connection, strategy_dir: Path) -> dict[str, st
         "signals": _items_text(form.get("signals")),
         "cutoffs": _items_text(form.get("cutoffs")),
         "template": templates[0].body.strip() if templates else "",
-        "signature": settings_mod.get(conn, "sender_signature"),
+        "signature": settings_mod.get(conn, "sender_title"),
     }
 
 
@@ -638,7 +639,7 @@ def apply_fields(
         )
         version = v or version
     if "signature" in keys:
-        settings_mod.set_value(conn, "sender_signature", chat.draft.get("signature", ""))
+        settings_mod.set_value(conn, "sender_title", chat.draft.get("signature", "").strip())
     if "template" in keys and chat.draft.get("template", "").strip():
         from salesai import onboarding
 
@@ -910,8 +911,8 @@ def mail_preview(conn: sqlite3.Connection, chat: Chat) -> str:
     return preview_from(conn, chat.draft.get("template", ""), chat.draft.get("signature", ""))
 
 
-def preview_from(conn: sqlite3.Connection, template: str, signature: str) -> str:
-    """文面の型と署名から、送られる形の見本を作る（相手は架空の会社）。"""
+def preview_from(conn: sqlite3.Connection, template: str, title: str) -> str:
+    """文面の型と部署・役職から、送られる形の見本を作る（相手は架空の会社）。"""
     template = template.strip()
     if not template:
         return ""
@@ -919,7 +920,7 @@ def preview_from(conn: sqlite3.Connection, template: str, signature: str) -> str
     sender = cfg.sender
     from dataclasses import replace
 
-    sender = replace(sender, signature=signature)
+    sender = replace(sender, title=title.strip())
     sample = {
         "company": "株式会社サンプル商事",
         "industry": "（業種）",

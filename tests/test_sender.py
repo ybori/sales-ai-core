@@ -455,7 +455,7 @@ def test_links_to_own_site_are_tagged_only_when_sent(
     ready: sqlite3.Connection, smtp: DummySmtp, clock: FakeClock
 ) -> None:
     """自社サイトへのリンクに、送るときだけ目印を付ける（保存されている本文は変えない）。"""
-    settings.set_value(ready, "sender_signature", "https://sender.example/")
+    settings.set_value(ready, "sender_url", "https://sender.example/")
     d = add_approved_draft(ready, 1)
     ready.execute(
         "UPDATE drafts SET body_final = ? WHERE id = ?",

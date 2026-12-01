@@ -111,6 +111,10 @@ TEMPLATE_FIELD_LABELS = {
 FORM_SETTING_KEYS = (
     *SENDER_KEYS,
     "sender_signature",
+    "sender_title",
+    "sender_url",
+    "signature_line",
+    "signature_line_custom",
     "tracked_domains",
     "daily_cap_total",
     "daily_cap_forms",
@@ -336,6 +340,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     templates.env.filters["linkify"] = _linkify
     # アプリの窓の中で開いているか（外部のページは、アプリがいつものブラウザで開く）
     templates.env.globals["in_app"] = os.environ.get("SALESAI_APP") == "1"
+    templates.env.globals["line_styles"] = rules.LINE_STYLES
     # 更新のあとに古い見た目（CSS）や動き（JS）が残らないよう、版と更新時刻を付けて読み込ませる
     stamp = max(int((HERE / "static" / n).stat().st_mtime) for n in ("app.css", "htmx.min.js"))
     templates.env.globals["asset_v"] = f"{__version__}-{stamp}"
@@ -1177,6 +1182,52 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             routine_registered=bool(settings_mod.get(conn, "routine_schedule")),
         )
 
+    def _footer_sample(conn: sqlite3.Connection, values: dict[str, str]) -> tuple[str, str]:
+        """入力中の送信者情報から、メールの末尾の見本を作る（保存はしない）。
+
+        空の欄は（会社名）のように見せる。直す点があれば、その一言も返す。
+        """
+        from dataclasses import replace as _replace
+
+        base = settings_mod.load_send_settings(conn).sender
+        fields = {
+            "company": ("sender_company", "（会社名）"),
+            "name": ("sender_name", "（名前）"),
+            "address": ("sender_address", "（住所）"),
+            "contact": ("sender_contact", "（連絡先）"),
+            "title": ("sender_title", ""),
+            "url": ("sender_url", ""),
+            "signature": ("sender_signature", ""),
+            "line": ("signature_line", "thin"),
+            "line_custom": ("signature_line_custom", ""),
+        }
+        problem = ""
+        sample: dict[str, str] = {}
+        for attr, (key, blank) in fields.items():
+            raw = values.get(key, getattr(base, attr))
+            try:
+                value = settings_mod.validate(key, raw) if raw.strip() else ""
+            except SalesAIError as e:
+                problem = problem or e.message
+                value = ""
+            sample[attr] = value or blank
+        accs = accounts_mod.list_accounts(conn, enabled_only=True)
+        optout = accs[0].address if accs else "（送信アドレス）"
+        footer = rules.build_footer(_replace(base, **sample), optout).strip("\n")
+        return footer, problem
+
+    @app.post("/sender/preview", response_class=HTMLResponse)
+    async def sender_preview(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> HTMLResponse:
+        form = await request.form()
+        footer, problem = _footer_sample(conn, {k: str(v) for k, v in form.items()})
+        return templates.TemplateResponse(
+            request,
+            "_footer_sample.html",
+            {"request": request, "footer_sample": footer, "footer_problem": problem},
+        )
+
     @app.post("/setup/sender")
     async def setup_sender(
         request: Request, conn: sqlite3.Connection = Depends(get_conn)
@@ -1922,12 +1973,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
         supp = [dict(r) for r in conn.execute("SELECT * FROM suppressions ORDER BY id DESC")]
-        cfg = settings_mod.load_send_settings(conn)
         accs = accounts_mod.list_accounts(conn, enabled_only=True)
-        optout = accs[0].address if accs else "（送信アドレス）"
-        footer_preview = (
-            rules.build_footer(cfg.sender, optout).strip() if cfg.sender.is_complete() else ""
-        )
         from salesai import linktag
 
         link_default = linktag.default_domains(a.address for a in accs)
@@ -1936,7 +1982,6 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             "settings.html",
             conn,
             s=settings_mod.get_all(conn),
-            footer_preview=footer_preview,
             link_domains=sender.tracked_domains(conn, accs),
             link_default=link_default,
             link_params="&".join(f"{k}={v}" for k, v in linktag.PARAMS.items()),

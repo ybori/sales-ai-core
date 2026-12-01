@@ -43,8 +43,15 @@ class SenderInfo:
     company: str
     address: str
     contact: str
-    #: 利用者が足す署名（役職・部署・ウェブサイトなど）。名前の下に入る。法定の表示は変えない
+    #: 署名の「その他」（営業時間など）。署名のいちばん下に入る。法定の表示は変えない
     signature: str = ""
+    #: 部署・役職（名前の前に入る。例「営業部 部長」）
+    title: str = ""
+    #: ウェブサイト
+    url: str = ""
+    #: 署名を囲む線の形（LINE_STYLES のキー）と、「自分で入れる」ときの1行
+    line: str = "thin"
+    line_custom: str = ""
 
     def is_complete(self) -> bool:
         """特定電子メール法の表示に足りる中身があるか（空でないだけでなく、形も確かめる）。"""
@@ -245,41 +252,105 @@ UNSUBSCRIBE_INSTRUCTION = (
 OPTOUT_LABEL = "配信停止の受付先："
 
 
-#: 署名（利用者が足す部分）の上限
+#: 署名の「その他」の上限
 SIGNATURE_MAX_LINES = 5
 SIGNATURE_MAX_CHARS = 200
+#: 部署・役職と、自分で入れる線の上限（1行）
+TITLE_MAX = 40
+LINE_CUSTOM_MAX = 40
+URL_MAX = 200
+
+#: 署名を囲む線の形（キー: (画面の名前, 線)）。並びと法定の表示は変えられない。
+#: 罫線の文字は、相手のメールソフトによって幅が少し違って見えることがある
+LINE_STYLES: dict[str, tuple[str, str]] = {
+    "thin": ("細い線", "─" * 24),
+    "thick": ("太い線", "━" * 24),
+    "double": ("二重線", "═" * 24),
+    "hyphen": ("ハイフン", "-" * 40),
+    "equal": ("イコール", "=" * 40),
+    "stars": ("記号", " ".join(["＊"] * 12)),
+    "none": ("線なし", ""),
+    "custom": ("自分で入れる", ""),
+}
 
 
 def signature_problem(signature: str) -> str | None:
-    """署名の欄の問題を返す（なければ None）。"""
+    """署名の「その他」の欄の問題を返す（なければ None）。"""
     lines = [ln for ln in signature.splitlines() if ln.strip()]
     if len(lines) > SIGNATURE_MAX_LINES:
-        return f"署名は {SIGNATURE_MAX_LINES} 行までにしてください"
+        return f"署名のその他は {SIGNATURE_MAX_LINES} 行までにしてください"
     if len(signature) > SIGNATURE_MAX_CHARS:
-        return f"署名は {SIGNATURE_MAX_CHARS} 文字までにしてください"
+        return f"署名のその他は {SIGNATURE_MAX_CHARS} 文字までにしてください"
     return None
 
 
-def _signature_lines(sender: SenderInfo) -> str:
-    lines = [ln.strip() for ln in sender.signature.splitlines() if ln.strip()]
-    return "".join(f"{ln}\n" for ln in lines)
+def one_line_problem(value: str, label: str, limit: int) -> str | None:
+    """1行で書く欄（部署・役職、自分で入れる線）の問題を返す。"""
+    if "\n" in value or "\r" in value:
+        return f"{label}は1行で書いてください"
+    if len(value) > limit:
+        return f"{label}は {limit} 文字までにしてください"
+    return None
+
+
+def url_problem(value: str) -> str | None:
+    """ウェブサイトの欄の問題を返す（空なら問題なし）。"""
+    v = value.strip()
+    if not v:
+        return None
+    if not v.startswith(("https://", "http://")) or any(c.isspace() for c in v):
+        return "ウェブサイトは https:// から始まるアドレスを1つ書いてください"
+    if len(v) > URL_MAX:
+        return f"ウェブサイトは {URL_MAX} 文字までにしてください"
+    return None
+
+
+def line_custom_problem(value: str) -> str | None:
+    """自分で入れる線の問題を返す（アドレスは入れられない）。"""
+    if problem := one_line_problem(value, "自分で入れる線", LINE_CUSTOM_MAX):
+        return problem
+    if "://" in value or "@" in value:
+        return "自分で入れる線には、アドレスを入れられません"
+    return None
+
+
+def signature_line(sender: SenderInfo) -> str:
+    """署名を囲む線。知らない形や、空の「自分で入れる」は細い線にする。"""
+    if sender.line == "custom":
+        return sender.line_custom.strip() or LINE_STYLES["thin"][1]
+    return LINE_STYLES.get(sender.line, LINE_STYLES["thin"])[1]
+
+
+def _extra_lines(sender: SenderInfo) -> list[str]:
+    return [ln.strip() for ln in sender.signature.splitlines() if ln.strip()]
+
+
+def _name_line(sender: SenderInfo, sep: str = "\u3000") -> str:
+    title = sender.title.strip()
+    return f"{title}{sep}{sender.name}" if title else sender.name
+
+
+def signature_lines(sender: SenderInfo) -> list[str]:
+    """署名の中身。日本のビジネスメールの順に並べる。
+
+    会社名 → 部署・役職と名前 → 住所 → 連絡先 → サイト → その他。
+    """
+    lines = [sender.company, _name_line(sender), sender.address, sender.contact]
+    if sender.url.strip():
+        lines.append(sender.url.strip())
+    return [*lines, *_extra_lines(sender)]
 
 
 def build_footer(sender: SenderInfo, optout_address: str) -> str:
-    """固定フッター（R-06）。送信者名・住所・連絡先・配信停止の方法と受付先を必ず載せる。
+    """固定フッター（R-06）。署名（送信者名・住所・連絡先）と、配信停止の方法と受付先を必ず載せる。
 
-    利用者が足した署名は、名前の下に入る（法定の表示は消せない）。
+    署名は選んだ線で囲む。法定の案内は、署名の下に分けて置く（線の形では変わらない）。
     """
+    body = "\n".join(signature_lines(sender))
+    line = signature_line(sender) if sender.line != "none" else ""
+    signature = f"{line}\n{body}\n{line}\n" if line else f"{body}\n\n"
     return (
-        "\n\n--\n"
-        f"{sender.company}\n"
-        f"{sender.name}\n"
-        f"{_signature_lines(sender)}"
-        f"住所：{sender.address}\n"
-        f"お問い合わせ先：{sender.contact}\n"
-        f"{BASIS_NOTE}\n"
-        f"{UNSUBSCRIBE_INSTRUCTION}\n"
-        f"{OPTOUT_LABEL}{optout_address}\n"
+        f"\n\n{signature}{BASIS_NOTE}\n{UNSUBSCRIBE_INSTRUCTION}\n{OPTOUT_LABEL}{optout_address}\n"
     )
 
 
@@ -287,15 +358,15 @@ FORM_OPTOUT = "今後このようなご連絡が不要な場合は、お手数�
 
 
 def build_form_footer(sender: SenderInfo) -> str:
-    """フォームに書く文面の末尾に付ける署名（送信者情報と停止の方法）。"""
-    return (
-        "\n\n"
-        f"{sender.company} {sender.name}\n"
-        f"{_signature_lines(sender)}"
-        f"住所：{sender.address}\n"
-        f"お問い合わせ先：{sender.contact}\n"
-        f"{FORM_OPTOUT}\n"
-    )
+    """フォームに書く文面の末尾に付ける署名（送信者情報と停止の方法）。
+
+    フォームは文字数に上限があるので、線は付けず、会社名と部署・役職と名前を1行にする。
+    """
+    lines = [f"{sender.company} {_name_line(sender, ' ')}", sender.address, sender.contact]
+    if sender.url.strip():
+        lines.append(sender.url.strip())
+    body = "\n".join([*lines, *_extra_lines(sender)])
+    return f"\n\n{body}\n{FORM_OPTOUT}\n"
 
 
 # ---- 判定 ------------------------------------------------------------------------------

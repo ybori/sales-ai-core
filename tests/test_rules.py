@@ -354,8 +354,8 @@ def test_sender_info_must_be_enough_for_the_legal_display(
 
 def test_footer_shows_basis_and_inquiry_contact() -> None:
     footer = rules.build_footer(SENDER, "me@sender.example")
-    assert "お問い合わせ先：03-0000-0000" in footer and rules.BASIS_NOTE in footer
-    assert "お問い合わせ先：" in rules.build_form_footer(SENDER)
+    assert "03-0000-0000" in footer and rules.BASIS_NOTE in footer
+    assert SENDER.address in footer and SENDER.contact in rules.build_form_footer(SENDER)
 
 
 def test_self_test_clearance() -> None:
@@ -369,22 +369,76 @@ def test_self_test_clearance() -> None:
     assert [r.rule for r in rules.clear_self_test(1, "a@b.jp", empty, 0).reasons] == ["R-06"]
 
 
-def test_signature_goes_under_the_name_and_keeps_legal_lines() -> None:
+def test_signature_follows_japanese_order_and_keeps_legal_lines() -> None:
+    """署名は日本の順（会社名 → 部署・役職と名前 → 住所 → 連絡先 → サイト → その他）。
+
+    選んだ線で囲み、法定の案内はその下に置く。
+    """
     sender = rules.SenderInfo(
-        "山田",
+        "山田 太郎",
         "テスト株式会社",
         "東京都千代田区1-1-1",
         "03-0000-0000",
-        "営業部 部長\n\nhttps://x.jp/",
+        "営業時間 平日 9:00〜18:00\n\n",
+        title="営業部 部長",
+        url="https://x.jp/",
     )
     footer = rules.build_footer(sender, "me@sender.example")
-    assert "山田\n営業部 部長\nhttps://x.jp/\n住所：" in footer  # 空行は詰める
-    assert rules.BASIS_NOTE in footer and "配信停止の受付先" in footer
+    line = rules.LINE_STYLES["thin"][1]
+    assert footer == (
+        f"\n\n{line}\n"
+        "テスト株式会社\n"
+        "営業部 部長\u3000山田 太郎\n"  # 役職は名前の前
+        "東京都千代田区1-1-1\n"
+        "03-0000-0000\n"
+        "https://x.jp/\n"
+        "営業時間 平日 9:00〜18:00\n"  # 空行は詰める
+        f"{line}\n"
+        f"{rules.BASIS_NOTE}\n{rules.UNSUBSCRIBE_INSTRUCTION}\n"
+        f"{rules.OPTOUT_LABEL}me@sender.example\n"
+    )
+    # フォームは線を付けず、会社名と部署・役職と名前を1行に
     form = rules.build_form_footer(sender)
-    assert "テスト株式会社 山田\n営業部 部長\nhttps://x.jp/\n住所：" in form
-    assert rules.build_footer(SENDER, "a@b.jp").count("\n") == rules.build_footer(
-        rules.SenderInfo(SENDER.name, SENDER.company, SENDER.address, SENDER.contact, ""), "a@b.jp"
-    ).count("\n")
+    assert form.startswith("\n\nテスト株式会社 営業部 部長 山田 太郎\n東京都千代田区1-1-1\n")
+    assert line not in form and rules.FORM_OPTOUT in form
     assert rules.signature_problem("a\nb\nc\nd\ne") is None
     assert "5 行" in (rules.signature_problem("a\nb\nc\nd\ne\nf") or "")
     assert "200 文字" in (rules.signature_problem("x" * 201) or "")
+
+
+@pytest.mark.parametrize("style", list(rules.LINE_STYLES))
+def test_every_line_style_keeps_the_legal_lines(style: str) -> None:
+    from dataclasses import replace
+
+    sender = replace(SENDER, line=style, line_custom="◆━━━━◆")
+    footer = rules.build_footer(sender, "me@sender.example")
+    for must in (SENDER.company, SENDER.name, SENDER.address, SENDER.contact, rules.BASIS_NOTE):
+        assert must in footer
+    assert footer.endswith(f"{rules.OPTOUT_LABEL}me@sender.example\n")
+    if style == "none":
+        assert f"{SENDER.contact}\n\n{rules.BASIS_NOTE}" in footer  # 線なしは空行で区切る
+    elif style == "custom":
+        assert footer.count("◆━━━━◆") == 2
+    else:
+        assert footer.count(rules.LINE_STYLES[style][1]) == 2
+
+
+def test_signature_field_checks() -> None:
+    assert rules.one_line_problem("営業部 部長", "部署・役職", rules.TITLE_MAX) is None
+    assert "1行" in (rules.one_line_problem("a\nb", "部署・役職", rules.TITLE_MAX) or "")
+    assert "40 文字" in (rules.one_line_problem("x" * 41, "部署・役職", rules.TITLE_MAX) or "")
+    assert rules.url_problem("") is None and rules.url_problem("https://x.jp/") is None
+    assert rules.url_problem("x.jp") and rules.url_problem("https://x.jp/ y")
+    assert rules.line_custom_problem("◆━━━◆") is None
+    assert rules.line_custom_problem("https://evil.example/") and rules.line_custom_problem(
+        "a@b.jp"
+    )
+    assert "1行" in (rules.line_custom_problem("━━\n━━") or "")
+    long_url = "https://x.jp/" + "a" * rules.URL_MAX
+    assert f"{rules.URL_MAX} 文字" in (rules.url_problem(long_url) or "")
+    # 空の「自分で入れる」や知らない形は、細い線にする
+    from dataclasses import replace
+
+    thin = rules.LINE_STYLES["thin"][1]
+    assert rules.signature_line(replace(SENDER, line="custom")) == thin
+    assert rules.signature_line(replace(SENDER, line="??")) == thin
