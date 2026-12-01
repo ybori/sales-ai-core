@@ -88,7 +88,7 @@ def test_screens_open_before_sending_is_set_up(
     for path in ("/home", "/queue", "/leads", "/report", "/history"):
         page = client.get(path, follow_redirects=False)
         assert page.status_code == 200, path
-        assert "はじめの準備" in page.text and "続きへ戻る" in page.text, path
+        assert "次にやること（" in page.text and "続ける" in page.text, path
 
 
 def test_setup_screen_flow(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -852,3 +852,44 @@ def test_auto_update_switch_and_updated_banner(
     fresh = TestClient(app, base_url="http://127.0.0.1:8765")
     page = fresh.get("/settings").text
     assert "新しい版（v0.2.0）に更新されました" in page and "v0.1.0" in page
+
+
+def _hint(page: str) -> str:
+    m = re.search(r'<div class="ai-hint[^"]*" id="ai-hint".*?</div>', page, re.S)
+    return m.group(0) if m else ""
+
+
+def test_ai_hint_shows_the_next_step_until_setup_is_done(client: TestClient) -> None:
+    """設定が終わるまでは、どの画面でも次にやることを出し続ける（閉じても次の画面でまた出る）。"""
+    for path in ("/home", "/leads", "/settings"):
+        hint = _hint(client.get(path).text)
+        assert "次にやること（" in hint and 'data-persist="1"' in hint and "hidden" not in hint
+        assert 'href="/start"' in hint, path
+    # はじめの準備の画面そのものでは出さない
+    assert _hint(client.get("/start").text) == ""
+
+
+def test_ai_hint_after_setup_depends_on_the_screen(
+    client: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """設定が終わったら、困りそうな画面でだけ出す。AI ができないことは勧めない。"""
+    from salesai import onboarding
+
+    monkeypatch.setattr(
+        onboarding, "steps", lambda c, d: [{"done": True, "skipped": False, "now": False}]
+    )
+    monkeypatch.setattr(settings, "setup_complete", lambda c: True)
+    # AI ツールとつなぐ前は、つなぐ案内だけ
+    hint = _hint(client.get("/leads").text)
+    assert 'href="/ai"' in hint and "data-persist" not in hint
+
+    settings.set_value(conn, "ai_tool", "claude")
+    assert "どんな相手を集めるか" in _hint(client.get("/leads").text)
+    assert "何を書けばよいか" in _hint(client.get("/settings").text)
+    assert _hint(client.get("/queue").text) == ""  # 承認待ちがなければ出さない
+    add_lead(conn, 1)
+    assert _hint(client.get("/leads").text) == ""
+    set_sender(conn)
+    assert _hint(client.get("/settings").text) == ""
+    for page in (client.get(p).text for p in ("/leads", "/settings", "/home")):
+        assert not re.search("パスワード|承認して|自動送信|同意", _hint(page))

@@ -110,7 +110,11 @@ def test_answers_in_place_read_only_and_acts_only_after_confirming(
 
     # 4. 新しい会話
     r = client.post("/ai/help/new", headers={"X-CSRF-Token": "t"})
-    assert "案は3つです" not in r.text and "読むだけで答えます" in r.text
+    assert (
+        "案は3つです" not in r.text
+        and "読むだけで答える" in r.text
+        and "押すまでは、何もしません" in r.text
+    )
 
 
 def test_guards(home: Paths, conn: sqlite3.Connection, fake: Path) -> None:

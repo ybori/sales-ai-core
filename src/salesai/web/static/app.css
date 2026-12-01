@@ -265,10 +265,31 @@ table.breakdown th:first-child, table.breakdown td:first-child { width: 34%; }
   font-size: 15px; letter-spacing: .02em; box-shadow: 0 4px 14px color-mix(in srgb, var(--ai) 40%, transparent); }
 @media (prefers-color-scheme: dark) { .ai-fab > button { color: #0d1424; } }
 .ai-fab > button:hover { filter: brightness(1.08); }
+/* 右下の AI のキャラクター「まどぐち」（吹き出しが顔になった形。相談の入口） */
+.ai-fab > button { display: inline-flex; align-items: center; justify-content: center; }
+.ai-fab .ai-face { width: 40px; height: 40px; display: block; }
+@media (prefers-color-scheme: dark) { .ai-fab .ai-face-arc { stroke: #ffffff; opacity: .55; } }
 .ai-fab .panel { width: min(380px, calc(100vw - 40px)); margin: 0; border-color: var(--ai-line); box-shadow: 0 10px 30px rgba(0,0,0,.16); }
 .ai-fab .panel h3::before { content: "AI"; font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--ai); color: var(--card); line-height: 16px; }
 .ai-fab textarea { width: 100%; min-height: 110px; }
 .ai-fab button.primary { background: var(--ai); border-color: var(--ai); color: var(--card); }
+.ai-hint { position: relative; max-width: 260px; margin-right: 4px; padding: 10px 30px 10px 12px; border: 1px solid var(--ai-line);
+  border-radius: 10px; background: var(--card); box-shadow: 0 6px 20px rgba(0,0,0,.12); font-size: 13px; line-height: 1.6;
+  animation: ai-hint-in .3s ease-out; }
+.ai-hint::after { content: ""; position: absolute; right: 20px; bottom: -7px; width: 12px; height: 12px; background: var(--card);
+  border-right: 1px solid var(--ai-line); border-bottom: 1px solid var(--ai-line); transform: rotate(45deg); }
+.ai-hint p { margin: 0 0 4px; }
+.ai-hint .ai-hint-lead { margin: 0 0 2px; color: var(--ai); font-size: 12px; font-weight: 700; }
+.ai-hint.next .ai-hint-text { font-size: 14px; font-weight: 700; }
+.ai-hint .ai-hint-sub { color: var(--muted); font-size: 12px; }
+.ai-hint.next { border-width: 1.5px; border-color: var(--ai); }
+.ai-hint.next::after { border-color: var(--ai); border-width: 0 1.5px 1.5px 0; }
+.ai-hint .ai-hint-go { padding: 0; border: 0; background: none; color: var(--ai); font-size: 13px; cursor: pointer; text-decoration: none; }
+.ai-hint .ai-hint-go:hover { text-decoration: underline; }
+.ai-hint .ai-hint-close { position: absolute; top: 4px; right: 6px; width: 22px; height: 22px; padding: 0; border: 0; background: none;
+  color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
+@keyframes ai-hint-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ai-hint { animation: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -366,6 +387,16 @@ textarea.signature { min-height: 0; field-sizing: content; max-height: 10em; }
 .aihelp-action { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--ai-line); border-radius: 8px; background: var(--card); }
 .aihelp-do { margin: 4px 0 8px; white-space: pre-wrap; }
 .aihelp-compose textarea { width: 100%; min-height: 72px; }
+.aihelp-intro { display: flex; flex-direction: column; gap: 8px; }
+.aihelp-intro .hint { margin: 2px 0 0; }
+.aihelp-way { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.aihelp-way strong { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.aihelp-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--ai-weak); color: var(--ai); font-size: 12px; font-weight: 700; }
+.aihelp-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; }
+.aihelp-flow li { padding: 1px 7px; border-radius: 4px; background: var(--sunken); color: var(--muted); }
+.aihelp-flow li + li::before { content: "→"; margin: 0 6px 0 -2px; color: var(--muted); }
+.aihelp-flow li:last-child { background: var(--ai-weak); color: var(--ai); }
 button.link { background: none; border: 0; padding: 0 4px; min-height: 0; color: var(--muted); text-decoration: underline; font-weight: 400; }
 
 /* AI の作業の進み具合（バーと「今していること」） */
