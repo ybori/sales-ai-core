@@ -85,8 +85,17 @@ def test_redo_flow(conn: sqlite3.Connection) -> None:
         conn, {"draft_id": d["id"], "subject": "新件名", "body": "新本文"}, LIMITS
     )
     assert new["status"] == "draft" and new["body_ai"] == "新本文"
-    with pytest.raises(StateError):  # draft 状態は書き直し対象ではない
-        drafts.put_draft(conn, {"draft_id": d["id"], "subject": "s", "body": "b"}, LIMITS)
+    # 人が触っていない承認待ちは、点検の指摘を受けて AI が書き直せる
+    again = drafts.put_draft(conn, {"draft_id": d["id"], "subject": "s", "body": "b"}, LIMITS)
+    assert again["status"] == "draft" and again["body_final"] == "b"
+    # 人が直したもの・承認したものは、AI が書き直せない
+    drafts.edit(conn, int(d["id"]), "s", "人が直した", LIMITS)
+    with pytest.raises(StateError):
+        drafts.put_draft(conn, {"draft_id": d["id"], "subject": "s", "body": "c"}, LIMITS)
+    other = put(conn, int(add_lead(conn, 2)["id"]))
+    drafts.approve(conn, int(other["id"]))
+    with pytest.raises(StateError):
+        drafts.put_draft(conn, {"draft_id": other["id"], "subject": "s", "body": "c"}, LIMITS)
 
 
 def test_approve_reject(conn: sqlite3.Connection) -> None:

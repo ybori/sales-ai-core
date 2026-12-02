@@ -90,7 +90,7 @@ def _check_text(
 
 def _untouched(d: dict[str, Any]) -> bool:
     """承認待ちのまま、人が直していない AI の案か。"""
-    return (
+    return bool(
         d["status"] == "draft"
         and d["body_ai"] == d["body_final"]
         and d["subject_ai"] == d["subject"]

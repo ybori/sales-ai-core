@@ -960,10 +960,20 @@ def has_grounds(lead: dict[str, Any]) -> bool:
     return bool(_MEMO_URL_RE.search(memo)) and len(fact) >= _MEMO_MIN
 
 
+#: どの会社の文面にも出てくる言葉（事実に触れたことにしない）
+_GENERIC = (
+    "施工事例 施工実績 施工例 お知らせ ホームページ 公式サイト 新築 リフォーム リノベーション"
+    " 注文住宅 サービス ブログ ニュース 公開 掲載 紹介 確認 開始 を掲載 を公開 を紹介 されている"
+)
+
+
 def _grams(text: str) -> set[str]:
-    flat = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
-    words = re.findall(r"[一-龥ァ-ヶーA-Za-z0-9]{3,}", flat)
-    return {w[i : i + 3] for w in words for i in range(len(w) - 2)}
+    """言い回しの重なりを見るための、短い切れ端（漢字・カタカナの3文字か、続いた4文字）。"""
+    flat = re.sub(r"[\s、。，．・（）()「」『』]+", "", unicodedata.normalize("NFKC", text))
+    words = re.findall(r"[一-龥ァ-ヶーA-Za-z]{3,}", flat)
+    grams = {w[i : i + 3] for w in words for i in range(len(w) - 2)}
+    runs = {flat[i : i + 4] for i in range(len(flat) - 3)}
+    return grams | {r for r in runs if re.search(r"[一-龥ァ-ヶA-Za-z]{2}", r)}
 
 
 def uses_grounds(body: str, lead: dict[str, Any]) -> bool:
@@ -972,7 +982,8 @@ def uses_grounds(body: str, lead: dict[str, Any]) -> bool:
     common = " ".join(
         str(lead.get(k) or "") for k in ("company", "industry", "region", "business", "owner_name")
     )
-    return bool((_grams(memo) - _grams(common)) & _grams(body))
+    generic = _grams(common) | set().union(*(_grams(w) for w in _GENERIC.split()))
+    return bool((_grams(memo) - generic) & _grams(body))
 
 
 _CORP_RE = re.compile(r"株式会社|有限会社|合同会社|合資会社|合名会社|一般社団法人|[（(][株有][)）]")

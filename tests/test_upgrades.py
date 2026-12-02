@@ -17,7 +17,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from salesai import cli, db, proposals, strategy, upgrades
+from salesai import cli, db, leads, proposals, strategy, upgrades
 from salesai.errors import StateError, ValidationError
 from salesai.paths import Paths
 from salesai.web import server
@@ -95,7 +95,9 @@ def test_example_scores_need_a_verified_reason_and_sns_only_when_wanted(home: Pa
     text = _example(home)
     assert strategy.validate_dir(home.profile_example / "strategy") == []
     points = strategy.parse_points(text)
-    assert sum(points.values()) == 100 and points[upgrades.PRIORITY_ROW] == 20
+    assert sum(points.values()) == 100 and points[upgrades.PRIORITY_ROW] == 25
+    # 業種が合えば、ほかが未確認でも、文面を作る下限に届く
+    assert points["業種・事業内容の一致"] >= leads.MIN_SEND_SCORE
     rules = "".join(_section(text, "判定の基準").split())
     assert "「提供サービスとの相性」は、業種が合うだけでは0点" in rules
     assert "「## Instagram」が「優先」か「必須」のときだけ点を付ける" in _section(
@@ -289,7 +291,7 @@ def test_home_card_tells_system_proposals_from_ai_ones(
     assert '<span class="tag">アプリの更新</span>' in page and "AI の振り返り" not in page
     assert "「優先する条件」に当てはまる会社にも点が入らない" in page
     assert "次に採点する会社から新しい配点" in page
-    assert '<span class="add">+ - 優先する条件への当てはまり: 20</span>' in page
+    assert '<span class="add">+ - 優先する条件への当てはまり: 25</span>' in page
     r = client.post(
         f"/strategy/proposal/{p['id']}/apply", data={"csrf_token": TOKEN}, follow_redirects=True
     )

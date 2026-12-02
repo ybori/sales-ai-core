@@ -162,7 +162,7 @@ def test_baseline_without_git(conn: sqlite3.Connection, tmp_path: object) -> Non
 def test_scoring_points_must_sum_to_100(home: Paths) -> None:
     p = home.strategy / "scoring.md"
     assert sum(strategy.parse_points(p.read_text("utf-8")).values()) == 100
-    p.write_text(p.read_text("utf-8").replace("事業規模: 10", "事業規模: 15"), "utf-8")
+    p.write_text(p.read_text("utf-8").replace("事業規模: 5", "事業規模: 10"), "utf-8")
     assert any("105 点" in e for e in strategy.validate_dir(home.strategy))
     p.write_text("## 配点\n書いていない\n## 判定の基準\nx\n", "utf-8")
     assert any("配点を書いてください" in e for e in strategy.validate_dir(home.strategy))
