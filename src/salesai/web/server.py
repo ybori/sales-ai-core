@@ -372,6 +372,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     templates.env.filters["linkify"] = _linkify
     # アプリの窓の中で開いているか（外部のページは、アプリがいつものブラウザで開く）
     templates.env.globals["in_app"] = os.environ.get("SALESAI_APP") == "1"
+    templates.env.filters["priority_checks"] = leads.priority_list
     templates.env.globals["line_styles"] = rules.LINE_STYLES
     # 更新のあとに古い見た目（CSS）や動き（JS）が残らないよう、版と更新時刻を付けて読み込ませる
     stamp = max(int((HERE / "static" / n).stat().st_mtime) for n in ("app.css", "htmx.min.js"))

@@ -14,6 +14,7 @@ import pytest
 from salesai import cli, leads, pagecheck
 from salesai.errors import ValidationError
 from salesai.paths import Paths
+from tests.conftest import UNCHECKED
 
 pytestmark = pytest.mark.real_pagecheck
 
@@ -146,8 +147,8 @@ def test_cli_batch_saves_nothing_if_one_page_fails(
 ) -> None:
     assert cli.main(["init", "--json"]) == 0
     capsys.readouterr()
-    good = _obj(site, "/contact")
-    bad = {**_obj(site, "/image"), "company": "B"}
+    good = {**_obj(site, "/contact"), "priority_checks": UNCHECKED}
+    bad = {**_obj(site, "/image"), "company": "B", "priority_checks": UNCHECKED}
     code = cli.main(["lead", "add", "--data", json.dumps([good, bad]), "--json"])
     out = json.loads(capsys.readouterr().out)
     assert code == 2 and out["error"]["code"] == "email_not_verified"

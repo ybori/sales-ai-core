@@ -10,6 +10,7 @@ import pytest
 
 from salesai import cli, db
 from salesai.paths import Paths
+from tests.conftest import UNCHECKED
 
 
 def run(
@@ -92,9 +93,11 @@ def test_lead_add_and_list_via_json(
             "email": "info@a.example.jp",
             "email_source_url": "https://a.example.jp/contact",
             "industry": "製造業",
+            "priority_checks": UNCHECKED,
         },
         {
             "company": "株式会社B",
+            "priority_checks": UNCHECKED,
             "url": "https://b.example.jp",
             "source_url": "https://b.example.jp",
             "no_solicit_text": "営業目的のご連絡はご遠慮ください",
@@ -118,7 +121,12 @@ def test_invalid_input_saves_nothing(home: Paths, capsys: pytest.CaptureFixture[
     run(capsys, "init")
     bad = json.dumps(
         [
-            {"company": "A", "url": "https://a.example.jp", "source_url": "https://a.jp"},
+            {
+                "company": "A",
+                "url": "https://a.example.jp",
+                "source_url": "https://a.jp",
+                "priority_checks": UNCHECKED,
+            },
             {"company": "", "url": "x"},
         ]
     )
@@ -149,6 +157,8 @@ def test_draft_put_list_and_send_dry_run(
                 "source_url": "https://a.example.jp",
                 "email": "info@a.example.jp",
                 "email_source_url": "https://a.example.jp/contact",
+                "memo": "2026年に新しい工場を開設（https://a.example.jp/news/）",
+                "priority_checks": UNCHECKED,
             }
         ),
     )
@@ -391,7 +401,12 @@ def test_lead_add_requires_region_when_profile_limits_it(
         ),
         "utf-8",
     )
-    base = {"company": "A", "url": "https://a.example.jp", "source_url": "https://a.example.jp/"}
+    base: dict[str, object] = {
+        "company": "A",
+        "url": "https://a.example.jp",
+        "source_url": "https://a.example.jp/",
+        "priority_checks": UNCHECKED,
+    }
     code, out = run(capsys, "lead", "add", "--data", json.dumps(base))
     assert code == 2 and "region" in out["error"]["details"][0]["error"]["hint"]
     code, out = run(capsys, "lead", "add", "--data", json.dumps({**base, "region": "大阪府"}))

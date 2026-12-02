@@ -126,6 +126,21 @@ def regions(strategy_dir: Path) -> tuple[str, ...]:
     return parse_regions(path.read_text(encoding="utf-8")) if path.is_file() else ()
 
 
+_ITEM_RE = re.compile(r"^\s*[-*]\s+(.+?)\s*$", re.MULTILINE)
+
+
+def parse_priorities(targeting_text: str) -> tuple[str, ...]:
+    """targeting.md の「## 優先条件」を1つずつ返す（書き方の例や、まだ決めていない欄は除く）。"""
+    text = re.sub(r"<!--.*?-->", "", targeting_text, flags=re.DOTALL)
+    items = _ITEM_RE.findall(_sections(text).get("優先条件", ""))
+    return tuple(dict.fromkeys(i for i in items if not i.startswith(("（ここに", "(ここに"))))
+
+
+def priorities(strategy_dir: Path) -> tuple[str, ...]:
+    path = strategy_dir / "targeting.md"
+    return parse_priorities(path.read_text(encoding="utf-8")) if path.is_file() else ()
+
+
 def parse_categories(targeting_text: str) -> dict[str, str]:
     """targeting.md の「## 区分」から {名前: 表示名} を取り出す（書いた順）。"""
     sec = _sections(targeting_text).get("区分", "")

@@ -13,6 +13,7 @@ import pytest
 from salesai import collect, houjin, leads, pagecheck
 from salesai.errors import SalesAIError, ValidationError
 from salesai.paths import Paths
+from tests.conftest import UNCHECKED
 
 from .test_cli import run
 
@@ -156,7 +157,12 @@ def test_out_of_region_and_missing_instagram_are_recorded(
     assert out["error"]["details"][0]["error"]["code"] == "instagram_required"
     code, out = run(capsys, "lead", "seen", "--domains", "c.example.jp")
     assert out["data"]["domains"]["c.example.jp"]["detail"] == "Instagram なし"
-    ok = {**c, "region": "東京都", "instagram_url": "https://www.instagram.com/c_school/"}
+    ok = {
+        **c,
+        "priority_checks": UNCHECKED,
+        "region": "東京都",
+        "instagram_url": "https://www.instagram.com/c_school/",
+    }
     code, out = run(capsys, "lead", "add", "--data", json.dumps(ok))
     assert code == 0, out
 

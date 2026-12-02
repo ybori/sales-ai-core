@@ -179,6 +179,13 @@ def set_sender(conn: sqlite3.Connection) -> None:
         settings.set_value(conn, k, v)
 
 
+#: 見本の営業の設定の優先条件（どれも未確認）
+UNCHECKED = [
+    {"condition": "経営者自身が SNS を発信している", "met": None},
+    {"condition": "事業が安定して続いている", "met": None},
+]
+
+
 def add_lead(conn: sqlite3.Connection, n: int, **over: Any) -> dict[str, Any]:
     from salesai import leads
 
@@ -190,7 +197,7 @@ def add_lead(conn: sqlite3.Connection, n: int, **over: Any) -> dict[str, Any]:
         "email_source_url": f"https://www.company{n}.example.jp/contact",
         "industry": "製造業",
         "region": "東京都",
-        "memo": "金属加工",
+        "memo": f"2026年に精密板金の新工場を開設（https://www.company{n}.example.jp/news/）",
         "business": "精密板金加工",
     }
     obj.update(over)

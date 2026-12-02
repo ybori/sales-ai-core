@@ -19,10 +19,12 @@ import secrets
 import socket
 import ssl
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -112,11 +114,12 @@ def check(url: str, email: str, fetcher: Fetcher | None = None) -> PageCheck:
 # ---- 定型ページの事前確認（lead precheck） ------------------------------------------------
 #
 # 営業先のサイトのトップと、お問い合わせ・プライバシーポリシー・特定商取引法の表記・会社概要の
-# ページを、最大 PRECHECK_MAX_PAGES ページだけ読み、AI が読む前に機械で分かることを返す。
+# ページと、施工事例・お知らせのページを、最大 PRECHECK_MAX_PAGES ページだけ読み、
+# AI が読む前に機械で分かることを返す。
 # robots.txt を守り、ページの間は PRECHECK_INTERVAL 秒あける。Instagram などの SNS は読まず、
 # サイトからリンクされている URL を拾うだけ（ログインしない・自動で読み込まない）。
 
-PRECHECK_MAX_PAGES = 5
+PRECHECK_MAX_PAGES = 7
 PRECHECK_INTERVAL = 1.0
 _HREF_RE = re.compile(
     r"<a\b[^>]*href=[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", re.IGNORECASE | re.DOTALL
@@ -137,7 +140,33 @@ _PAGE_KINDS = (
     ("tokushoho", ("特定商取引", "特商法", "tokushoho", "commercial", "law")),
     ("company", ("会社概要", "会社案内", "企業情報", "運営会社", "about", "company", "profile")),
     ("privacy", ("プライバシー", "個人情報", "privacy")),
+    (
+        "cases",
+        ("施工事例", "施工実績", "施工例", "事例", "実績", "作品", "works", "case", "gallery"),
+    ),
+    ("news", ("お知らせ", "ニュース", "新着", "ブログ", "news", "blog", "topics")),
 )
+_DATE_RE = re.compile(
+    r"(20\d\d)\s*[./\-年]\s*(1[0-2]|0?[1-9])\s*[./\-月]\s*(3[01]|[12]\d|0?[1-9])(?!\d)"
+)
+
+
+def latest_date(text: str, today: date) -> str | None:
+    """ページの文字から、いちばん新しい日付を読む（今日と、それより先の日付は数えない）。
+
+    今日の日付は、カレンダーや時計が自動で出していることが多いので数えない。
+    """
+    found = []
+    for y, m, d in _DATE_RE.findall(unicodedata.normalize("NFKC", text)):
+        try:
+            day = date(int(y), int(m), int(d))
+        except ValueError:
+            continue
+        if day < today:
+            found.append(day)
+    return max(found).isoformat() if found else None
+
+
 _SNS_HOSTS = {
     "instagram": "instagram.com/",
     "x": ("twitter.com/", "x.com/"),
@@ -179,15 +208,20 @@ def precheck(
     url: str,
     fetcher: Fetcher | None = None,
     sleep: Callable[[float], None] | None = None,
+    today: date | None = None,
 ) -> dict[str, object]:
-    """サイトの定型ページを読み、機械で分かることを返す（AI が読む前の下調べ）。"""
-    import time
+    """サイトの定型ページを読み、機械で分かることを返す（AI が読む前の下調べ）。
 
+    latest_update は、読んだページの中でいちばん新しい日付と、そのページ（更新の止まりの目安）。
+    """
+    from salesai.clock import system_clock
     from salesai.textcheck import detect_no_solicit
 
     get = fetcher or fetch
     wait = sleep or time.sleep
+    day = today or system_clock().date()
     out: dict[str, object] = {
+        "latest_update": None,
         "url": url,
         "pages": [],
         "emails": [],
@@ -222,8 +256,11 @@ def precheck(
         except (OSError, urllib.error.URLError, ValueError) as err:
             errors.append(f"{page}: 読み込めませんでした（{type(err).__name__}）")
             continue
-        pages.append({"kind": kind, "url": page})
         text, mailtos = page_text(source)
+        entry = {"kind": kind, "url": page}
+        if newest := latest_date(text, day):
+            entry["latest_date"] = newest
+        pages.append(entry)
         for found in sorted(mailtos | {m.lower() for m in _EMAIL_TEXT_RE.findall(text)}):
             if rules_email_ok(found):
                 emails.setdefault(found, page)
@@ -252,6 +289,10 @@ def precheck(
                     if target and target not in seen and all(t != target for _, t in queue):
                         queue.append((page_kind, target))
                     break
+    dated = [p for p in pages if "latest_date" in p]
+    if dated:
+        top = max(dated, key=lambda p: p["latest_date"])
+        out["latest_update"] = {"date": top["latest_date"], "url": top["url"]}
     out.update(
         pages=pages,
         emails=[{"email": e, "url": u} for e, u in emails.items()],
