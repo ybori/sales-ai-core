@@ -148,6 +148,23 @@ def test_latest_date_ignores_today_and_the_future() -> None:
     assert pagecheck.latest_date("© 2026 見本工務店", today) is None
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "設立 2009年6月1日",
+        "創業：2009/6/1",
+        "建設業許可 2024年3月1日",
+        "制定日：2024年4月1日",
+        "2024年4月1日 制定",
+        "2024年4月1日（改定）",
+    ],
+)
+def test_founding_and_policy_dates_are_not_updates(text: str) -> None:
+    today = date(2026, 12, 2)
+    assert pagecheck.latest_date(text, today) is None
+    assert pagecheck.latest_date(f"{text} 施工事例を公開 2021.04.05", today) == "2021-04-05"
+
+
 def test_precheck_reads_cases_and_reports_the_newest_page() -> None:
     top = "<a href='/works/'>施工事例</a><a href='/news/'>お知らせ</a><p>2020年1月1日</p>"
     pages = {

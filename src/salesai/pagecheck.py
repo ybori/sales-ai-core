@@ -149,17 +149,26 @@ _PAGE_KINDS = (
 _DATE_RE = re.compile(
     r"(20\d\d)\s*[./\-年]\s*(1[0-2]|0?[1-9])\s*[./\-月]\s*(3[01]|[12]\d|0?[1-9])(?!\d)"
 )
+#: 更新の日ではない日付（会社の設立日・許可の日・規約の制定日など）の、前と後ろの言葉
+_NOT_UPDATE_BEFORE_RE = re.compile(r"(設立|創業|創立|生年月日|許可|制定|改定|改訂|施行)[^\d]{0,8}$")
+_NOT_UPDATE_AFTER_RE = re.compile(r"^\s*日?\s*[(（]?\s*(設立|創業|創立|制定|改定|改訂|施行)")
 
 
 def latest_date(text: str, today: date) -> str | None:
     """ページの文字から、いちばん新しい日付を読む（今日と、それより先の日付は数えない）。
 
-    今日の日付は、カレンダーや時計が自動で出していることが多いので数えない。
+    今日の日付は、カレンダーや時計が自動で出していることが多いので数えない。会社の設立日や
+    規約の制定日も、サイトの更新の日ではないので数えない。
     """
     found = []
-    for y, m, d in _DATE_RE.findall(unicodedata.normalize("NFKC", text)):
+    flat = unicodedata.normalize("NFKC", text)
+    for hit in _DATE_RE.finditer(flat):
+        if _NOT_UPDATE_BEFORE_RE.search(flat[max(0, hit.start() - 16) : hit.start()]):
+            continue
+        if _NOT_UPDATE_AFTER_RE.match(flat[hit.end() : hit.end() + 12]):
+            continue
         try:
-            day = date(int(y), int(m), int(d))
+            day = date(*(int(g) for g in hit.groups()))
         except ValueError:
             continue
         if day < today:
