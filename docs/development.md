@@ -80,9 +80,9 @@
 | ID | 要件 | 内容 |
 | --- | --- | --- |
 | FR-01 | セットアップ | アプリを入れて開くと、初回の準備（本体・依存ソフトの取得、スキルの配置、DB作成）、AI ツールとの接続、送信者情報と送信アドレスの登録までを順に案内する。AIへの一文の指示（「セットアップして」）でも同じことができる |
-| FR-02 | リスト収集 | 条件（業種・地域・規模）から、会社名、URL、公開メールまたはフォームURL、業種、調査メモ、出典URLを保存する。同じドメインは1件にまとめる |
+| FR-02 | リスト収集 | 条件（業種・地域・規模）から、会社名、URL、公開メールまたはフォームURL、業種、調査メモ、出典URLを保存する。同じドメインは1件にまとめる。「優先条件」があれば、条件ごとに当てはまるか・確かめた事実・ページの URL を残し、当てはまる証拠が1つもない相手は69点までにする |
 | FR-03 | 適格判定 | 「営業お断り」の表記や連絡先なしを検出し、送信対象外として根拠の文言とともに記録する |
-| FR-04 | 文面作成 | 営業ロジックを読み、1社ずつ件名と本文を作る。フォーム用は文字数上限を守る。実績の数字が「使える実績」「提供サービス」と合わないときは、保存のときと画面で知らせる（保存は止めない） |
+| FR-04 | 文面作成 | 営業ロジックを読み、1社ずつ件名と本文を作る。フォーム用は文字数上限を守る。実績の数字が「使える実績」「提供サービス」と合わないときは、保存のときと画面で知らせる（保存は止めない）。調査メモに、その会社だけの事実とページの URL がない相手と、すでに文面のある同じ会社（会社名と都道府県が同じ別のドメイン）には作らない |
 | FR-05 | 承認と編集 | 画面で件名と本文を編集し、承認、却下、再作成依頼ができる。AI案と最終版を両方残す。前の版の営業の設定で作った承認待ちと、送信者情報を入れる前に作って名乗りのない承認待ちは、人が直していないものだけ、まとめて書き直しを頼める |
 | FR-06 | メール送信 | 承認済みだけをSMTPで送る。複数アドレス、アドレス別と全体の1日上限、送信間隔、送信時間帯、固定フッターに対応する |
 | FR-07 | フォーム送信 | AIが作った項目対応表に従い、スクリプトが入力と送信を行う。CAPTCHAを検出したら送らない。送信前後の画面を画像で残す |
@@ -247,7 +247,7 @@ uv は PATH を変えない入れ方（`UV_UNMANAGED_INSTALL`）で `.tools/bin`
 
 | テーブル | 主な列 | 備考 |
 | --- | --- | --- |
-| leads | company、domain、url、industry、email、form_url、source_url、memo、eligibility、eligibility_evidence | domain は一意。eligibility は ok / no_solicit / captcha / no_contact |
+| leads | company、domain、url、industry、email、form_url、source_url、memo、eligibility、eligibility_evidence、priority_checks | domain は一意。priority_checks は優先条件ごとの条件・当てはまるか（true / false / null＝未確認）・事実・URL。eligibility は ok / no_solicit / captcha / no_contact |
 | drafts | lead_id、channel、subject、body_ai、body_final、status、strategy_version、redo_comment | channel は email / form |
 | sends | draft_id、account_id、channel、result、error、message_id、body_hash、strategy_version、sent_at | draft_id は一意。result は pending / sent / failed / skipped |
 | accounts | address、kind、host、port、daily_cap、warmup_stage、enabled | パスワードは持たない |
@@ -315,8 +315,8 @@ uv は PATH を変えない入れ方（`UV_UNMANAGED_INSTALL`）で `.tools/bin`
 | スキル | AIがやること | 呼ぶコマンド |
 | --- | --- | --- |
 | setup | 環境を調べ、導入スクリプトを実行し、診断結果を伝える（アプリ版では、アプリが初回の準備を行い、AI は診断と案内だけ） | init、doctor、ui |
-| list-collect | 条件に合う会社を検索し、サイトを読み、連絡先と営業お断り表記を確認する | lead add |
-| draft | 営業ロジックと調査メモから文面を作る。再作成依頼はコメントに従って書き直す | lead list、draft list、draft put |
+| list-collect | 条件に合う会社を検索し、サイトを読み、連絡先と営業お断り表記、優先条件に当てはまるかの証拠を確認する | lead add |
+| draft | 調査メモに根拠の事実がなければサイトを読んで書き足し、営業ロジックと調査メモから文面を作る。再作成依頼はコメントに従って書き直す | lead list、lead update、draft list、draft put |
 | send | 送信前の件数と上限を伝え、実行し、結果を要約する | send |
 | check-replies | 返信を取り込み、対応が必要なものを伝える | replies sync |
 | report | 集計を読み、気づきを添えて伝える | report |
