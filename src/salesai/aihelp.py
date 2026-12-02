@@ -210,7 +210,7 @@ def say(
     thread = current_thread(conn, tool, clock)
     if pending(conn, thread["id"]):
         raise StateError("ai_busy", "AI が答えています。答えが出てから送ってください")
-    parts = [ASK_RULES]
+    parts = [ASK_RULES, airun.URL_RULE]
     if screen:
         parts.append(f"利用者は「{screen[:100]}」の画面を見ています。")
     if not thread["session_ref"]:
@@ -227,6 +227,7 @@ def say(
         prompt="\n\n".join(parts),
         resume=thread["session_ref"],
         readonly=True,
+        read_urls_in=text,
     )
     _add(conn, thread["id"], "user", text, screen=screen[:100], clock=clock)
     _add(conn, thread["id"], "ai", "", run_id=run_id, clock=clock)

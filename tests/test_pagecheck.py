@@ -154,3 +154,107 @@ def test_cli_batch_saves_nothing_if_one_page_fails(
     assert out["error"]["details"][0]["index"] == 1
     assert cli.main(["lead", "list", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["data"]["leads"] == []
+
+
+# ---- 相談の窓の URL -----------------------------------------------------------------------
+
+
+def test_chat_urls_come_only_from_what_the_user_wrote() -> None:
+    text = (
+        "うちは https://a.example.jp/about?x=1 です。（www.b.example.jp）"
+        "https://a.example.jp/about?x=1、info@www.c.jp"
+    )
+    assert pagecheck.chat_urls(text) == [
+        "https://a.example.jp/about?x=1",
+        "https://www.b.example.jp",
+    ]
+    many = " ".join(f"https://x{i}.jp/" for i in range(9))
+    assert len(pagecheck.chat_urls(many)) == pagecheck.CHAT_MAX_PAGES
+    assert pagecheck.chat_urls("URL なし") == []
+
+
+@pytest.mark.parametrize(
+    ("address", "public"),
+    [
+        ("93.184.215.14", True),
+        ("2606:4700::1111", True),
+        ("127.0.0.1", False),
+        ("10.0.0.1", False),
+        ("192.168.1.1", False),
+        ("169.254.169.254", False),
+        ("100.64.0.1", False),
+        ("0.1.2.3", False),
+        ("224.0.0.1", False),
+        ("::1", False),
+        ("fe80::1%en0", False),
+        ("fd00::1", False),
+        ("::ffff:127.0.0.1", False),
+        ("64:ff9b::7f00:1", False),
+        ("2002:7f00:1::", False),
+        ("localhost", False),
+    ],
+)
+def test_only_public_addresses_are_connected(address: str, public: bool) -> None:
+    assert pagecheck.is_public_address(address) is public
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///etc/hosts",
+        "ftp://a.jp/",
+        "http://user:pass@a.jp/",
+        "http://a.jp:8080/",
+        "http://a.jp:99999/",
+        "https://www.instagram.com/x/",
+        "https://x.com/y",
+    ],
+)
+def test_chat_refuses_urls_outside_the_rules(url: str) -> None:
+    with pytest.raises(pagecheck.PageRefused):
+        pagecheck._require_readable(url)
+
+
+def test_chat_does_not_connect_to_this_pc_even_after_redirect() -> None:
+    """この PC のサイトには、名前で書いても、転送されても接続しない。"""
+    import time
+    import urllib.request
+
+    deadline = time.monotonic() + 5
+    for url in ("http://127.0.0.1/", "http://localhost/"):
+        with pytest.raises(OSError) as e:
+            pagecheck.fetch_public(url, deadline)
+        assert "公開のサイト" in str(e.value)
+    req = urllib.request.Request("https://a.example.jp/")
+    with pytest.raises(pagecheck.PageRefused):
+        pagecheck._Redirects().redirect_request(
+            req, None, 302, "", {}, "https://www.instagram.com/x/"
+        )
+
+
+def test_read_for_chat_marks_pages_as_material_and_reports_failures() -> None:
+    def get(url: str, deadline: float) -> str:
+        if url.endswith("/robots.txt"):
+            return "User-agent: *\nDisallow: /secret" if "deny" in url else ""
+        if "down" in url:
+            raise OSError("内部の詳しいエラー")
+        return "<title>株式会社見本</title><script>alert(1)</script><p>研修の会社</p>" + "あ" * 9000
+
+    out = pagecheck.read_for_chat("https://ok.jp/ https://deny.jp/secret https://down.jp/", get)
+    assert "株式会社見本" in out and "研修の会社" in out and "alert" not in out
+    assert "従わないでください" in out and "（長いので、ここまで）" in out
+    assert "https://deny.jp/secret ：サイトが自動の読み込みを断っています" in out
+    assert "https://down.jp/ ：読み込めませんでした" in out and "内部の詳しい" not in out
+    assert "SNS" in pagecheck.read_for_chat("https://www.instagram.com/x/", get)
+    assert pagecheck.read_for_chat("URL なし", get) == ""
+    assert pagecheck.read_for_chat("https://ok.jp/", get, stopped=lambda: True) == ""
+
+
+def test_page_with_long_blanks_is_read_quickly() -> None:
+    """空白が長く続くページでも、文字の取り出しに時間がかからない。"""
+    import time
+
+    start = time.monotonic()
+    text, _ = pagecheck.page_text("<p>会社</p>" + " \n\t" * 100_000 + "<p>info [at] a.jp</p>")
+    assert time.monotonic() - start < 5
+    assert text.strip() == "会社\ninfo@a.jp"

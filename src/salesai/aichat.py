@@ -352,6 +352,7 @@ def build_prompt(chat: Chat, user_text: str, edited_since: list[str]) -> str:
         "使える実績は、利用者が言ったことだけを書く。住所・電話番号などの送信者情報とパスワードは扱わない。一度に聞くのは1つか2つ。"
         "短く、話しことばで。この依頼はアプリの画面から送られていて、途中で質問に答えられないので、"
         "聞きたいことは返事の中で利用者に聞いてください。",
+        airun.URL_RULE,
         f"今の段階：{stage_name}。{STAGE_GUIDES.get(chat.stage, '')}",
         mailguide.guide(for_template=True) if chat.stage == MAIL_STAGE else "",
         "いま決まっている内容"
@@ -466,6 +467,7 @@ def say(
         prompt=prompt,
         resume=chat.session_ref,
         readonly=True,
+        read_urls_in=text[:4000] if show else "",
     )
     add_message(conn, chat.id, "ai", "", run_id=run_id, clock=clock)
     return run_id

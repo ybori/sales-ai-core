@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from salesai import aitools, db, procjob
+from salesai import aitools, db, pagecheck, procjob
 from salesai.clock import Clock, iso, system_clock
 from salesai.errors import StateError
 
@@ -81,6 +81,18 @@ CLAUDE_ALLOWED = (
 
 #: 会話で営業の設定を決めるときに許す操作（読む・Web の検索と閲覧だけ。ファイルは書かない）
 CLAUDE_CHAT_ALLOWED = ("Read", "Glob", "Grep", "WebSearch", "WebFetch")
+
+#: 相談の窓（読むだけの形）で、利用者が URL を書いたときの決まり
+URL_RULE = (
+    "利用者が URL を書いたら、営業AI が読んだページの文章が下に付いていれば、それを使う。"
+    "付いていないか、読めなかったと書いてあれば、Web のページを開く機能"
+    "（Claude Code は WebFetch、Codex は web_search でそのページを開く）で開いて読む。"
+    "ただし、サイトが断っているページと SNS のページは、開き直さない。"
+    "ブラウザの操作や、シェルのコマンド（curl など）は使えないので試さない。"
+    "開けなければ、同じサイトのトップページを開くか、サイトの名前やドメインで Web 検索し、"
+    "読めたことだけを使う。どれも読めなければ、開けなかったことをはっきり伝え、"
+    "ページの文章を貼ってもらう。読んでいないページの中身は、推測して書かない。"
+)
 
 LIMIT_WORDS = ("usage limit", "rate limit", "limit reached", "quota", "利用上限", "上限に達")
 MAX_EVENTS = 500
@@ -295,6 +307,7 @@ class Runner:
         self._proc: subprocess.Popen[str] | None = None
         self._run_id: int | None = None
         self._stopped = False
+        self._reading = False
         self._thread: threading.Thread | None = None
         #: テストで差し替える
         self.find: Callable[[str], list[str] | None] = lambda tool: aitools.find(
@@ -315,7 +328,9 @@ class Runner:
         prompt: str = "",
         resume: str = "",
         readonly: bool = False,
+        read_urls_in: str = "",
     ) -> int:
+        """AI に頼む。read_urls_in（利用者の言葉）に URL があれば、ページを読んで依頼文に添える。"""
         if tool not in aitools.TOOLS:
             raise StateError(
                 "ai_not_connected",
@@ -359,7 +374,9 @@ class Runner:
             argv = build_command(tool, cmd, self.workspace, resume=resume, readonly=readonly)
             prompt = prompt or prompt_for(task, screen, question)
             self._thread = threading.Thread(
-                target=self._work, args=(run_id, tool, cmd, argv, prompt), daemon=True
+                target=self._work,
+                args=(run_id, tool, cmd, argv, prompt, read_urls_in),
+                daemon=True,
             )
             self._thread.start()
             return run_id
@@ -376,12 +393,37 @@ class Runner:
                 (run_id, iso(self.clock()), text[:200]),
             )
 
-    def _work(self, run_id: int, tool: str, cmd: list[str], argv: list[str], prompt: str) -> None:
+    def _read_pages(self, conn: sqlite3.Connection, run_id: int, text: str) -> str:
+        if not pagecheck.chat_urls(text):
+            return ""
+        self._event(conn, run_id, "Web ページを読み込んでいます")
+        self._reading = True
+        try:
+            return pagecheck.read_for_chat(text, stopped=lambda: self._stopped)
+        except Exception:  # 読めなくても、相談は続ける
+            return ""
+        finally:
+            self._reading = False
+
+    def _work(
+        self,
+        run_id: int,
+        tool: str,
+        cmd: list[str],
+        argv: list[str],
+        prompt: str,
+        read_urls_in: str = "",
+    ) -> None:
         conn = db.open_db(self.db_path)
         result = ""
         error = ""
         session = ""
         try:
+            pages = self._read_pages(conn, run_id, read_urls_in)
+            if self._stopped:
+                return
+            if pages:
+                prompt = f"{prompt}\n\n{pages}"
             env = aitools.tool_env(cmd)
             env["SALESAI_HOME"] = str(self.workspace)
             try:
@@ -439,6 +481,9 @@ class Runner:
 
     def stop(self) -> bool:
         proc = self._proc
+        if proc is None and self._reading:
+            self._stopped = True
+            return True
         if proc is None or proc.poll() is not None:
             return False
         self._stopped = True

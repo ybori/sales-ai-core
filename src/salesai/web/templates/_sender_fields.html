@@ -10,7 +10,7 @@
 <p class="help">メールの末尾に載ります（特定電子メール法で求められる表示）</p>
 <label for="sender_contact">連絡先</label>
 <input type="text" id="sender_contact" name="sender_contact" value="{{ s.sender_contact }}" required placeholder="TEL 03-0000-0000 / info@example.jp">
-<p class="help">電話番号・メールアドレスなど、書いたとおりに載ります</p>
+<p class="help">例：03-0000-0000 / info@example.jp（TEL: と Mail: は自動で付きます）</p>
 <label for="sender_url">ウェブサイト（任意）</label>
 <input type="url" id="sender_url" name="sender_url" value="{{ s.sender_url }}" maxlength="200" placeholder="https://www.example.jp/">
 <details {{ 'open' if s.sender_signature }}><summary class="hint">署名に、ほかに載せたいこと（任意）</summary>

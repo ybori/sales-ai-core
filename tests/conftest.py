@@ -105,6 +105,11 @@ def published_pages(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
         pagecheck, "check", lambda url, email, fetcher=None: pagecheck.PageCheck(True)
     )
 
+    def offline(url: str, deadline: float) -> str:
+        raise OSError("テストでは通信しない")
+
+    monkeypatch.setattr(pagecheck, "fetch_public", offline)
+
 
 class FakeClock:
     def __init__(self, start: datetime = WEEKDAY_MORNING) -> None:

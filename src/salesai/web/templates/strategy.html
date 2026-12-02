@@ -50,7 +50,7 @@
 
 <div class="panel">
   <h3>書き出し・読み込み</h3>
-  <p class="hint">営業の設定（狙う相手・文面の方針・採点・参考アカウント・文面の型）を1つのファイルにして、別の PC や入れ直したときに読み込めます。パスワード・リスト・送信の記録は含めません。前の版は、上の「変更の履歴」からいつでも戻せます。</p>
+  <p class="hint">営業の設定（狙う相手・文面の方針・採点・参考アカウント・文面の型）を1つのファイルにして、別の PC や入れ直したときに読み込めます。パスワード・リスト・送信の記録は含めません。前の版は、上の「変更の履歴」からいつでも戻せます。{% if in_app %}書き出すと、保存した場所が開きます。アンインストールする前に、ファイルを別の場所へ移してください。{% endif %}</p>
   <div class="io-grid">
     <div><h4>書き出す</h4><a class="btn" href="/strategy/export">ファイルに書き出す</a></div>
     <form hx-post="/strategy/import" hx-encoding="multipart/form-data" hx-target="next .import-out" hx-disabled-elt="find button">

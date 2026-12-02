@@ -3,6 +3,7 @@
 //! アプリは窓・メニュー・初回の準備・更新を受け持ち、営業の処理はすべて `salesai` コマンド
 //! （作業フォルダの管理画面）に任せる。固定ルールをアプリに二重に持たない。
 
+mod downloads;
 mod nav;
 mod server;
 mod setup;
@@ -19,7 +20,8 @@ use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{
-    AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    webview::DownloadEvent, AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
@@ -153,8 +155,50 @@ pub(crate) fn stop_admin(app: &AppHandle) {
     }
 }
 
+/// 管理画面からの書き出しを作業フォルダに保存し、保存できたら場所を開いて見せる。
+fn on_download(app: &AppHandle, pending: &downloads::Pending, event: DownloadEvent<'_>) -> bool {
+    match event {
+        DownloadEvent::Requested { url, destination } => {
+            let state = app.state::<AppState>();
+            let port = *state.port.lock().unwrap();
+            let Some(ws) = state.workspace.clone() else {
+                return false;
+            };
+            if !nav::is_internal(url.as_str(), port) {
+                return false;
+            }
+            let dir = downloads::exports_dir(&ws);
+            if std::fs::create_dir_all(&dir).is_err() {
+                download_failed(app);
+                return false;
+            }
+            *destination = pending.reserve(url.as_str(), &dir, destination);
+        }
+        DownloadEvent::Finished { url, path, success } => {
+            let saved = pending.take(url.as_str()).or(path);
+            match saved {
+                Some(p) if success => {
+                    let _ = app.opener().reveal_item_in_dir(p);
+                }
+                _ => download_failed(app),
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
+fn download_failed(app: &AppHandle) {
+    app.dialog()
+        .message("書き出したファイルを保存できませんでした。空き容量を確かめて、もう一度押してください。")
+        .title("営業AI")
+        .kind(MessageDialogKind::Error)
+        .show(|_| {});
+}
+
 fn build_window(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
+    let pending = downloads::Pending::default();
     WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("営業AI")
         .inner_size(1280.0, 860.0)
@@ -168,6 +212,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
             let _ = handle.opener().open_url(url.as_str(), None::<&str>);
             false
         })
+        .on_download(move |webview, event| on_download(webview.app_handle(), &pending, event))
         .build()?;
     Ok(())
 }
@@ -229,7 +274,8 @@ fn run_uninstall(app: &AppHandle) {
              ・作業フォルダ（{}）と、その中のリスト・送信の記録・営業ロジック\n\
              ・キーチェーンに保存した送信アドレスのパスワード\n\
              ・このアプリが作った保存場所\n\n\
-             営業ロジックを残したいときは、先に「営業の設定」から書き出してください。",
+             営業ロジックやリストを残したいときは、先に書き出して、保存したファイルを\
+             作業フォルダの外へ移してください。",
             ws.display()
         ))
         .title("アンインストール")

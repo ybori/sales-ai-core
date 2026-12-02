@@ -330,15 +330,43 @@ def _name_line(sender: SenderInfo, sep: str = "\u3000") -> str:
     return f"{title}{sep}{sender.name}" if title else sender.name
 
 
+_CONTACT_SPLIT = re.compile(r"\s+[/|]\s+|[／｜\n]+")
+_CONTACT_MAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_CONTACT_PHONE = re.compile(r"[+＋]?[0-9０-９][0-9０-９\-‐－ー()（） ]{7,}[0-9０-９]")
+_MAIL_LABEL = re.compile(r"(?:e-?mail|mail|メールアドレス|メール)\s*[:：]?\s*", re.IGNORECASE)
+_TEL_LABEL = re.compile(r"(?:tel|電話番号|電話)\s*[.:：]?\s*", re.IGNORECASE)
+
+
+def _contact_part(part: str) -> list[str]:
+    mail = _CONTACT_MAIL.search(part)
+    rest = part
+    if mail:
+        rest = _MAIL_LABEL.sub("", part[: mail.start()] + " " + part[mail.end() :]).strip()
+    phone = _TEL_LABEL.sub("", rest, count=1).strip()
+    if rest and not _CONTACT_PHONE.fullmatch(phone):
+        return [part]  # 見分けられない書き方（FAX・携帯・受付時間など）は、書いたまま載せる
+    out = [f"TEL: {phone}"] if rest else []
+    return [*out, f"Mail: {mail.group(0)}"] if mail else out
+
+
+def contact_lines(contact: str) -> list[str]:
+    """連絡先を1行ずつに分け、電話に TEL:、メールに Mail: を付ける（付いていれば形をそろえる）。"""
+    parts = [p.strip() for p in _CONTACT_SPLIT.split(contact) if p.strip()]
+    return [line for p in parts for line in _contact_part(p)]
+
+
+def _web_lines(sender: SenderInfo) -> list[str]:
+    url = sender.url.strip()
+    return [f"HP: {url}"] if url else []
+
+
 def signature_lines(sender: SenderInfo) -> list[str]:
     """署名の中身。日本のビジネスメールの順に並べる。
 
     会社名 → 部署・役職と名前 → 住所 → 連絡先 → サイト → その他。
     """
-    lines = [sender.company, _name_line(sender), sender.address, sender.contact]
-    if sender.url.strip():
-        lines.append(sender.url.strip())
-    return [*lines, *_extra_lines(sender)]
+    lines = [sender.company, _name_line(sender), sender.address]
+    return [*lines, *contact_lines(sender.contact), *_web_lines(sender), *_extra_lines(sender)]
 
 
 def build_footer(sender: SenderInfo, optout_address: str) -> str:
@@ -362,10 +390,9 @@ def build_form_footer(sender: SenderInfo) -> str:
 
     フォームは文字数に上限があるので、線は付けず、会社名と部署・役職と名前を1行にする。
     """
-    lines = [f"{sender.company} {_name_line(sender, ' ')}", sender.address, sender.contact]
-    if sender.url.strip():
-        lines.append(sender.url.strip())
-    body = "\n".join([*lines, *_extra_lines(sender)])
+    lines = [f"{sender.company} {_name_line(sender, ' ')}", sender.address]
+    lines += [*contact_lines(sender.contact), *_web_lines(sender), *_extra_lines(sender)]
+    body = "\n".join(lines)
     return f"\n\n{body}\n{FORM_OPTOUT}\n"
 
 

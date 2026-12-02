@@ -278,3 +278,16 @@ def test_mail_is_drafted_from_target_and_improved_by_talking(
     )
     assert "直して保存しました" in r.text
     assert "自分で直した本文です。" in strategy.list_templates(home.strategy)[0].body
+
+
+def test_chat_tells_ai_how_to_read_a_url_and_not_to_guess() -> None:
+    """URL を渡されたら Web を開く機能で読み、開けなければ推測せずに伝える。"""
+    from salesai import airun
+
+    for word in ("WebFetch", "web_search", "curl", "推測して書かない", "貼ってもらう"):
+        assert word in airun.URL_RULE
+    chat = aichat.Chat(1, "codex", 0, "", {}, {})
+    assert airun.URL_RULE in aichat.build_prompt(chat, "https://example.jp/ を見て", [])
+    # 読むだけの形は変えない（Codex に書き込みやシェルの通信を許さない）
+    argv = airun.build_command("codex", ["codex"], Path("."), readonly=True)
+    assert "read-only" in argv and not any("network_access" in a for a in argv)
