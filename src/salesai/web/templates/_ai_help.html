@@ -19,21 +19,11 @@
         <button type="button" class="link" hx-post="/ai/help/stop" hx-target="#aihelp" hx-swap="outerHTML">止める</button></div>
       {% endif %}
     {% else %}
-      <div class="aihelp-intro">
-        <div class="aihelp-way">
-          <strong><span class="aihelp-icon" aria-hidden="true">?</span>聞く</strong>
-          <p class="hint">画面の見方、言葉の意味、文面の案など。読むだけで答えるので、何も変わりません。</p>
-        </div>
-        <div class="aihelp-way">
-          <strong><span class="aihelp-icon" aria-hidden="true">→</span>頼む</strong>
-          <p class="hint">設定を変える、リストを集めるなど。</p>
-          <ol class="aihelp-flow" aria-label="頼んだときの流れ">
-            <li>あなたが頼む</li><li>AI が内容を見せる</li><li>あなたが「この内容で実行する」を押す</li>
-          </ol>
-          <p class="hint">押すまでは、何もしません。</p>
-        </div>
-        <p class="hint">今見ている画面（<span class="aihelp-screen-name">{{ screen_title }}</span>）のことも、AI に伝わります。</p>
-      </div>
+      <ul class="aihelp-intro">
+        <li><strong>質問</strong>答えるだけで、何も変えません</li>
+        <li><strong>依頼</strong>あなたが確認してから実行します</li>
+        <li class="hint">AI に伝わる画面：<span class="aihelp-screen-name">{{ screen_title }}</span></li>
+      </ul>
     {% endfor %}
   </div>
   {% if error %}<p class="flash ng" role="alert">{{ error }}</p>{% endif %}

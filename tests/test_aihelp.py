@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from salesai import aihelp, aitools, settings, strategy
+from salesai import aihelp, airun, aitools, settings, strategy
 from salesai.paths import Paths
 from salesai.web.server import create_app
 
@@ -62,6 +62,7 @@ def test_answers_in_place_read_only_and_acts_only_after_confirming(
         assert args[args.index("--sandbox") + 1] == "read-only"
     prompt = [c["prompt"] for c in calls if "prompt" in c][-1]
     assert "今は読むだけです" in prompt and "## 文面の型" in prompt  # 今の状態の写しを添える
+    assert airun.URL_RULE in prompt  # URL の開き方と、開けないときに推測しないこと
     assert "「文面の型（/templates）」の画面" in prompt
     assert strategy.current_version(conn) == before  # 何も変えていない
 
@@ -112,8 +113,8 @@ def test_answers_in_place_read_only_and_acts_only_after_confirming(
     r = client.post("/ai/help/new", headers={"X-CSRF-Token": "t"})
     assert (
         "案は3つです" not in r.text
-        and "読むだけで答える" in r.text
-        and "押すまでは、何もしません" in r.text
+        and "答えるだけで、何も変えません" in r.text
+        and "あなたが確認してから実行します" in r.text
     )
 
 
@@ -201,3 +202,61 @@ def test_setup_chat_waiting_updates_only_one_line(
     client.app.state.ai_runner.wait(20)  # type: ignore[attr-defined]
     r = client.get(f"/strategy/ai/{chat.id}/thinking")
     assert r.text == "" and r.headers.get("HX-Trigger") == "aiset-refresh"
+
+
+def test_page_the_user_wrote_is_read_and_passed_to_ai(
+    home: Paths, conn: sqlite3.Connection, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """利用者が書いた URL のページを読み、資料として依頼文に添える（読めなくても相談は続く）。"""
+    from salesai import pagecheck
+
+    settings.set_value(conn, "ai_tool", "codex")
+    client = TestClient(create_app(home, token="t"))
+    runner = client.app.state.ai_runner  # type: ignore[attr-defined]
+
+    def say(text: str) -> str:
+        client.post("/ai/help/say", data={"text": text}, headers={"X-CSRF-Token": "t"})
+        runner.wait(20)
+        client.get("/ai/help/part")
+        return str([c["prompt"] for c in _calls(fake) if "prompt" in c][-1])
+
+    monkeypatch.setattr(pagecheck, "fetch_public", lambda url, deadline: "<p>研修の会社です</p>")
+    prompt = say("https://sample.example.jp/ を見て")
+    assert "研修の会社です" in prompt and "<<<ページ" in prompt
+    assert "<<<ページ" not in say("URL なしの質問")
+
+    def boom(text: str, stopped: object = None) -> str:
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(pagecheck, "read_for_chat", boom)
+    assert "<<<ページ" not in say("https://sample.example.jp/ をもう一度")
+    run = conn.execute("SELECT status FROM ai_runs ORDER BY id DESC LIMIT 1").fetchone()
+    assert run["status"] == "done"
+
+
+def test_reading_pages_can_be_stopped(
+    home: Paths, conn: sqlite3.Connection, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from salesai import pagecheck
+
+    settings.set_value(conn, "ai_tool", "codex")
+    client = TestClient(create_app(home, token="t"))
+    runner = client.app.state.ai_runner  # type: ignore[attr-defined]
+    started, go = threading.Event(), threading.Event()
+
+    def slow(text: str, stopped: object = None) -> str:
+        started.set()
+        go.wait(10)
+        return ""
+
+    monkeypatch.setattr(pagecheck, "read_for_chat", slow)
+    client.post(
+        "/ai/help/say", data={"text": "https://a.example.jp/"}, headers={"X-CSRF-Token": "t"}
+    )
+    assert started.wait(10) and runner.stop()
+    go.set()
+    runner.wait(20)
+    run = conn.execute("SELECT status FROM ai_runs ORDER BY id DESC LIMIT 1").fetchone()
+    assert run["status"] == "stopped" and not fake.exists()

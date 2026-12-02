@@ -390,8 +390,8 @@ def test_signature_follows_japanese_order_and_keeps_legal_lines() -> None:
         "テスト株式会社\n"
         "営業部 部長\u3000山田 太郎\n"  # 役職は名前の前
         "東京都千代田区1-1-1\n"
-        "03-0000-0000\n"
-        "https://x.jp/\n"
+        "TEL: 03-0000-0000\n"
+        "HP: https://x.jp/\n"
         "営業時間 平日 9:00〜18:00\n"  # 空行は詰める
         f"{line}\n"
         f"{rules.BASIS_NOTE}\n{rules.UNSUBSCRIBE_INSTRUCTION}\n"
@@ -459,3 +459,23 @@ def test_signature_field_checks() -> None:
 def test_bounce_verdict(sent: int, bounced: int, verdict: str) -> None:
     """届かなかった割合のしきい値（#6）：割合と数の両方を満たしたときだけ、注意・停止にする。"""
     assert rules.bounce_verdict(sent, bounced) == verdict
+
+
+@pytest.mark.parametrize(
+    ("contact", "lines"),
+    [
+        ("03-0000-0000 / info@example.jp", ["TEL: 03-0000-0000", "Mail: info@example.jp"]),
+        ("TEL 03-0000-0000／Mail：info@example.jp", ["TEL: 03-0000-0000", "Mail: info@example.jp"]),
+        ("電話：03-0000-0000\ne-mail: a@b.jp", ["TEL: 03-0000-0000", "Mail: a@b.jp"]),
+        ("03-0000-0000 info@example.jp", ["TEL: 03-0000-0000", "Mail: info@example.jp"]),
+        ("info@example.jp", ["Mail: info@example.jp"]),
+        ("03-0000-0000", ["TEL: 03-0000-0000"]),
+        ("FAX 03-0000-0001", ["FAX 03-0000-0001"]),  # 見分けられないものは、書いたまま
+        ("平日 9〜17時 a@b.jp", ["平日 9〜17時 a@b.jp"]),
+        ("https://example.jp/contact", ["https://example.jp/contact"]),
+        ("（連絡先）", ["（連絡先）"]),
+    ],
+)
+def test_contact_is_labelled(contact: str, lines: list[str]) -> None:
+    """署名の連絡先：電話に TEL:、メールに Mail: を付ける。書いた内容は落とさない。"""
+    assert rules.contact_lines(contact) == lines
