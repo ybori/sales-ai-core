@@ -581,7 +581,8 @@ html { scroll-behavior: smooth; }
 .diff .del { color: var(--live); background: var(--live-weak); display: block; text-decoration: line-through; }
 .diff .keep { color: var(--muted); display: block; }
 .diff .hunk { color: var(--muted); display: block; }
-.notice.outdated { justify-content: space-between; align-items: center; }
+.notice.outdated { align-items: center; }
+.notice.outdated > span { flex: 1; min-width: 0; }
 .notice.outdated form { flex: none; }
 
 /* レイアウトの崩れの直し（2026-12-01 の全ページ調査）
