@@ -454,8 +454,12 @@ def test_self_test_needs_sender_info(conn: sqlite3.Connection, smtp: DummySmtp) 
 def test_links_to_own_site_are_tagged_only_when_sent(
     ready: sqlite3.Connection, smtp: DummySmtp, clock: FakeClock
 ) -> None:
-    """自社サイトへのリンクに、送るときだけ目印を付ける（保存されている本文は変えない）。"""
+    """本文の自社サイトへのリンクに、送るときだけ目印を付ける。
+
+    署名とウェブサイトの URL、保存されている本文は変えない（FR-23）。
+    """
     settings.set_value(ready, "sender_url", "https://sender.example/")
+    settings.set_value(ready, "sender_signature", "事例 https://sender.example/works")
     d = add_approved_draft(ready, 1)
     ready.execute(
         "UPDATE drafts SET body_final = ? WHERE id = ?",
@@ -465,7 +469,13 @@ def test_links_to_own_site_are_tagged_only_when_sent(
     body = smtp.messages[0].message.get_content()
     tag = "utm_source=salesai&utm_medium=email&utm_campaign=sales-outreach"
     assert f"https://sender.example/doc?{tag}" in body
-    assert f"https://sender.example/?{tag}" in body  # 署名のリンク
+    assert body.count("utm_source") == 1  # 署名のリンクには付けない
+    assert "HP: https://sender.example/\n" in body
+    assert "事例 https://sender.example/works\n" in body
+    # 承認の画面に出す署名と、送った署名が同じ
+    assert body.endswith(
+        rules.build_footer(settings.load_send_settings(ready).sender, "me@sender.example")
+    )
     assert "https://other.example.jp/" in body and f"other.example.jp/?{tag}" not in body
     assert "utm_" not in drafts.get_draft(ready, d["id"])["body_final"]
     assert sender.tracked_domains(ready) == ("sender.example",)

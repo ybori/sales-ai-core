@@ -301,6 +301,12 @@ def validate_dir(strategy_dir: Path) -> list[str]:
     return errors
 
 
+def load_messaging(strategy_dir: Path) -> str:
+    """messaging.md の中身（なければ空）。"""
+    path = strategy_dir / "messaging.md"
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
 def load_limits(strategy_dir: Path) -> Limits:
     path = strategy_dir / "messaging.md"
     limits = parse_limits(path.read_text(encoding="utf-8")) if path.is_file() else None

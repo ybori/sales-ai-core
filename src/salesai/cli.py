@@ -641,14 +641,7 @@ def cmd_draft_put(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
         result = autosend.try_approve(conn, int(d["id"]), paths.strategy)
         got = drafts.get_draft(conn, int(d["id"]))
         # 送る前の自動の点検（直したほうがよい点。保存は止めない）
-        advice = mailguide.check(str(got.get("subject", "")), str(got.get("body_final", "")))
-        lead = leads.get_lead(conn, int(got["lead_id"]))
-        if not leads.uses_grounds(str(got.get("body_final", "")), lead):
-            advice = [
-                *advice,
-                "相手の調査メモにある事実が本文に出てきません。どの会社にも当てはまる文ではなく、"
-                "メモの事実（施工事例の名前・取り組みなど）に触れてください",
-            ]
+        advice = drafts.advice(conn, got, strategy.load_messaging(paths.strategy))
         saved.append({**got, **result, "advice": advice})
     return {"drafts": saved}, _table(
         saved, ["id", "lead_id", "status", "subject", "strategy_version", "auto_check"]

@@ -18,7 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from salesai import drafts
+from salesai import drafts, leads, mailguide
 from salesai import settings as settings_mod
 
 #: 書きかけ・差し替え前の印
@@ -98,6 +98,10 @@ def check(draft: dict[str, Any], lead: dict[str, Any], messaging_text: str) -> l
             + "・".join(claims)
             + "）。実績や成果の数字は、確かめたものだけを書いてください"
         )
+    about = "\n".join(str(lead.get(k) or "") for k in drafts.LEAD_FACTS)
+    problems += mailguide.check_numbers(text, messaging_text, about)
+    if lead.get("memo") and not leads.uses_grounds(str(draft["body_final"]), lead):
+        problems.append(drafts.NO_GROUNDS_USED)
     return problems
 
 

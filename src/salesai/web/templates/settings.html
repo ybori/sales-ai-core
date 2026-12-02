@@ -83,8 +83,8 @@
   <input type="hidden" name="back" value="/settings">
   <input type="hidden" name="link_tracking_present" value="1">
   <h3>リンクの計測</h3>
-  <p class="hint">営業メールの自社サイトへのリンクに目印を付け、メールから何人来たかを、自社サイトのアクセス解析で見られるようにします。</p>
-  <label class="check"><input type="checkbox" name="link_tracking" value="1" {{ 'checked' if s.link_tracking == '1' }}> 自社サイトへのリンクに目印を付ける</label>
+  <p class="hint">営業メールの本文にある自社サイトへのリンクに目印を付け（署名はそのまま）、メールから何人来たかを、自社サイトのアクセス解析で見られるようにします。</p>
+  <label class="check"><input type="checkbox" name="link_tracking" value="1" {{ 'checked' if s.link_tracking == '1' }}> 本文にある自社サイトへのリンクに目印を付ける</label>
   <details><summary>詳しい設定</summary>
     <label for="tracked_domains">自社サイトのドメイン（任意）</label>
     <input type="text" id="tracked_domains" name="tracked_domains" value="{{ s.tracked_domains }}" placeholder="{{ link_default|join(', ') or 'example.co.jp' }}">

@@ -726,6 +726,29 @@ def test_templates_screen(client: TestClient, conn: sqlite3.Connection) -> None:
     assert "error=" in r.headers["location"]
 
 
+def test_template_with_numbers_not_in_settings_is_saved_with_a_warning(
+    client: TestClient, conn: sqlite3.Connection, home: Paths
+) -> None:
+    from urllib.parse import unquote_plus
+
+    setup_done(conn)
+    path = home.strategy / "messaging.md"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace("## 使える実績\n", "## 使える実績\n- 12件の制作\n"), encoding="utf-8"
+    )
+    strategy.commit(conn, home.profile, home.strategy, "実績")
+    form = {"file": "default.md", "name": "基本", "target": ""}
+    r = post(client, "/templates/save", {**form, "body": "これまで12社の制作をお手伝いしました。"})
+    where = unquote_plus(r.headers["location"])
+    assert "保存しました" in where and "実績の数字に、見直すとよい点があります" in where
+    assert "12社" in strategy.list_templates(home.strategy)[0].body  # 保存は止めない
+    assert "実績の数字「12社」" in client.get("/templates?file=default.md").text
+    r = post(client, "/templates/save", {**form, "body": "これまで12件の制作をお手伝いしました。"})
+    assert "見直すとよい点" not in unquote_plus(r.headers["location"])
+    assert "見直すとよい点" not in client.get("/templates?file=default.md").text
+
+
 def test_signature_is_saved_and_previewed(client: TestClient, conn: sqlite3.Connection) -> None:
     setup_done(conn)
     r = post(

@@ -4,7 +4,7 @@
 - 人がホームで差分を見て「この内容で更新する」を押したときだけ、新しい版になる
   （AI 用の確定のコマンドはない）
 - 文面を作る AI に、最近の人の直しと書き直しの依頼を渡す
-- 前の版で作った承認待ちは、人が直していないものだけ、まとめて書き直しを頼める
+- 前の版で作った・名乗りのない承認待ちは、人が直していないものだけ、まとめて書き直しを頼める
 """
 
 from __future__ import annotations
@@ -14,11 +14,11 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from salesai import cli, drafts, proposals, strategy
+from salesai import cli, drafts, proposals, settings, strategy
 from salesai.errors import StateError, ValidationError
 from salesai.paths import Paths
 from salesai.web import server
-from tests.conftest import add_lead
+from tests.conftest import add_approved_draft, add_lead, set_sender
 
 TOKEN = "t"
 
@@ -182,3 +182,107 @@ def test_draft_guide_passes_recent_edits_and_redo_comments(
     assert edit["subject"] == {"ai": "件名1", "final": "短い件名"}
     assert "+最後に一言。" in edit["body_changes"]
     assert out["recent_redo_comments"] == ["もっと短く"]
+
+
+INTRO = "初めてご連絡いたします。\nﾃｽﾄ株式会社の山田　太郎と申します。"
+
+
+def _client(home: Paths) -> TestClient:
+    return TestClient(server.create_app(home, token=TOKEN), base_url="http://127.0.0.1")
+
+
+def _text(html: str) -> str:
+    import re
+
+    return re.sub(r"<[^>]+>", "", html)
+
+
+def _with_intro(conn: sqlite3.Connection, n: int) -> dict[str, object]:
+    lead = add_lead(conn, n)
+    return drafts.put_draft(
+        conn,
+        {"lead_id": lead["id"], "subject": f"件名{n}", "body": INTRO},
+        strategy.Limits(40, 500),
+    )
+
+
+def test_drafts_without_intro_are_rewritten_once_sender_is_set(
+    home: Paths, conn: sqlite3.Connection
+) -> None:
+    plain = _draft(conn, 1)
+    edited = _draft(conn, 2)
+    good = _with_intro(conn, 3)  # 空白と全角・半角の違いは見ない
+    approved = add_approved_draft(conn, 4)
+    drafts.edit(conn, int(edited["id"]), "直した件名", "本文2です。", strategy.Limits(40, 500))
+    # 送信者情報がないうちは、名乗りがなくても数えない。登録を促す
+    assert drafts.find_outdated(conn) == []
+    page = _client(home).get("/queue").text
+    assert "名乗りのない文面で作っています" in page and "/settings#sender" in page
+    assert "書き直す</button>" not in page
+    settings.set_value(conn, "sender_company", "テスト株式会社")
+    assert drafts.find_outdated(conn) == []  # 会社名だけでは数えない
+    set_sender(conn)
+    assert drafts.outdated_drafts(conn) == {"untouched": [plain["id"]], "edited": [edited["id"]]}
+    page = _client(home).get("/queue").text
+    assert "名乗りのない文面で作っています" not in page
+    text = _text(page)
+    assert "承認待ちのうち 2 件は、送信者の名乗り（会社名と名前）がない文面です。" in text
+    assert "人が直した 1 件は、そのままにします。" in text
+    assert "1 件を書き直す" in text and "前の版" not in text
+    assert text.count("名乗りなし") == 2
+    r = _client(home).post(
+        "/drafts/redo_outdated", data={"csrf_token": TOKEN}, follow_redirects=False
+    )
+    assert r.status_code == 303
+    redone = drafts.get_draft(conn, int(str(plain["id"])))
+    assert redone["status"] == "redo_requested"
+    assert "名乗りが入っていません" in redone["redo_comment"]
+    assert "営業の設定が新しくなった" not in redone["redo_comment"]
+    for d, status in ((edited, "draft"), (good, "draft"), (approved, "approved")):
+        assert drafts.get_draft(conn, int(str(d["id"])))["status"] == status
+    assert drafts.recent_redo_comments(conn) == []
+
+
+def test_queue_counts_old_version_and_missing_intro_without_double_counting(
+    home: Paths, conn: sqlite3.Connection
+) -> None:
+    both = _draft(conn, 1)
+    old = _with_intro(conn, 2)
+    _edit_template(home, "\n新しい方針\n")
+    strategy.commit(conn, home.profile, home.strategy, "新しい方針", actor="user")
+    intro = _draft(conn, 3)
+    set_sender(conn)
+    text = _text(_client(home).get("/queue").text)
+    assert (
+        "承認待ちのうち 3 件は、今の設定と合っていません（前の版で作った文面 1 件、"
+        "名乗りがない文面 1 件、前の版で作り、名乗りもない文面 1 件）。"
+    ) in text
+    assert "3 件を新しい型で書き直す" in text
+    assert drafts.redo_outdated(conn) == 3
+    comments = {
+        k: drafts.get_draft(conn, int(str(d["id"])))["redo_comment"]
+        for k, d in (("both", both), ("old", old), ("intro", intro))
+    }
+    assert "版 2" in comments["both"] and "名乗りが入っていません" in comments["both"]
+    assert "版 2" in comments["old"] and "名乗り" not in comments["old"]
+    assert "版 2" not in comments["intro"] and "名乗りが入っていません" in comments["intro"]
+    assert drafts.recent_redo_comments(conn) == []
+
+
+def test_bulk_redo_does_not_push_out_human_comments(conn: sqlite3.Connection) -> None:
+    """まとめての依頼が何十件あっても、人のコメントは渡る。"""
+    first = _draft(conn, 1)
+    drafts.request_redo(conn, int(str(first["id"])), "もっと短く")
+    for n in range(2, 40):
+        _draft(conn, n)
+    set_sender(conn)
+    assert drafts.redo_outdated(conn) == 38
+    assert drafts.recent_redo_comments(conn) == ["もっと短く"]
+
+
+def test_no_sender_line_only_when_drafts_are_waiting(home: Paths, conn: sqlite3.Connection) -> None:
+    assert "名乗りのない文面で作っています" not in _client(home).get("/queue").text
+    _draft(conn, 1)
+    assert "名乗りのない文面で作っています" in _client(home).get("/queue").text
+    page = _client(home).get("/queue?status=approved").text
+    assert "名乗りのない文面で作っています" not in page

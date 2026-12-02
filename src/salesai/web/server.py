@@ -1636,7 +1636,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             )
         body_max = drafts.body_limit(conn, current, _limits()) if current else 0
         link_domains = sender.tracked_domains(conn, accs)
-        outdated = drafts.outdated_drafts(conn) if status == "draft" else None
+        outdated = drafts.find_outdated(conn) if status == "draft" else []
         tabs = {
             s: conn.execute("SELECT COUNT(*) FROM drafts WHERE status = ?", (s,)).fetchone()[0]
             for s in QUEUE_STATUSES
@@ -1662,9 +1662,13 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             error=error,
             diff_body=_diff(current["body_ai"], current["body_final"]) if current else "",
             diff_subject=_diff(current["subject_ai"], current["subject"]) if current else "",
-            advice=mailguide.check(current["subject"], current["body_final"]) if current else [],
+            advice=drafts.advice(conn, current, strategy.load_messaging(paths.strategy))
+            if current
+            else [],
             job=job,
             outdated=outdated,
+            no_intro_ids={o.id for o in outdated if o.no_intro},
+            intro_ready=bool(cfg.sender.company.strip() and cfg.sender.name.strip()),
             strategy_now=strategy.current_version(conn),
             edits=edits if current and edits else None,
             only_auto=only_auto,
@@ -1681,7 +1685,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
 
     @app.post("/drafts/redo_outdated")
     def drafts_redo_outdated(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
-        """前の版で作った承認待ち（人が直していないもの）を、新しい型で書き直してもらう。"""
+        """前の版で作った・名乗りのない承認待ち（人が直していないもの）を書き直してもらう。"""
         n = drafts.redo_outdated(conn)
         return flash_redirect(
             "/queue",
@@ -2021,6 +2025,9 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             conn,
             items=items,
             current=current,
+            advice=mailguide.check_numbers(current.body, strategy.load_messaging(paths.strategy))
+            if current
+            else [],
             fields=TEMPLATE_FIELD_LABELS,
             name_max=strategy.TEMPLATE_NAME_MAX,
             body_max=strategy.TEMPLATE_BODY_MAX,
@@ -2052,6 +2059,12 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             if version
             else "変更はありませんでした"
         )
+        # 実績の数字が営業の設定と合わなくても、保存は止めない（画面に見直す点を出す）
+        saved_body = next(
+            t.body for t in strategy.list_templates(paths.strategy) if t.file == saved
+        )
+        if mailguide.check_numbers(saved_body, strategy.load_messaging(paths.strategy)):
+            msg += "。実績の数字に、見直すとよい点があります"
         return flash_redirect(f"/templates?file={quote(saved)}", msg=msg)
 
     @app.post("/templates/delete")
