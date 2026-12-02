@@ -12,8 +12,9 @@
 
 {% if proposal %}
 <div class="panel proposal">
-  <h3>営業の設定の改善案 <span class="tag ai">AI の振り返り</span></h3>
+  <h3>営業の設定の改善案 {% if proposal.kind == 'system' %}<span class="tag">アプリの更新</span>{% else %}<span class="tag ai">AI の振り返り</span>{% endif %}</h3>
   <p>{{ proposal.note }}</p>
+  {% if proposal.kind == 'system' %}<p class="hint">アプリの更新では、あなたの営業の設定は書き換わりません。変わるところを見て、よければ更新してください。見送ると、この案はもう出ません。</p>{% endif %}
   <details>
     <summary>変わるところを見る（{{ proposal_diff|length }} ファイル）</summary>
     {% for f in proposal_diff %}
@@ -28,7 +29,7 @@
     <form method="post" action="/strategy/proposal/{{ proposal.id }}/dismiss">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">見送る</button></form>
   </div>
-  <p class="hint">更新すると、次に作る文面から新しい型で作ります。戻すときは「営業の設定」の変更の履歴から戻せます。</p>
+  <p class="hint">{% if proposal.kind == 'system' %}更新すると、次に採点する会社から新しい配点で採点します（採点済みの点は変わりません）。{% else %}更新すると、次に作る文面から新しい型で作ります。{% endif %}戻すときは「営業の設定」の変更の履歴から戻せます。</p>
 </div>
 {% endif %}
 

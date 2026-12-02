@@ -254,6 +254,7 @@ uv は PATH を変えない入れ方（`UV_UNMANAGED_INSTALL`）で `.tools/bin`
 | replies | send_id、kind、snippet、received_at | kind は reply / unsubscribe / bounce / auto |
 | suppressions | value、kind、reason、created_at | kind は email / domain |
 | form_maps | lead_id、fields_json、char_limit、checked_at | M6 |
+| strategy_proposals | note、base_version、files、status、kind、upgrade_key | 営業の設定の改善案。kind は ai（週次の振り返り）/ system（アプリの更新に伴う案）。upgrade_key は system の案の名前で、人が更新した・見送った案を二度出さないために残す |
 | strategy_versions | version、git_commit、note、created_at | 版の写しは `profile/versions/v<version>/`。git_commit は以前の Git の版の記録で、新しい版では空 |
 | settings | key、value | 送信者情報、上限、時間帯など |
 | audit_log | actor、action、target、detail、created_at | 承認、設定変更、ロジック確定を記録 |
@@ -348,6 +349,8 @@ uv は PATH を変えない入れ方（`UV_UNMANAGED_INSTALL`）で `.tools/bin`
 | 参考アカウント | references.md「## 参考アカウント」 |
 | 件名・本文の長さ、言葉づかい、次の一歩 | messaging.md「## 文字数」「## 文体」「## 訴求の軸」 |
 | 1日に調べる上限 | targeting.md「## 毎日の収集」 |
+
+`profile/strategy/` はアプリの更新で上書きしない。見本（`profile.example/`）に足した採点の項目が利用者の設定にないときは、管理画面の起動（`salesai ui`）のときに `upgrades.py` が見つけ、改善案（`strategy_proposals` の kind が system）を出す。確定は人がホームで行う。対象は、targeting.md「## 優先条件」に条件があるのに、scoring.md「## 配点」に「優先する条件への当てはまり」がないとき。配点が前の見本のままなら、配点と判定の基準を今の見本のものにする（書き足した基準は残す）。書き換えてあれば、行を残して20点の行を足し、ほかは比を保って合計を100点にする。決めていない改善案や確定していない変更があるとき、前に更新した・見送ったときは出さない。
 
 版管理は Git を使わず、確定のたびに版ごとの写しを `profile/versions/v<番号>/` に置く（NFR-12、FR-26。#30 で実装）。変更の有無は今の版の写しとの比較で、差分の表示と巻き戻しも写しから行う。以前の Git の版は、初回に写しへ移す。コードの書き換えを見つけて確定を断る検査（T-11）は、開発用の環境（コードが Git の管理下にあるとき）でだけ働く。
 

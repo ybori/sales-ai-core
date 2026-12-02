@@ -55,6 +55,7 @@ from salesai import (
     strategy,
     strategy_form,
     terms,
+    upgrades,
     workspace,
 )
 from salesai import accounts as accounts_mod
@@ -808,12 +809,18 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     def strategy_proposal(
         proposal_id: int, action: str, conn: sqlite3.Connection = Depends(get_conn)
     ) -> Response:
-        """週次の振り返りで AI が出した改善案を、人が確定する・見送る（AI 用のコマンドはない）。"""
+        """改善案（AI の振り返り・アプリの更新）を、人が確定する・見送る（AI 用はない）。"""
         try:
             if action == "apply":
                 version = proposals.apply(
                     conn, paths.profile, paths.strategy, proposal_id, now=clock()
                 )
+                if proposals.get(conn, proposal_id)["kind"] == "system":
+                    return flash_redirect(
+                        "/home",
+                        msg=f"営業の設定を版 {version} に更新しました。"
+                        "次に採点する会社から、新しい配点で採点します",
+                    )
                 old = drafts.outdated_drafts(conn)
                 n = len(old["untouched"]) + len(old["edited"])
                 more = (
@@ -2302,6 +2309,8 @@ def serve(paths: Paths, port: int = 8765, open_browser: bool = True) -> None:
     try:
         # 前回、動いている途中で管理画面が止まった依頼を「止まった」にする
         airun.mark_interrupted(conn)
+        # 更新の前から使っている営業の設定に足りないものがあれば、改善案を出す（確定は人がする）
+        upgrades.offer_on_startup(conn, paths)
     finally:
         conn.close()
     if os.environ.get("SALESAI_APP") == "1":
