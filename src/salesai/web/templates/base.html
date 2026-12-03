@@ -22,12 +22,6 @@
     <a href="/settings" class="{{ 'on' if here.startswith(('/settings', '/ai', '/setup')) and not here.startswith('/ai/runs') }}">設定</a>
   </nav>
   <main>
-    {% if setup_done and here.startswith(('/queue', '/settings', '/setup')) %}
-    <div class="mode-band {{ 'test' if test_mode else 'live' }}" role="status">
-      {% if test_mode %}試験モード：送信の操作をしても、実際には送りません{% else %}本番モード：承認したメールは、実際に相手に送られます{% endif %}{% if auto_send %}（自動送信オン：自動チェックを通った文面は、人の承認なしで送られます）{% endif %}
-      <a href="/settings">切り替える</a>
-    </div>
-    {% endif %}
     {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
     {% if error %}<div class="flash ng" role="alert">{{ error }}</div>{% endif %}
     {% for a in paused_accounts %}<div class="flash ng" role="alert">送信アドレス {{ a.address }} からの送信を止めています。{{ a.paused_reason }} <a class="nowrap" href="/settings#accounts">確かめる</a></div>{% endfor %}
