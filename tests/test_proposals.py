@@ -222,11 +222,9 @@ def test_drafts_without_intro_are_rewritten_once_sender_is_set(
     drafts.edit(
         conn, int(edited["id"]), "直した件名", f"本文2です。{FACT}", strategy.Limits(40, 500)
     )
-    # 送信者情報がないうちは、名乗りがなくても数えない。登録を促す
+    # 送信者情報がないうちは、名乗りがなくても数えない（登録の案内は test_readiness.py）
     assert drafts.find_outdated(conn, home.profile) == []
-    page = _client(home).get("/queue").text
-    assert "名乗りのない文面で作っています" in page and "/settings#sender" in page
-    assert "書き直す</button>" not in page
+    assert "書き直す</button>" not in _client(home).get("/queue").text
     settings.set_value(conn, "sender_company", "テスト株式会社")
     assert drafts.find_outdated(conn, home.profile) == []  # 会社名だけでは数えない
     set_sender(conn)
@@ -237,7 +235,7 @@ def test_drafts_without_intro_are_rewritten_once_sender_is_set(
     page = _client(home).get("/queue").text
     assert "名乗りのない文面で作っています" not in page
     text = _text(page)
-    assert "承認待ちのうち 2 件は、送信者の名乗り（会社名と名前）がない文面です。" in text
+    assert "承認待ちのうち 2 件は、送信者の名乗りがない文面です。" in text
     assert "人が直した 1 件は、そのままにします。" in text
     assert "1 件を書き直す" in text and "前の版" not in text
     assert text.count("名乗りなし") == 2
@@ -291,12 +289,12 @@ def test_bulk_redo_does_not_push_out_human_comments(home: Paths, conn: sqlite3.C
     assert drafts.recent_redo_comments(conn) == ["もっと短く"]
 
 
-def test_no_sender_line_only_when_drafts_are_waiting(home: Paths, conn: sqlite3.Connection) -> None:
-    assert "名乗りのない文面で作っています" not in _client(home).get("/queue").text
+@pytest.mark.real_readiness
+def test_setup_line_shows_on_waiting_and_redo_tabs(home: Paths, conn: sqlite3.Connection) -> None:
     _draft(conn, 1)
-    assert "名乗りのない文面で作っています" in _client(home).get("/queue").text
-    page = _client(home).get("/queue?status=approved").text
-    assert "名乗りのない文面で作っています" not in page
+    assert "AI は文面を作りません" in _client(home).get("/queue").text
+    assert "AI は文面を作りません" in _client(home).get("/queue?status=redo_requested").text
+    assert "AI は文面を作りません" not in _client(home).get("/queue?status=approved").text
 
 
 def _commit(home: Paths, conn: sqlite3.Connection, name: str, extra: str) -> None:

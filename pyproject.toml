@@ -1,6 +1,6 @@
 [project]
 name = "salesai"
-version = "0.2.15"
+version = "0.2.16"
 description = "テスターのPCとAIサブスクだけで回す営業ツール（ローカル専用）"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -78,6 +78,7 @@ markers = [
     "real_pagecheck: メールの掲載ページの確認を差し替えずに動かす",
     "real_terms: 利用条件への同意を差し替えずに動かす",
     "real_precheck_rule: 登録の前の下調べを求める決まりを差し替えずに動かす",
+    "real_readiness: 文面を作る前の設定の確認を差し替えずに動かす",
 ]
 addopts = "-ra"
 

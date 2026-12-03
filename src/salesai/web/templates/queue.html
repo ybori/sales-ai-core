@@ -28,8 +28,13 @@
   <a class="btn small {{ 'primary' if only_auto }}" href="/queue?status=sent&auto=1">自動で承認・送信したもの<span class="count">{{ auto_sent }}</span></a>
 </div>
 {% endif %}
-{% if status == 'draft' and tabs.draft and not intro_ready %}
-<p class="notice" role="status"><span>送信者の会社名と名前が未登録のため、名乗りのない文面で作っています。<a href="/settings#sender">登録する</a></span></p>
+{% if status in ('draft', 'redo_requested') and draft_missing %}
+<p class="notice" role="status"><span>文面を作る前に必要な設定が済んでいないため、AI は文面を作りません（作り直しも止まります）。先に次を入れてください：{% for m in draft_missing %}<a href="{{ m.href }}">{{ m.text }}</a>{{ '、' if not loop.last }}{% endfor %}</span></p>
+{% endif %}
+{% if tabs.redo_requested and status in ('draft', 'redo_requested') %}
+<div class="notice redo-now" role="status"><span>作り直しを頼んだ文面が {{ tabs.redo_requested }} 件あります。毎晩の準備で作り直すほか、今すぐ頼むこともできます。</span>
+  <form method="post" action="/ai/run"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="task" value="draft"><input type="hidden" name="screen" value="承認・送信"><input type="hidden" name="back" value="/queue?status=redo_requested">
+  <button type="submit" class="small" {{ 'disabled' if ai_running or draft_missing }}>今すぐ AI に作り直してもらう</button></form></div>
 {% endif %}
 {% if outdated %}
 {% set edited = outdated|selectattr('edited')|list|length %}
@@ -52,11 +57,23 @@
 </div>
 {% else %}
 <div class="three">
+  <div>
+  {% if status == 'draft' and items %}
+  <form method="post" action="/drafts/redo_selected" id="redo-selected" class="panel pick-bar" onsubmit="var n=document.querySelectorAll('input[form=redo-selected][name=ids]:checked').length; return n>0 && confirm(n+' 件の作り直しを AI に頼みます（人が直した文面は作り直しません）。よろしいですか？')">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="pick-all"><input type="checkbox" id="pick-all"> すべて選ぶ（{{ items|length }} 件）</label>
+    <input type="text" name="comment" placeholder="直してほしい点（空でも可）" aria-label="選んだ文面に直してほしい点">
+    <button type="submit" class="small" id="pick-go" disabled>選んだ文面を作り直す</button>
+  </form>
+  {% endif %}
   <nav class="panel list" aria-label="文面の一覧">
     {% for d in items %}
-    <a href="/queue?status={{ status }}{{ '&auto=1' if only_auto }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {% if current and current.id == d.id %}aria-current="true"{% endif %}>{{ d.company }}{% if d.id in old_ids %} <span class="tag muted" style="font-size:11px" title="前の版の営業の設定で作った文面">前の版</span>{% endif %}{% if d.id in no_intro_ids %} <span class="tag muted" style="font-size:11px" title="送信者の名乗り（会社名と名前）がない文面">名乗りなし</span>{% endif %}{% if d.id in no_grounds_ids %} <span class="tag muted" style="font-size:11px" title="相手の会社だけの事実（調査メモ）に触れていない文面">事実なし</span>{% endif %}{% if d.approved_by == 'auto' %} <span class="tag warn" style="font-size:11px">自動</span>{% endif %}<small>{{ d.subject }}</small></a>
+    {% if status == 'draft' %}<div class="pick-row"><input type="checkbox" name="ids" value="{{ d.id }}" form="redo-selected" aria-label="{{ d.company }} を選ぶ">{% endif %}
+    <a href="/queue?status={{ status }}{{ '&auto=1' if only_auto }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {% if current and current.id == d.id %}aria-current="true"{% endif %}>{{ d.company }}{% if d.id in old_ids %} <span class="tag muted" style="font-size:11px" title="前の版の営業の設定で作った文面">前の版</span>{% endif %}{% if d.id in no_intro_ids %} <span class="tag muted" style="font-size:11px" title="送信者の名乗りがない文面">名乗りなし</span>{% endif %}{% if d.id in no_grounds_ids %} <span class="tag muted" style="font-size:11px" title="相手の会社だけの事実（調査メモ）に触れていない文面">事実なし</span>{% endif %}{% if d.approved_by == 'auto' %} <span class="tag warn" style="font-size:11px">自動</span>{% endif %}<small>{{ d.subject }}</small></a>
+    {% if status == 'draft' %}</div>{% endif %}
     {% endfor %}
   </nav>
+  </div>
   {% if current %}
   {% set editable = current.status in ('draft', 'approved') %}
   <form class="panel" method="post" action="/drafts/{{ current.id }}/save" id="editor">
@@ -88,10 +105,10 @@
     </div>
     {% if current.status == 'approved' %}<p class="help">承認済みです。編集して保存すると承認待ちに戻り、もう一度承認が必要になります。</p>{% endif %}
     {% if current.status == 'draft' %}
-    <h3 class="section-title">AI に書き直してもらう</h3>
-    <label for="comment" style="margin-top:0">直してほしい点</label>
+    <h3 class="section-title">AI に作り直してもらう</h3>
+    <label for="comment" style="margin-top:0">直してほしい点（空なら、別の書き方で作り直します）</label>
     <input type="text" id="comment" name="comment" placeholder="例: もっと短く。相手の新製品に触れて">
-    <div class="actions"><button type="submit" formaction="/drafts/{{ current.id }}/redo" onclick="var c=document.getElementById('comment'); if(!c.value.trim()){c.focus(); c.setCustomValidity('直してほしい点を入力してください'); c.reportValidity(); c.setCustomValidity(''); return false;}">再作成を依頼</button></div>
+    <div class="actions"><button type="submit" formaction="/drafts/{{ current.id }}/redo" formnovalidate>この文面を作り直す</button></div>
     {% endif %}
     {% elif current.redo_comment %}
     <p class="notice" style="margin:16px 0 0">再作成の依頼: {{ current.redo_comment }}</p>
@@ -166,4 +183,19 @@
   update();
 })();
 </script>
+{% if status == 'draft' and items %}
+<script>
+(function () {
+  var all = document.getElementById('pick-all'), go = document.getElementById('pick-go');
+  var boxes = function () { return document.querySelectorAll('input[form=redo-selected][name=ids]'); };
+  var sync = function () {
+    var n = Array.prototype.filter.call(boxes(), function (b) { return b.checked; }).length;
+    go.disabled = n === 0;
+    go.textContent = n ? '選んだ ' + n + ' 件を作り直す' : '選んだ文面を作り直す';
+  };
+  all.addEventListener('change', function () { boxes().forEach(function (b) { b.checked = all.checked; }); sync(); });
+  boxes().forEach(function (b) { b.addEventListener('change', sync); });
+})();
+</script>
+{% endif %}
 {% endblock %}

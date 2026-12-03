@@ -280,14 +280,53 @@ def reject(conn: sqlite3.Connection, draft_id: int, actor: str = "user") -> dict
     return _transition(conn, draft_id, "reject", actor)
 
 
+#: 直してほしい点を書かずに作り直しを頼んだときに、AI に伝えること
+DEFAULT_REDO = (
+    "別の書き方で作り直してください"
+    "（切り口と言い回しを変える。相手の事実・実績の数字・決まりは今のまま）"
+)
+
+
 def request_redo(
-    conn: sqlite3.Connection, draft_id: int, comment: str, actor: str = "user"
+    conn: sqlite3.Connection, draft_id: int, comment: str = "", actor: str = "user"
 ) -> dict[str, Any]:
-    if not comment.strip():
-        raise ValidationError("comment_required", "再作成の依頼内容を書いてください")
-    d = _transition(conn, draft_id, "redo", actor, comment)
-    conn.execute("UPDATE drafts SET redo_comment = ? WHERE id = ?", (comment.strip(), draft_id))
-    return {**d, "redo_comment": comment.strip()}
+    """作り直しを頼む。直してほしい点が空なら、別の書き方で作り直すよう頼む。"""
+    text = comment.strip() or DEFAULT_REDO
+    d = _transition(conn, draft_id, "redo", actor, text)
+    conn.execute("UPDATE drafts SET redo_comment = ? WHERE id = ?", (text, draft_id))
+    return {**d, "redo_comment": text}
+
+
+@dataclass(frozen=True)
+class RedoResult:
+    """まとめて作り直しを頼んだ結果。"""
+
+    asked: list[int]
+    edited: list[int]  # 人が直していたので、作り直さなかった
+    other: list[int]  # 承認待ちではなかった（承認済み・送信済みなど）
+
+
+def redo_selected(
+    conn: sqlite3.Connection, ids: list[int], comment: str = "", actor: str = "user"
+) -> RedoResult:
+    """選んだ承認待ちの作り直しを頼む。人が直した文面は、直したところを消さないよう作り直さない。"""
+    asked: list[int] = []
+    edited: list[int] = []
+    other: list[int] = []
+    for draft_id in dict.fromkeys(ids):
+        try:
+            d = get_draft(conn, draft_id)
+        except NotFoundError:
+            other.append(draft_id)
+            continue
+        if d["status"] != "draft":
+            other.append(draft_id)
+        elif not _untouched(d):
+            edited.append(draft_id)
+        else:
+            request_redo(conn, draft_id, comment, actor=actor)
+            asked.append(draft_id)
+    return RedoResult(asked, edited, other)
 
 
 def edit(
@@ -413,7 +452,7 @@ def find_outdated(conn: sqlite3.Connection, home: Path) -> list[Outdated]:
     相手の事実に触れていないもの。home は営業の設定の置き場所（版の写しを比べる）。
 
     前の版は、文面の方針・型が今の版と違うときだけ数える（採点・探し方だけの変更は数えない）。
-    名乗りは、送信者の会社名と名前が両方決まっているときだけ確かめる。
+    名乗りは、送信者の名前が決まっているときだけ確かめる（会社名は任意）。
     """
     from salesai import leads, mailguide, settings
 
@@ -431,7 +470,7 @@ def find_outdated(conn: sqlite3.Connection, home: Path) -> list[Outdated]:
         if version not in changed:
             changed[version] = strategy.writing_changed(home, version, current)
         body = str(r["body_final"])
-        no_intro = bool(company and name and not mailguide.has_intro(body, company, name))
+        no_intro = bool(name and not mailguide.has_intro(body, company, name))
         lead = {k: r[k] for k in _GROUND_FIELDS}
         no_grounds = not (leads.has_grounds(lead) and leads.uses_grounds(body, lead))
         if changed[version] or no_intro or no_grounds:
@@ -464,7 +503,7 @@ def _reason_label(reasons: tuple[str, ...]) -> str:
 #: 理由が1つだけのときのお知らせの言い方
 _SINGLE_REASON = {
     ("old_version",): "前の版の営業の設定で作った文面です（今は版 {version}）",
-    ("no_intro",): "送信者の名乗り（会社名と名前）がない文面です",
+    ("no_intro",): "送信者の名乗りがない文面です",
     ("no_grounds",): "相手の会社だけの事実（調査メモ）に触れていない文面です",
 }
 
@@ -484,7 +523,7 @@ def outdated_summary(found: list[Outdated], version: int) -> str:
 
 
 _INTRO_REDO = (
-    "送信者の会社名と名前での名乗りが入っていません。"
+    "送信者の名乗りが入っていません。"
     "`salesai draft guide` の「名乗り」のとおりに、本文のはじめに書いてください"
 )
 _GROUNDS_REDO = (

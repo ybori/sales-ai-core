@@ -268,8 +268,10 @@ def test_reject_and_redo(client: TestClient, conn: sqlite3.Connection) -> None:
     setup_done(conn)
     d1 = make_draft(conn, 1)
     d2 = make_draft(conn, 2)
-    r = post(client, f"/drafts/{d1['id']}/redo", {"comment": ""})
-    assert_shown_error(r)
+    # 直してほしい点が空でも、1ボタンで作り直しを頼める
+    d3 = make_draft(conn, 3)
+    assert post(client, f"/drafts/{d3['id']}/redo", {"comment": ""}).status_code == 303
+    assert drafts.get_draft(conn, d3["id"])["redo_comment"] == drafts.DEFAULT_REDO
     post(client, f"/drafts/{d1['id']}/redo", {"comment": "短く"})
     post(client, f"/drafts/{d2['id']}/reject")
     assert drafts.get_draft(conn, d1["id"])["status"] == "redo_requested"

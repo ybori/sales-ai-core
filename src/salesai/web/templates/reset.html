@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}最初からやり直す{% endblock %}
+{% block main %}
+<p class="hint"><a href="/settings#reset">← 設定に戻る</a></p>
+<div class="page-head"><h2>最初からやり直す</h2></div>
+<p class="lead">消す範囲を選んでください。消す前に、今の状態の控えを取ります（下の「控えから戻す」で戻せます）。</p>
+
+<form method="post" action="/settings/reset" class="panel" id="reset-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h3>消す範囲</h3>
+  <ul class="reset-scopes">
+    <li><label><input type="checkbox" name="scope" value="strategy" {{ 'checked' if 'strategy' in preselect }}> <b>営業の設定を見本に戻す</b></label>
+      <p class="hint">狙う相手・採点・文面の方針・文面の型を、はじめの見本に戻します{% if p.strategy.files %}（今の設定と違うファイル {{ p.strategy.files }} 個）{% else %}（今は見本と同じです）{% endif %}。新しい版として残るので、「変更の履歴」からも戻せます。</p></li>
+    <li><label><input type="checkbox" name="scope" value="sending" {{ 'checked' if 'sending' in preselect }}> <b>送信の設定を消す</b></label>
+      <p class="hint">送信者情報・上限・送信時間帯・自動送信・毎晩の時刻を初期値に戻し、送信アドレス {{ p.sending.accounts }} 件とキーチェーンのパスワードを消します。{% if p.sending.kept_accounts %}送った記録のあるアドレス {{ p.sending.kept_accounts }} 件は、記録のために止めた状態で残します（パスワードは消します）。{% endif %}アドレスを登録し直すと、送れる数はまた少ない数から始まります。</p></li>
+    <li><label><input type="checkbox" name="scope" value="leads" {{ 'checked' if 'leads' in preselect }}> <b>リストと下書きを消す</b></label>
+      <p class="hint">送っていないリード {{ p.leads.leads }} 件と下書き {{ p.leads.drafts }} 件、候補・外した会社・探し方の記録を消します。{% if p.leads.kept_leads %}送った相手 {{ p.leads.kept_leads }} 件は、送信の記録のために残します。{% endif %}</p></li>
+    <li><label><input type="checkbox" name="scope" value="all" id="scope-all"> <b>全部</b></label>
+      <p class="hint">上の3つに加えて、AI ツールの接続・利用条件への同意・はじめの準備の進み具合を戻し、はじめの準備から始め直します（利用条件には、もう一度同意してもらいます）。</p></li>
+  </ul>
+  <div class="notice" role="note"><div><b>消さないもの</b>：停止リスト（送らない相手 {{ p.kept.suppressions }} 件）、送信の記録 {{ p.kept.sends }} 件、返信の記録 {{ p.kept.replies }} 件。断られた相手に二度と送らないため、リセットしても残します。</div></div>
+  {% if busy %}<p class="flash ng">{{ busy }}が動いています。終わってからやり直してください。</p>{% endif %}
+  <label for="confirm">確認のため、「{{ word }}」と入力してください</label>
+  <input type="text" id="confirm" name="confirm" autocomplete="off" required placeholder="{{ word }}">
+  <p class="actions"><button type="submit" class="danger" {{ 'disabled' if busy }}>控えを取ってからリセットする</button></p>
+</form>
+
+<div class="panel" id="backups">
+  <h3>控えから戻す</h3>
+  {% if backups %}
+  <p class="hint">リセットの前の状態に戻します。戻す前の状態も、念のため控えに取ります。送信アドレスのパスワードは控えに入らないので、戻したあと「設定」の送信アドレスで入れ直してください。</p>
+  <ul class="backup-list">
+  {% for b in backups %}
+    <li><span>{{ b.created_at|localtime if b.created_at else b.name }}</span>
+      <form method="post" action="/settings/reset/restore" onsubmit="return confirm('この控えの状態に戻します。よろしいですか？')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="name" value="{{ b.name }}"><button type="submit" {{ 'disabled' if busy }}>この控えに戻す</button></form></li>
+  {% endfor %}
+  </ul>
+  {% else %}<p class="hint">まだ控えはありません（リセットすると、ここに出ます）。</p>{% endif %}
+</div>
+<script>
+(function () {
+  var all = document.getElementById('scope-all');
+  var boxes = document.querySelectorAll('#reset-form input[name=scope]:not(#scope-all)');
+  all.addEventListener('change', function () { boxes.forEach(function (b) { b.checked = all.checked; b.disabled = all.checked; }); });
+})();
+</script>
+{% endblock %}

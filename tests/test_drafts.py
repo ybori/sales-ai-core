@@ -75,8 +75,6 @@ def test_form_char_limit(conn: sqlite3.Connection) -> None:
 def test_redo_flow(conn: sqlite3.Connection) -> None:
     lead = add_lead(conn, 1)
     d = put(conn, int(lead["id"]))
-    with pytest.raises(ValidationError):
-        drafts.request_redo(conn, int(d["id"]), " ")
     r = drafts.request_redo(conn, int(d["id"]), "もっと短く")
     assert r["status"] == "redo_requested" and r["redo_comment"] == "もっと短く"
     listed = drafts.list_drafts(conn, status="redo_requested")

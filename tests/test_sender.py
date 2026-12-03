@@ -441,14 +441,11 @@ def test_self_test_limits_and_errors(
     assert e.value.code == "self_test_failed" and e.value.hint
 
 
-def test_self_test_needs_sender_info(conn: sqlite3.Connection, smtp: DummySmtp) -> None:
-    from salesai.errors import SalesAIError
-
+def test_self_test_works_without_sender_info(conn: sqlite3.Connection, smtp: DummySmtp) -> None:
+    """自分宛てのテストなので、基本情報（送信者情報）をまだ入れていなくても送れる。"""
     acc = add_account(conn, smtp)
-    with pytest.raises(SalesAIError) as e:
-        sender.send_self_test(conn, acc.id, password_lookup=lambda a: PW)
-    assert e.value.code == "self_test_blocked"
-    assert "送信者情報" in e.value.hint and not smtp.messages
+    sender.send_self_test(conn, acc.id, password_lookup=lambda a: PW)
+    assert len(smtp.messages) == 1 and smtp.messages[0].rcpt_tos == [acc.address]
 
 
 def test_links_to_own_site_are_tagged_only_when_sent(

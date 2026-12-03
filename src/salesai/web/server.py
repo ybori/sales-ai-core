@@ -47,6 +47,7 @@ from salesai import (
     profile_io,
     progress,
     proposals,
+    readiness,
     report,
     rules,
     scheduler,
@@ -59,6 +60,7 @@ from salesai import (
     workspace,
 )
 from salesai import accounts as accounts_mod
+from salesai import reset as reset_mod
 from salesai import routine as routine_mod
 from salesai import settings as settings_mod
 from salesai.clock import Clock, iso, system_clock
@@ -91,8 +93,14 @@ SEND_RESULT_LABELS = {
     "already_processed": "処理済み",
     "pending": "要確認",
 }
-#: 送信者情報の欄（空では保存できない）
+#: 作り直しを頼んだときのお知らせ
+REDO_ASKED = (
+    "{n} 件の作り直しを頼みました。AI が作り直すと、承認待ちに戻ります"
+    "（毎晩の準備か、下の「今すぐ AI に作り直してもらう」）"
+)
+#: 送信者情報の欄。会社名（屋号）は任意、ほかは空では保存できない（特定電子メール法の表示）
 SENDER_KEYS = ("sender_name", "sender_company", "sender_address", "sender_contact")
+REQUIRED_SENDER_KEYS = ("sender_name", "sender_address", "sender_contact")
 SENDER_KEY_LABELS = {
     "sender_name": "送信者名",
     "sender_company": "会社名",
@@ -434,10 +442,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 "href": "/setup",
             }
         hint: dict[str, str] | None = None
-        if path == "/settings" and not all(
-            settings_mod.get(conn, k)
-            for k in ("sender_company", "sender_name", "sender_address", "sender_contact")
-        ):
+        if path == "/settings" and not all(settings_mod.get(conn, k) for k in REQUIRED_SENDER_KEYS):
             hint = AI_HINTS["settings-sender"]
         elif path == "/leads" and not conn.execute("SELECT 1 FROM leads LIMIT 1").fetchone():
             hint = AI_HINTS["leads-empty"]
@@ -824,6 +829,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             sched_logs=sched.logs(conn),
             sched_busy=scheduler.JOB_LABELS.get(sched.busy, ""),
             auto_update=settings_mod.get(conn, "auto_update") == "1",
+            draft_missing=readiness.draft_blockers(conn, paths.strategy),
             proposal=(prop := proposals.pending(conn)),
             proposal_diff=proposals.diff(paths.profile, prop) if prop else [],
             msg=msg,
@@ -1166,6 +1172,11 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 return flash_redirect(back, error=_error_text(e))
             sep = "&" if "?" in back else "?"
             return RedirectResponse(f"{back}{sep}ai=open", status_code=303)
+        if task == "draft" and (missing := readiness.draft_blockers(conn, paths.strategy)):
+            return flash_redirect(
+                back,
+                error="文面を作る前に、次を入れてください: " + " / ".join(m.text for m in missing),
+            )
         try:
             run_id = runner.start(settings_mod.get(conn, "ai_tool"), task, screen, question)
         except SalesAIError as e:
@@ -1395,7 +1406,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             for key in FORM_SETTING_KEYS:
                 if key in form:
                     value = str(form[key])
-                    if key in SENDER_KEYS and not value.strip():
+                    if key in REQUIRED_SENDER_KEYS and not value.strip():
                         return flash_redirect(
                             back, error=f"{SENDER_KEY_LABELS[key]}を入力してください"
                         )
@@ -1698,7 +1709,9 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             old_ids={o.id for o in outdated if o.old_version},
             no_intro_ids={o.id for o in outdated if o.no_intro},
             no_grounds_ids={o.id for o in outdated if o.no_grounds},
-            intro_ready=bool(cfg.sender.company.strip() and cfg.sender.name.strip()),
+            intro_ready=bool(cfg.sender.name.strip()),
+            draft_missing=readiness.draft_blockers(conn, paths.strategy),
+            ai_running=runner.running,
             edits=edits if current and edits else None,
             only_auto=only_auto,
             auto_sent=auto_sent,
@@ -1711,6 +1724,28 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         )
         response.status_code = status_code
         return response
+
+    @app.post("/drafts/redo_selected")
+    async def drafts_redo_selected(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        """承認待ちの一覧で選んだ文面（すべて選ぶ、も）の作り直しを、まとめて頼む。"""
+        form = await request.form()
+        ids = [int(str(v)) for v in form.getlist("ids") if str(v).isdigit()]
+        if not ids:
+            return flash_redirect("/queue", error="作り直す文面を選んでください")
+        res = drafts.redo_selected(conn, ids, str(form.get("comment") or ""))
+        notes = []
+        if res.edited:
+            notes.append(f"人が直した {len(res.edited)} 件は、直したところを残すため作り直しません")
+        if res.other:
+            notes.append(f"承認待ちでない {len(res.other)} 件は、そのままです")
+        if not res.asked:
+            return flash_redirect("/queue", error="。".join(notes) or "作り直せる文面がありません")
+        return flash_redirect(
+            "/queue?status=redo_requested",
+            msg=REDO_ASKED.format(n=len(res.asked)) + "".join(f"。{n}" for n in notes),
+        )
 
     @app.post("/drafts/redo_outdated")
     def drafts_redo_outdated(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
@@ -1762,9 +1797,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 back = f"/queue?status={status}"
             elif action == "redo":
                 drafts.request_redo(conn, draft_id, str(form.get("comment") or ""))
-                msg = (
-                    "再作成を依頼しました。AI に「再作成依頼の下書きを書き直して」と伝えてください"
-                )
+                msg = REDO_ASKED.format(n=1)
                 back = f"/queue?status={status}"
             else:
                 return Response(status_code=404)
@@ -2281,6 +2314,69 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         )
 
     # ---- 設定 --------------------------------------------------------------------------
+
+    # ---- 最初からやり直す（リセット。人だけが行う。AI 用のコマンドはない）--------------------
+
+    def _reset_busy() -> str:
+        if runner.running:
+            return "AI の作業"
+        return scheduler.JOB_LABELS.get(sched.busy, "")
+
+    @app.get("/settings/reset", response_class=HTMLResponse)
+    def reset_page(
+        request: Request,
+        msg: str = "",
+        error: str = "",
+        conn: sqlite3.Connection = Depends(get_conn),
+    ) -> Response:
+        return render(
+            request,
+            "reset.html",
+            conn,
+            p=reset_mod.preview(conn, paths),
+            backups=reset_mod.list_backups(paths),
+            word=reset_mod.CONFIRM_WORD,
+            preselect=request.query_params.getlist("scope"),
+            busy=_reset_busy(),
+            msg=msg,
+            error=error,
+        )
+
+    @app.post("/settings/reset")
+    async def reset_run(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        form = await request.form()
+        if busy := _reset_busy():
+            return flash_redirect(
+                "/settings/reset", error=f"{busy}が動いています。終わってから押してください"
+            )
+        try:
+            scopes = reset_mod.parse_scopes([str(v) for v in form.getlist("scope")])
+            reset_mod.run(conn, paths, scopes, str(form.get("confirm", "")), clock())
+        except SalesAIError as e:
+            return flash_redirect("/settings/reset", error=_error_text(e))
+        done = "・".join(reset_mod.SCOPES[s] for s in scopes if s in reset_mod.SCOPES)
+        text = f"リセットしました（{done}）。控えを取ってあります"
+        if "all" in scopes:
+            return flash_redirect("/start", text)
+        return flash_redirect("/settings/reset", text)
+
+    @app.post("/settings/reset/restore")
+    async def reset_restore(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        name = str((await request.form()).get("name", ""))
+        if busy := _reset_busy():
+            return flash_redirect(
+                "/settings/reset", error=f"{busy}が動いています。終わってから押してください"
+            )
+        try:
+            reset_mod.restore(conn, paths, name)
+        except SalesAIError as e:
+            return flash_redirect("/settings/reset", error=_error_text(e))
+        return flash_redirect(
+            "/settings/reset",
+            "控えの状態に戻しました。送信アドレスを使うときは、設定でパスワードを入れ直してください",
+        )
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}リスト{% endblock %}
 {% block main %}
-<div class="page-head"><h2>リスト</h2><a class="btn small" href="/export/sheets.xlsx" download title="Excel や Google スプレッドシートで開けるファイル">書き出す（.xlsx）</a></div>
+<div class="page-head"><h2>リスト</h2><a class="btn small" href="/export/sheets.xlsx" download title="Excel や Google スプレッドシートで開けるファイル">書き出す（.xlsx）</a>{% if counts.values()|sum %}<a class="btn small" href="/settings/reset?scope=leads" title="控えを取ってから、送っていないリストと下書きを消します（送った相手と停止リストは残ります）">リストを消す…</a>{% endif %}</div>
 {% set back_url = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
 <nav class="tabs">
   <a href="/leads?sort={{ sort }}" class="{{ 'on' if not eligibility }}">すべて<span class="count">{{ counts.values()|sum }}</span></a>

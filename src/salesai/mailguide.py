@@ -73,8 +73,10 @@ def self_intro(company: str, name: str) -> str:
     company, name = company.strip(), name.strip()
     if company and name:
         return f"名乗り: 「{company}の{name}と申します。」と書く。"
+    if name:
+        return f"名乗り: 「{name}と申します。」と書く（会社名は設定されていないので書かない）。"
     return (
-        "名乗り: 送信者の会社名・名前がまだ設定されていない。名前は書かず、"
+        "名乗り: 送信者の名前がまだ設定されていない。名前は書かず、"
         "「初めてご連絡いたします。」のあとに、何をしている者かだけを1文で書く"
         "（「〜のお手伝いをしております。」）。仮の名前や「〜担当」のような名乗りを作らない"
         "（送るときは、末尾に送信者情報が必ず付く）。"
@@ -87,8 +89,9 @@ def _squash(text: str) -> str:
 
 
 def has_intro(body: str, company: str, name: str) -> bool:
-    """本文に名乗り（「〇〇の△△」）があるか。空白と全角・半角の違いは見ない。"""
-    return _squash(f"{company}の{name}") in _squash(body)
+    """本文に名乗り（「〇〇の△△」。会社名がなければ「△△」）があるか。空白と全角・半角の違いは見ない。"""
+    intro = f"{company}の{name}" if company.strip() else name
+    return _squash(intro) in _squash(body)
 
 
 SUBJECT_SOFT_MAX = 30
