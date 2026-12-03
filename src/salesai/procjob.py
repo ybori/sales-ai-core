@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import contextlib
+import locale
 import os
 import signal
 import subprocess
@@ -46,12 +47,23 @@ def kill_tree(proc: subprocess.Popen[Any]) -> None:
         proc.kill()
 
 
+def decode_line(raw: bytes) -> str:
+    """コマンドの出力の1行を文字にする。UTF-8 で読めなければ、この PC の文字コードで読む。
+
+    Windows の PowerShell などは、日本語の文字コード（cp932）で出すことがあるため。
+    """
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode(locale.getpreferredencoding(False) or "utf-8", errors="replace")
+
+
 @dataclass
 class ProcJob:
     label: str = ""
     lines: deque[str] = field(default_factory=lambda: deque(maxlen=400))
     returncode: int | None = None
-    _proc: subprocess.Popen[str] | None = None
+    _proc: subprocess.Popen[bytes] | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     @property
@@ -78,14 +90,12 @@ class ProcJob:
             self.lines.clear()
             self.returncode = None
             try:
+                # 文字ではなくバイトで受け取り、1行ずつ読める文字コードで直す（_decode）
                 proc = subprocess.Popen(
                     argv,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
                     env=env,
                     cwd=cwd,
                     **popen_options(),
@@ -100,11 +110,11 @@ class ProcJob:
         threading.Thread(target=self._read, args=(proc,), daemon=True).start()
         return True
 
-    def _read(self, proc: subprocess.Popen[str]) -> None:
+    def _read(self, proc: subprocess.Popen[bytes]) -> None:
         if proc.stdout is None:
             return
         for line in proc.stdout:
-            self.lines.append(line.rstrip("\n"))
+            self.lines.append(decode_line(line).rstrip("\r\n"))
         self.returncode = proc.wait()
 
     def send(self, text: str) -> bool:
@@ -113,7 +123,7 @@ class ProcJob:
         if proc is None or proc.poll() is not None or proc.stdin is None:
             return False
         try:
-            proc.stdin.write(text.strip() + "\n")
+            proc.stdin.write((text.strip() + "\n").encode("utf-8"))
             proc.stdin.flush()
         except OSError:
             return False

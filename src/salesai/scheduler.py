@@ -139,6 +139,8 @@ def run_auto_update(home: Path) -> str:
         res = subprocess.run(
             [sys.executable, str(script)],
             cwd=home,
+            # Windows では、子の Python の出力が既定で cp932 になる。UTF-8 にそろえる
+            env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -152,8 +154,17 @@ def run_auto_update(home: Path) -> str:
         with contextlib.suppress(json.JSONDecodeError):
             data = json.loads(line)
             if isinstance(data, dict):
-                return str(data.get("message", ""))
-    return "自動更新の結果を読めませんでした"
+                return readable(str(data.get("message", "")))
+    return UNREADABLE_UPDATE
+
+
+#: 結果の文が読めなかったとき（文字化けしていたときも）
+UNREADABLE_UPDATE = "自動更新の結果を読めませんでした"
+
+
+def readable(text: str) -> str:
+    """文字化けした文（読めない文字が混じる）は、画面に出さずに決まった文にする。"""
+    return UNREADABLE_UPDATE if "\ufffd" in text else text
 
 
 class Scheduler:
@@ -206,7 +217,12 @@ class Scheduler:
             raw = self._raw(conn, f"sched_log_{job}")
             with contextlib.suppress(json.JSONDecodeError):
                 if raw:
-                    out[job] = json.loads(raw)
+                    log = json.loads(raw)
+                    if isinstance(log, dict):
+                        # 前の版で文字化けしたまま残った記録も、画面には出さない
+                        out[job] = {
+                            k: readable(v) if isinstance(v, str) else v for k, v in log.items()
+                        }
         return out
 
     def _local_now(self, conn: sqlite3.Connection) -> datetime:

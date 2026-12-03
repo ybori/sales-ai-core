@@ -45,8 +45,9 @@ FIELDS: tuple[Field, ...] = (
           "名前・内容・価格・強みを1行に1つ。文面で案内するサービスです"),
     Field("results", "使える実績", "messaging.md", "使える実績", "items",
           "文面に使ってよい実績を1行に1つ。書いた実績だけを使い、書いていない成果は書きません"),
-    Field("categories", "区分", "targeting.md", "区分", "items",
-          "リストを分ける区分を「名前: 表示名」の形で1行に1つ（名前は英小文字・数字・_）"),
+    Field("categories", "区分", "targeting.md", "区分", "categories",
+          "リストを分ける呼び名を1行に1つ（例：地域の工務店、リフォーム会社）。"
+          "AI はこの区分ごとに相手を探し、リストでは区分で絞り込めます"),
     Field("regions", "地域（都道府県）", "targeting.md", "地域", "regions",
           "選ぶと、所在地を確かめられた相手だけを集めます。選ばなければ全国"),
     Field("want", "優先する条件", "targeting.md", "優先条件", "items",
@@ -138,8 +139,58 @@ def with_items(body: str, items: list[str]) -> str:
     return f"{intro}\n\n{bullets}" if intro else bullets
 
 
+def category_rows(labels: list[str], current: dict[str, str]) -> list[tuple[str, str]]:
+    """画面で書いた呼び名に、内部の名前（英字）を付ける。
+
+    今ある区分と同じ呼び名なら、その名前を残す（登録済みのリードの区分が変わらないように）。
+    一部だけ書き換えたときは、書き換えた行が、消えた区分の名前を上から順に引き継ぐ
+    （呼び名を直しただけとみなす）。全部を書き換えたときは、新しい区分として c1・c2… を付ける。
+    「名前: 呼び名」と書いた行は、その名前を使う。
+    """
+    by_label = {v: k for k, v in current.items()}
+    rows: list[tuple[str | None, str]] = []
+    for label in dict.fromkeys(labels):
+        name, sep, rest = label.partition(":")
+        if not sep:
+            name, sep, rest = label.partition("：")
+        if sep and re.fullmatch(r"[a-z][a-z0-9_]{0,30}", name.strip()) and rest.strip():
+            rows.append((name.strip(), rest.strip()))
+        else:
+            rows.append((by_label.get(label), label))
+    used = {k for k, _ in rows if k}
+    edited = any(k in current for k, _ in rows if k)
+    spare = [k for k in current if k not in used and k != "unset"] if edited else []
+    out: list[tuple[str, str]] = []
+    n = 0
+    for slug, label in rows:
+        if slug is None and spare:
+            slug = spare.pop(0)
+        if slug is None:
+            n += 1
+            while f"c{n}" in used:
+                n += 1
+            slug = f"c{n}"
+        used.add(slug)
+        out.append((slug, label))
+    return out
+
+
+def categories_are_example(strategy_dir: Path, example_dir: Path) -> bool:
+    """区分が、見本（profile.example）のままか。"""
+    try:
+        mine = strategy.parse_categories(
+            (strategy_dir / "targeting.md").read_text(encoding="utf-8")
+        )
+        example = strategy.parse_categories(
+            (example_dir / "targeting.md").read_text(encoding="utf-8")
+        )
+    except OSError:
+        return False
+    return bool(mine) and mine == example
+
+
 def is_blank(kind: str, value: object) -> bool:
-    if kind in ("items",):
+    if kind in ("items", "categories"):
         assert isinstance(value, list)  # noqa: S101
         return not value or all(_PLACEHOLDER.match(v) for v in value)
     if kind == "text":
@@ -157,6 +208,9 @@ def read(strategy_dir: Path) -> dict[str, object]:
             out[f.key] = body.strip()
         elif f.kind == "items":
             out[f.key] = items_of(re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL))
+        elif f.kind == "categories":
+            # 画面には呼び名だけを出す（内部の英字の名前は見せない）
+            out[f.key] = list(strategy.parse_categories(texts[f.file]).values())
         elif f.kind == "regions":
             out[f.key] = list(strategy.parse_regions(texts[f.file]))
         elif f.kind == "limits":
@@ -214,6 +268,14 @@ def apply(strategy_dir: Path, form: dict[str, str | list[str]]) -> dict[str, str
             if f.key == "references" and not items:
                 items = [NO_REFERENCES]  # 見出しは空にできないので、未定と書いておく
             texts[f.file] = set_section(texts[f.file], f.heading, with_items(current or "", items))
+        elif f.kind == "categories":
+            labels = [ln.strip().lstrip("-・*").strip() for ln in str(raw or "").splitlines()]
+            existing = strategy.parse_categories(texts[f.file])
+            rows = category_rows([x for x in labels if x], existing)
+            body = get_section(texts[f.file], f.heading) or ""
+            texts[f.file] = set_section(
+                texts[f.file], f.heading, with_items(body, [f"{k}: {v}" for k, v in rows])
+            )
         elif f.kind == "instagram":
             rule = str(raw or "")
             if not rule and get_section(texts[f.file], f.heading) is None:

@@ -18,11 +18,12 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% for f in fields %}
   <div class="panel">
-    <h3>{{ f.label }} {% if f.label in blanks %}<span class="tag warn">未入力</span>{% endif %}</h3>
+    <h3>{{ f.label }} {% if f.label in blanks %}<span class="tag warn">未入力</span>{% elif f.key == 'categories' and categories_example %}<span class="tag warn">見本のまま</span>{% endif %}</h3>
     <p class="hint">{{ f.help }}</p>
+    {% if f.key == 'categories' and categories_example %}<p class="notice" role="note"><span>いまの区分は、見本（スクールや講座の運営者向け）のままです。あなたが狙う相手の呼び名に書き換えてください。</span></p>{% endif %}
     {% if f.kind == 'text' %}
       <textarea name="{{ f.key }}" rows="3" style="width:100%">{{ values[f.key] if not values[f.key].startswith('（ここに') }}</textarea>
-    {% elif f.kind == 'items' %}
+    {% elif f.kind in ('items', 'categories') %}
       <textarea name="{{ f.key }}" rows="{{ [values[f.key]|length + 1, 3]|max }}" style="width:100%">{% for v in values[f.key] if not v.startswith('（ここに') %}{{ v }}
 {% endfor %}</textarea>
     {% elif f.kind == 'regions' %}

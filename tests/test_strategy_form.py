@@ -16,7 +16,7 @@ def _form(values: dict[str, object]) -> dict[str, object]:
     out: dict[str, object] = {"csrf_token": "t"}
     for f in strategy_form.FIELDS:
         v = values[f.key]
-        if f.kind == "items":
+        if f.kind in ("items", "categories"):
             out[f.key] = "\n".join(str(x) for x in v)  # type: ignore[attr-defined]
         elif f.kind == "limits":
             out["limits_subject"] = str(v["subject"])  # type: ignore[index]
@@ -32,7 +32,9 @@ def test_reads_example_and_reports_blanks(home: Paths, conn: sqlite3.Connection)
     values = strategy_form.read(home.strategy)
     assert values["regions"] == [] and values["cap"] == 150
     assert values["limits"] == {"subject": 40, "body": 500}
-    assert "school: スクール・養成講座の運営者" in values["categories"]  # type: ignore[operator]
+    # 区分は呼び名だけを見せる（内部の英字の名前は見せない）
+    assert "スクール・養成講座の運営者" in values["categories"]  # type: ignore[operator]
+    assert not any(":" in str(c) for c in values["categories"])  # type: ignore[attr-defined]
     blanks = strategy_form.blanks(values)
     assert {"自社の事業内容", "提供サービス", "使える実績"} <= set(blanks)
 
@@ -87,7 +89,7 @@ def test_invalid_input_changes_nothing(home: Paths, conn: sqlite3.Connection) ->
     before = strategy.current_version(conn)
     original = (home.strategy / "targeting.md").read_text("utf-8")
     values = strategy_form.read(home.strategy)
-    values["categories"] = ["日本語の名前: だめ"]
+    values["limits"] = {"subject": "長い", "body": 400}
     r = client.post("/strategy", data=_form(values), follow_redirects=False)  # type: ignore[arg-type]
     assert "error=" in r.headers["location"]
     assert (home.strategy / "targeting.md").read_text("utf-8") == original
@@ -139,3 +141,42 @@ def test_instagram_and_search_settings_from_the_screen(
     saved = path.read_text("utf-8")
     assert "- Instagram: 必須（Instagram がある相手だけ）" in saved
     assert "## 探す場所\n- スクール検索サイトの掲載一覧" in saved
+
+
+def test_categories_are_written_by_name_only(home: Paths, conn: sqlite3.Connection) -> None:
+    """区分は日本語の呼び名だけで書ける。内部の名前は、今ある区分なら残し、新しければ付ける。"""
+    client = TestClient(create_app(home, token="t"))
+    page = client.get("/strategy").text
+    assert "見本のまま" in page and "school:" not in page
+    values = strategy_form.read(home.strategy)
+    values["categories"] = ["地域の工務店", "リフォーム会社"]
+    r = client.post("/strategy", data=_form(values), follow_redirects=False)  # type: ignore[arg-type]
+    assert "msg=" in r.headers["location"]
+    assert strategy.categories(home.strategy) == {
+        "c1": "地域の工務店",
+        "c2": "リフォーム会社",
+        "unset": "未分類",
+    }
+    assert "見本のまま" not in client.get("/strategy").text
+    # 1つだけ呼び名を直すと、その区分の内部の名前は変わらない（登録済みのリードはそのまま）
+    values["categories"] = ["地域の工務店", "リフォーム・リノベーション会社", "設計事務所"]
+    client.post("/strategy", data=_form(values))  # type: ignore[arg-type]
+    assert strategy.categories(home.strategy) == {
+        "c1": "地域の工務店",
+        "c2": "リフォーム・リノベーション会社",
+        "c3": "設計事務所",
+        "unset": "未分類",
+    }
+
+
+def test_category_rows_keep_names() -> None:
+    current = {"builder": "地域の工務店", "reform": "リフォーム会社"}
+    assert strategy_form.category_rows(["リフォーム会社", "地域の工務店"], current) == [
+        ("reform", "リフォーム会社"),
+        ("builder", "地域の工務店"),
+    ]
+    assert strategy_form.category_rows(["builder: 工務店", "外構"], current) == [
+        ("builder", "工務店"),
+        ("reform", "外構"),
+    ]
+    assert strategy_form.category_rows(["A", "A", "B"], {}) == [("c1", "A"), ("c2", "B")]
