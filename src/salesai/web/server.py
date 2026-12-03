@@ -59,6 +59,7 @@ from salesai import (
     workspace,
 )
 from salesai import accounts as accounts_mod
+from salesai import reset as reset_mod
 from salesai import routine as routine_mod
 from salesai import settings as settings_mod
 from salesai.clock import Clock, iso, system_clock
@@ -2281,6 +2282,68 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         )
 
     # ---- 設定 --------------------------------------------------------------------------
+
+    # ---- 最初からやり直す（リセット。人だけが行う。AI 用のコマンドはない）--------------------
+
+    def _reset_busy() -> str:
+        if runner.running:
+            return "AI の作業"
+        return scheduler.JOB_LABELS.get(sched.busy, "")
+
+    @app.get("/settings/reset", response_class=HTMLResponse)
+    def reset_page(
+        request: Request,
+        msg: str = "",
+        error: str = "",
+        conn: sqlite3.Connection = Depends(get_conn),
+    ) -> Response:
+        return render(
+            request,
+            "reset.html",
+            conn,
+            p=reset_mod.preview(conn, paths),
+            backups=reset_mod.list_backups(paths),
+            word=reset_mod.CONFIRM_WORD,
+            busy=_reset_busy(),
+            msg=msg,
+            error=error,
+        )
+
+    @app.post("/settings/reset")
+    async def reset_run(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        form = await request.form()
+        if busy := _reset_busy():
+            return flash_redirect(
+                "/settings/reset", error=f"{busy}が動いています。終わってから押してください"
+            )
+        try:
+            scopes = reset_mod.parse_scopes([str(v) for v in form.getlist("scope")])
+            reset_mod.run(conn, paths, scopes, str(form.get("confirm", "")), clock())
+        except SalesAIError as e:
+            return flash_redirect("/settings/reset", error=_error_text(e))
+        done = "・".join(reset_mod.SCOPES[s] for s in scopes if s in reset_mod.SCOPES)
+        text = f"リセットしました（{done}）。控えを取ってあります"
+        if "all" in scopes:
+            return flash_redirect("/start", text)
+        return flash_redirect("/settings/reset", text)
+
+    @app.post("/settings/reset/restore")
+    async def reset_restore(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        name = str((await request.form()).get("name", ""))
+        if busy := _reset_busy():
+            return flash_redirect(
+                "/settings/reset", error=f"{busy}が動いています。終わってから押してください"
+            )
+        try:
+            reset_mod.restore(conn, paths, name)
+        except SalesAIError as e:
+            return flash_redirect("/settings/reset", error=_error_text(e))
+        return flash_redirect(
+            "/settings/reset",
+            "控えの状態に戻しました。送信アドレスを使うときは、設定でパスワードを入れ直してください",
+        )
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(

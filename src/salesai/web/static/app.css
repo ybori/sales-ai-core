@@ -611,3 +611,10 @@ td > form.cell-row button { flex: none; }
 /* 送信アドレスの行の操作は、幅によらず縦に並べる */
 .account-actions { align-items: stretch; }
 .account-actions form, .account-actions button { width: 100%; }
+
+/* 最初からやり直す */
+.reset-scopes { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 10px; }
+.reset-scopes .hint { margin: 2px 0 0 26px; }
+.backup-list { list-style: none; padding: 0; margin: 0; }
+.backup-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
+.backup-list form { margin: 0; }

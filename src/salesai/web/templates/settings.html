@@ -151,5 +151,8 @@
   <h3>その他</h3>
   <p class="hint">不具合を報告するときの診断ファイルを書き出します。宛先・本文・パスワードは含まれません。</p>
   <form method="post" action="/settings/export" class="actions"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">診断ファイルを書き出す</button></form>
+  <h3 class="section-title" id="reset">最初からやり直す</h3>
+  <p class="hint">営業の設定・送信の設定・リストを、範囲を選んで消せます。消す前に控えを取るので、あとから戻せます。停止リストと送信の記録は消しません。</p>
+  <p class="actions"><a class="btn" href="/settings/reset">最初からやり直す…</a></p>
 </div>
 {% endblock %}
