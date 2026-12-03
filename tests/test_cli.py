@@ -10,7 +10,7 @@ import pytest
 
 from salesai import cli, db
 from salesai.paths import Paths
-from tests.conftest import UNCHECKED
+from tests.conftest import NOT_EXCLUDED, UNCHECKED
 
 
 def run(
@@ -94,10 +94,12 @@ def test_lead_add_and_list_via_json(
             "email_source_url": "https://a.example.jp/contact",
             "industry": "製造業",
             "priority_checks": UNCHECKED,
+            "exclusion_checks": NOT_EXCLUDED,
         },
         {
             "company": "株式会社B",
             "priority_checks": UNCHECKED,
+            "exclusion_checks": NOT_EXCLUDED,
             "url": "https://b.example.jp",
             "source_url": "https://b.example.jp",
             "no_solicit_text": "営業目的のご連絡はご遠慮ください",
@@ -126,6 +128,7 @@ def test_invalid_input_saves_nothing(home: Paths, capsys: pytest.CaptureFixture[
                 "url": "https://a.example.jp",
                 "source_url": "https://a.jp",
                 "priority_checks": UNCHECKED,
+                "exclusion_checks": NOT_EXCLUDED,
             },
             {"company": "", "url": "x"},
         ]
@@ -159,6 +162,7 @@ def test_draft_put_list_and_send_dry_run(
                 "email_source_url": "https://a.example.jp/contact",
                 "memo": "2026年に新しい工場を開設（https://a.example.jp/news/）",
                 "priority_checks": UNCHECKED,
+                "exclusion_checks": NOT_EXCLUDED,
             }
         ),
     )
@@ -406,6 +410,7 @@ def test_lead_add_requires_region_when_profile_limits_it(
         "url": "https://a.example.jp",
         "source_url": "https://a.example.jp/",
         "priority_checks": UNCHECKED,
+        "exclusion_checks": NOT_EXCLUDED,
     }
     code, out = run(capsys, "lead", "add", "--data", json.dumps(base))
     assert code == 2 and "region" in out["error"]["details"][0]["error"]["hint"]

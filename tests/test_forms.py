@@ -17,7 +17,7 @@ import pytest
 
 from salesai import accounts, drafts, formfill, formmap, leads, rules, sender, settings, strategy
 from salesai.errors import NotFoundError, StateError, ValidationError
-from tests.conftest import UNCHECKED, FakeClock, set_sender
+from tests.conftest import NOT_EXCLUDED, UNCHECKED, FakeClock, set_sender
 from tests.support.forms import PAGES, LocalForms
 
 LIMITS = strategy.Limits(40, 500)
@@ -358,6 +358,7 @@ def test_cli_form_map_put(home: Any, capsys: pytest.CaptureFixture[str]) -> None
                         "form_url": "https://f.example.jp/contact",
                         "business": "ジム",
                         "priority_checks": UNCHECKED,
+                        "exclusion_checks": NOT_EXCLUDED,
                     }
                 ),
             ]

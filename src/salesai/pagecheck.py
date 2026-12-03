@@ -161,7 +161,7 @@ def latest_date(text: str, today: date) -> str | None:
     規約の制定日も、サイトの更新の日ではないので数えない。
     """
     found = []
-    flat = unicodedata.normalize("NFKC", text)
+    flat = western_years(text)
     for hit in _DATE_RE.finditer(flat):
         if _NOT_UPDATE_BEFORE_RE.search(flat[max(0, hit.start() - 16) : hit.start()]):
             continue
@@ -174,6 +174,115 @@ def latest_date(text: str, today: date) -> str | None:
         if day < today:
             found.append(day)
     return max(found).isoformat() if found else None
+
+
+# ---- 事実と証拠の照合（lead add / lead update） ---------------------------------------
+#
+# AI が調査メモや優先条件の記録に書いた事実が、書かれたページに本当にあるかを確かめる。
+# 日付は「年と月」が同じものがページにあるか（更新の日として使うときは、設立日などを除く）。
+# 日付のない事実は、その事実の言葉の切れ端がページにどれだけあるかで見る（言い換えは許す）。
+
+_YM_RE = re.compile(r"((?:19|20)\d\d)\s*[./\-年]\s*(1[0-2]|0?[1-9])(?!\d)")
+#: 「最新は〜」「〜以降ない」のように、それより新しい日付がないことを言う言葉
+_NEWEST_RE = re.compile(r"最新|最後|以降|止ま|途絶")
+#: 日付のない事実は、言葉のこの割合（かつ2つ以上）がページにあれば、載っているとみなす
+CLAIM_SHARE = 0.4
+_ERA_RE = re.compile(r"(令和|平成|昭和)\s*(元|\d{1,2})\s*年")
+_ERA_START = {"令和": 2018, "平成": 1988, "昭和": 1925}
+#: 事実の中身でない、ページのことを言う言葉（照合しない）
+_META_WORDS = "ページ サイト トップ 一覧 記載 最新 更新 日付 情報 内容 写真 画像 案内"
+#: 「最新は〜」と言う日付より、これだけ（月）新しい日付がページにあれば、食い違いとみなす
+NEWER_MONTHS = 3
+#: 事実の言葉（漢字・カタカナ・英数字の2文字以上の続き）
+_TOKEN_RE = re.compile(r"[一-龥々]{2,}|[ァ-ヶー]{2,}|[A-Za-z0-9]{2,}")
+
+
+def western_years(text: str) -> str:
+    """和暦の年（令和4年など）を、西暦の年（2022年）に書き換える。"""
+
+    def year(m: re.Match[str]) -> str:
+        n = 1 if m.group(2) == "元" else int(m.group(2))
+        return f"{_ERA_START[m.group(1)] + n}年"
+
+    return _ERA_RE.sub(year, unicodedata.normalize("NFKC", text))
+
+
+def _token_found(token: str, page: str) -> bool:
+    """言葉がページにあるか。漢字の長い言葉は、半分以上の2文字がページにあればよい（言い換え）。"""
+    if token in page:
+        return True
+    if len(token) < 4 or not re.fullmatch(r"[一-龥々]+", token):
+        return False
+    pairs = {token[i : i + 2] for i in range(len(token) - 1)}
+    return sum(p in page for p in pairs) * 2 >= len(pairs)
+
+
+def fact_found(claim: str, page: str, ignore: str = "") -> bool:
+    """日付のない事実が、ページに載っているとみなせるか。"""
+    from salesai.textcheck import GENERIC_WORDS
+
+    skip = (
+        set(GENERIC_WORDS.split())
+        | set(_META_WORDS.split())
+        | set(_TOKEN_RE.findall(unicodedata.normalize("NFKC", ignore)))
+    )
+    tokens = [w for w in dict.fromkeys(_TOKEN_RE.findall(western_years(claim))) if w not in skip]
+    if not tokens:
+        return True
+    flat = re.sub(r"\s+", "", western_years(page))
+    found = sum(_token_found(w, flat) for w in tokens)
+    return found >= (1 if len(tokens) <= 3 else 2) and found >= len(tokens) * CLAIM_SHARE
+
+
+ReadPage = Callable[[str], str]
+
+
+def read_page(url: str) -> str:
+    """照合のためにページを読み、読める文字にして返す。失敗したら OSError など。"""
+    return page_text(fetch(url))[0]
+
+
+def _months(text: str, updates_only: bool) -> list[tuple[int, int]]:
+    flat = western_years(text)
+    out = []
+    for hit in _YM_RE.finditer(flat):
+        if updates_only and (
+            _NOT_UPDATE_BEFORE_RE.search(flat[max(0, hit.start() - 16) : hit.start()])
+            or _NOT_UPDATE_AFTER_RE.match(re.sub(r"^[./\-]?\d{1,2}", "", flat[hit.end() :])[:12])
+        ):
+            continue
+        out.append((int(hit.group(1)), int(hit.group(2))))
+    return out
+
+
+def confirm_claim(
+    url: str,
+    claim: str,
+    *,
+    ignore: str = "",
+    updates_only: bool = False,
+    reader: ReadPage | None = None,
+) -> str:
+    """事実がページに載っているか。"ok"・"missing"（載っていない）・"unreadable"（読めない）。
+
+    ignore は、どのページにも載っている言葉（会社名など）。それだけ合っても載っているとみなさない。
+    updates_only は、日付を更新の日として確かめるとき（設立日・規約の日付・未来の日付は数えない）。
+    """
+    try:
+        page = (reader or read_page)(url)
+    except (OSError, urllib.error.URLError, ValueError, http.client.HTTPException):
+        return "unreadable"
+    claimed = _months(claim, False)
+    if claimed:
+        on_page = set(_months(page, updates_only))
+        if not set(claimed) <= on_page:
+            return "missing"
+        today = date.today()
+        y, m = max(claimed)
+        limit = divmod(y * 12 + m - 1 + NEWER_MONTHS, 12)
+        newer = [d for d in on_page if (limit[0], limit[1] + 1) <= d <= (today.year, today.month)]
+        return "missing" if _NEWEST_RE.search(claim) and newer else "ok"
+    return "ok" if fact_found(claim, page, ignore) else "missing"
 
 
 _SNS_HOSTS = {

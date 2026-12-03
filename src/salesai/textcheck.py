@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 #: 「営業お断り」の表記として扱う語句。AI が見落としても、渡された文言からスクリプトが検出する
 NO_SOLICIT_PATTERNS = (
@@ -46,3 +47,24 @@ def detect_no_solicit(*texts: str) -> str | None:
 
 
 __all__ = ["NO_SOLICIT_PATTERNS", "detect_no_solicit"]
+
+
+#: どの会社の文にも出てくる言葉（その会社だけの事実に触れたことにしない）
+GENERIC_WORDS = (
+    "施工事例 施工実績 施工例 お知らせ ホームページ 公式サイト 新築 リフォーム リノベーション"
+    " 注文住宅 サービス ブログ ニュース 公開 掲載 紹介 確認 開始 を掲載 を公開 を紹介 されている"
+)
+
+
+def grams(text: str) -> set[str]:
+    """言い回しの重なりを見るための、短い切れ端（漢字・カタカナの3文字か、続いた4文字）。"""
+    flat = re.sub(r"[\s、。，．・（）()「」『』]+", "", unicodedata.normalize("NFKC", text))
+    words = re.findall(r"[一-龥ァ-ヶーA-Za-z]{3,}", flat)
+    found = {w[i : i + 3] for w in words for i in range(len(w) - 2)}
+    runs = {flat[i : i + 4] for i in range(len(flat) - 3)}
+    return found | {r for r in runs if re.search(r"[一-龥ァ-ヶA-Za-z]{2}", r)}
+
+
+def generic_grams(*texts: str) -> set[str]:
+    """どの会社にも出てくる言葉と、渡した文（会社名など）の切れ端。"""
+    return set().union(*(grams(w) for w in (*GENERIC_WORDS.split(), *texts)))

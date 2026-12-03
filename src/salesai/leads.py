@@ -15,7 +15,7 @@ from salesai import rules
 from salesai.clock import iso, system_clock
 from salesai.db import audit
 from salesai.errors import NotFoundError, ValidationError
-from salesai.textcheck import detect_no_solicit
+from salesai.textcheck import detect_no_solicit, generic_grams, grams
 
 ELIGIBILITY = ("ok", "no_solicit", "captcha", "no_contact", "excluded")
 
@@ -407,6 +407,130 @@ def verify_email(lead: LeadInput) -> LeadInput:
             hint=result.reason,
         )
     return lead
+
+
+_MEMO_PART_RE = re.compile(r"(.*?)[（(]?\s*(https?://[^\s）)]+)\s*[）)]?", re.DOTALL)
+
+
+def memo_facts(memo: str) -> list[tuple[str, str]]:
+    """調査メモを、事実とそのページの組に分ける（URL の前に書いた文が、その URL の事実）。"""
+    out = []
+    for text, url in _MEMO_PART_RE.findall(memo or ""):
+        fact = text.strip(" 　。、,.\n")
+        if fact:
+            out.append((fact, url.rstrip("。、,.")))
+    return out
+
+
+def verify_claims(
+    company: str, memo: str | None, checks: list[dict[str, Any]] | None
+) -> tuple[list[dict[str, Any]] | None, list[str]]:
+    """メモの事実と、優先条件の証拠が、書かれたページに載っているかを確かめる。
+
+    - メモ：読めたページに、事実が1つも載っていなければ登録しない（ValidationError）。
+      載っていない事実があれば、知らせる。ページが読めないときは、確かめずに通す。
+    - 優先条件：証拠がページに載っていなければ「未確認」（met を null）に戻す。
+    戻り値は、直した優先条件の記録と、知らせること。
+    """
+    from salesai import pagecheck
+
+    pages: dict[str, str] = {}
+
+    def reader(url: str) -> str:
+        if url not in pages:
+            pages[url] = pagecheck.read_page(url)
+        return pages[url]
+
+    notes: list[str] = []
+    facts = memo_facts(memo or "")
+    if facts:
+        results = [
+            (fact, url, pagecheck.confirm_claim(url, fact, ignore=company, reader=reader))
+            for fact, url in facts
+        ]
+        missing = [f"「{fact[:60]}」（{url}）" for fact, url, r in results if r == "missing"]
+        if missing and not any(r == "ok" for _, _, r in results):
+            raise ValidationError(
+                "memo_not_on_page",
+                "調査メモの事実が、書いたページに見つかりません",
+                hint="そのページに載っている言葉で事実を書き直すか、事実が載っているページの URL に"
+                "直してください（日付は、ページにある年と月のとおりに）。見つからない: "
+                + " / ".join(missing),
+            )
+        notes += [f"メモの事実がページに見つかりません: {m}" for m in missing]
+    if not checks:
+        return checks, notes
+    fixed = []
+    for c in checks:
+        if c.get("met") is not None and c.get("evidence") and c.get("url"):
+            r = pagecheck.confirm_claim(
+                str(c["url"]), str(c["evidence"]), ignore=company, updates_only=True, reader=reader
+            )
+            if r == "missing":
+                notes.append(
+                    f"優先条件「{c.get('condition')}」の証拠が、ページに見つからないため未確認にしました"
+                    "（日付は、更新の日として載っているものだけを数えます。設立日や画像の名前は数えません）"
+                )
+                c = {**c, "met": None, "evidence": f"（ページで確かめられず）{c['evidence']}"[:300]}
+        fixed.append(c)
+    return fixed, notes
+
+
+def check_lead_claims(lead: LeadInput) -> tuple[LeadInput, list[str]]:
+    """登録の前に、メモと優先条件の証拠をページで確かめる。"""
+    checks = priority_list(lead.priority_checks) if lead.priority_checks else None
+    fixed, notes = verify_claims(lead.company, lead.memo, checks)
+    if fixed is not None and fixed != checks:
+        lead = replace(lead, priority_checks=json.dumps(fixed, ensure_ascii=False))
+    return lead, notes
+
+
+def exclusion_reason(value: Any, conditions: tuple[str, ...]) -> str | None:
+    """除外の条件を確かめた記録を調べ、当てはまる条件があればその理由を返す。
+
+    条件ごとの記録（当てはまる true・当てはまらない false・未確認 null）が必須。
+    当てはまるときは、確かめた事実とページが要る。
+    """
+    if not conditions:
+        return None
+    rows = value if isinstance(value, list) else None
+    if rows is None or not all(isinstance(c, dict) for c in rows):
+        rows = []
+    checks = {str(c.get("condition") or "").strip(): c for c in rows}
+    missing = [c for c in conditions if c not in checks]
+    bad = [
+        c
+        for c in conditions
+        if c in checks
+        and (
+            checks[c].get("met") not in (True, False, None)
+            or (
+                checks[c].get("met") is True
+                and (
+                    not checks[c].get("evidence") or not _valid_url(str(checks[c].get("url") or ""))
+                )
+            )
+        )
+    ]
+    if missing or bad:
+        raise ValidationError(
+            "exclusion_checks_required",
+            "除外の条件を確かめた記録が足りません",
+            hint='exclusion_checks に [{"condition": "条件", "met": true/false/null}] の形で、'
+            "targeting.md の「## 足切り」「## 除外条件」の次の条件を1つずつ、書かれたとおりの言葉で"
+            "入れてください。当てはまる（true）ときは evidence（確かめた事実）と"
+            " url（ページ）も書きます。"
+            + (f"足りない: {' / '.join(missing)}。" if missing else "")
+            + (f"直す: {' / '.join(bad)}。" if bad else ""),
+        )
+    hit = next((c for c in conditions if checks[c].get("met") is True), None)
+    return f"除外: {hit[:60]}" if hit else None
+
+
+def counts_toward_target(lead: dict[str, Any]) -> bool:
+    """送れる数（lead today の stock）に数えるリードか（sendable_stock と同じ条件）。"""
+    score = lead.get("fit_score")
+    return lead.get("eligibility") == "ok" and (score is None or int(score) >= MIN_SEND_SCORE)
 
 
 def judge(lead: LeadInput) -> tuple[str, str]:
@@ -960,30 +1084,13 @@ def has_grounds(lead: dict[str, Any]) -> bool:
     return bool(_MEMO_URL_RE.search(memo)) and len(fact) >= _MEMO_MIN
 
 
-#: どの会社の文面にも出てくる言葉（事実に触れたことにしない）
-_GENERIC = (
-    "施工事例 施工実績 施工例 お知らせ ホームページ 公式サイト 新築 リフォーム リノベーション"
-    " 注文住宅 サービス ブログ ニュース 公開 掲載 紹介 確認 開始 を掲載 を公開 を紹介 されている"
-)
-
-
-def _grams(text: str) -> set[str]:
-    """言い回しの重なりを見るための、短い切れ端（漢字・カタカナの3文字か、続いた4文字）。"""
-    flat = re.sub(r"[\s、。，．・（）()「」『』]+", "", unicodedata.normalize("NFKC", text))
-    words = re.findall(r"[一-龥ァ-ヶーA-Za-z]{3,}", flat)
-    grams = {w[i : i + 3] for w in words for i in range(len(w) - 2)}
-    runs = {flat[i : i + 4] for i in range(len(flat) - 3)}
-    return grams | {r for r in runs if re.search(r"[一-龥ァ-ヶA-Za-z]{2}", r)}
-
-
 def uses_grounds(body: str, lead: dict[str, Any]) -> bool:
     """本文が、調査メモの事実に触れているか（会社名・業種・事業内容にもある言葉は数えない）。"""
     memo = _MEMO_URL_RE.sub(" ", str(lead.get("memo") or ""))
     common = " ".join(
         str(lead.get(k) or "") for k in ("company", "industry", "region", "business", "owner_name")
     )
-    generic = _grams(common) | set().union(*(_grams(w) for w in _GENERIC.split()))
-    return bool((_grams(memo) - generic) & _grams(body))
+    return bool((grams(memo) - generic_grams(common)) & grams(body))
 
 
 _CORP_RE = re.compile(r"株式会社|有限会社|合同会社|合資会社|合名会社|一般社団法人|[（(][株有][)）]")

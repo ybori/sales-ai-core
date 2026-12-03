@@ -13,7 +13,7 @@ import pytest
 from salesai import collect, houjin, leads, pagecheck
 from salesai.errors import SalesAIError, ValidationError
 from salesai.paths import Paths
-from tests.conftest import UNCHECKED
+from tests.conftest import NOT_EXCLUDED, UNCHECKED
 
 from .test_cli import run
 
@@ -160,6 +160,7 @@ def test_out_of_region_and_missing_instagram_are_recorded(
     ok = {
         **c,
         "priority_checks": UNCHECKED,
+        "exclusion_checks": NOT_EXCLUDED,
         "region": "東京都",
         "instagram_url": "https://www.instagram.com/c_school/",
     }

@@ -110,6 +110,12 @@ def published_pages(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(pagecheck, "fetch_public", offline)
 
+    def unreadable(url: str) -> str:
+        raise OSError("テストでは通信しない")
+
+    # メモと証拠の照合も、ページを読まない（読めないページは、確かめずに通す）
+    monkeypatch.setattr(pagecheck, "read_page", unreadable)
+
 
 class FakeClock:
     def __init__(self, start: datetime = WEEKDAY_MORNING) -> None:
@@ -178,6 +184,13 @@ def set_sender(conn: sqlite3.Connection) -> None:
     }.items():
         settings.set_value(conn, k, v)
 
+
+#: 見本の営業の設定の足切り・除外の条件（どれも当てはまらない）
+NOT_EXCLUDED = [
+    {"condition": "大手チェーン・上場企業・その子会社", "met": False},
+    {"condition": "求人サイト・まとめサイト・口コミサイトそのもの", "met": False},
+    {"condition": "個人のブログ・SNS だけで、事業のサイトがない", "met": False},
+]
 
 #: 見本の営業の設定の優先条件（どれも未確認）
 UNCHECKED = [

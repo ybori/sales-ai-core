@@ -141,6 +141,30 @@ def priorities(strategy_dir: Path) -> tuple[str, ...]:
     return parse_priorities(path.read_text(encoding="utf-8")) if path.is_file() else ()
 
 
+#: スクリプトが自分で確かめる除外の条件（営業お断り・連絡先なし・停止リスト・出典）。AI には聞かない
+_HANDLED_EXCLUSION_RE = re.compile(
+    r"お断り|ご遠慮|拒否|連絡先|メールアドレスも|フォームも|既存顧客|断られた|停止リスト|実在|出典"
+)
+
+
+def parse_exclusions(targeting_text: str) -> tuple[str, ...]:
+    """targeting.md の「## 足切り」「## 除外条件」のうち、AI が相手ごとに確かめる条件。"""
+    text = re.sub(r"<!--.*?-->", "", targeting_text, flags=re.DOTALL)
+    sections = _sections(text)
+    items = [
+        i
+        for name in ("足切り", "除外条件")
+        for i in _ITEM_RE.findall(sections.get(name, ""))
+        if not i.startswith(("（ここに", "(ここに")) and not _HANDLED_EXCLUSION_RE.search(i)
+    ]
+    return tuple(dict.fromkeys(items))
+
+
+def exclusions(strategy_dir: Path) -> tuple[str, ...]:
+    path = strategy_dir / "targeting.md"
+    return parse_exclusions(path.read_text(encoding="utf-8")) if path.is_file() else ()
+
+
 def parse_categories(targeting_text: str) -> dict[str, str]:
     """targeting.md の「## 区分」から {名前: 表示名} を取り出す（書いた順）。"""
     sec = _sections(targeting_text).get("区分", "")

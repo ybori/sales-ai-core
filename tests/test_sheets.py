@@ -11,7 +11,14 @@ import pytest
 
 from salesai import cli, drafts, leads, report, sender, sheets, strategy
 from salesai.paths import Paths
-from tests.conftest import UNCHECKED, FakeClock, add_approved_draft, add_lead, set_sender
+from tests.conftest import (
+    NOT_EXCLUDED,
+    UNCHECKED,
+    FakeClock,
+    add_approved_draft,
+    add_lead,
+    set_sender,
+)
 
 
 def test_seven_tabs_in_spec_order(conn: sqlite3.Connection, home: Paths) -> None:
@@ -134,6 +141,7 @@ def test_cli_sheet_export_feedback_and_deal(
                 "email_source_url": "https://a.example.jp/contact",
                 "category": "C",
                 "priority_checks": UNCHECKED,
+                "exclusion_checks": NOT_EXCLUDED,
             }
         ),
     )

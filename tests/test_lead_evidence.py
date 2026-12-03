@@ -13,7 +13,7 @@ import pytest
 from salesai import cli, drafts, leads, pagecheck, strategy
 from salesai.errors import ValidationError
 from salesai.paths import Paths
-from tests.conftest import UNCHECKED, add_lead
+from tests.conftest import NOT_EXCLUDED, UNCHECKED, add_lead
 
 BASE = {"company": "A", "url": "https://a.example.jp", "source_url": "https://a.example.jp"}
 COND = tuple(c["condition"] for c in UNCHECKED)
@@ -79,7 +79,13 @@ def test_every_condition_must_be_checked_and_unproven_is_not_priority() -> None:
 
 def test_cli_caps_scores_on_add_and_update(home: Paths, capsys: pytest.CaptureFixture[str]) -> None:
     run(capsys, "init")
-    item = {**BASE, "priority_checks": UNCHECKED, "fit_score": 90, "fit_reason": "業種: 40"}
+    item = {
+        **BASE,
+        "priority_checks": UNCHECKED,
+        "exclusion_checks": NOT_EXCLUDED,
+        "fit_score": 90,
+        "fit_reason": "業種: 40",
+    }
     code, out = run(capsys, "lead", "add", "--data", json.dumps(item))
     assert code == 0 and out["data"]["leads"][0]["fit_score"] == 69
     up: dict[str, Any] = {"id": 1, "fit_score": 95, "fit_reason": "x"}
@@ -182,3 +188,203 @@ def test_precheck_reads_cases_and_reports_the_newest_page() -> None:
     assert r["latest_update"] == {"date": "2025-08-01", "url": "https://a.jp/news/"}
     by_kind = {p["kind"]: p.get("latest_date") for p in r["pages"]}  # type: ignore[attr-defined]
     assert by_kind["cases"] == "2023-04-10" and by_kind["top"] == "2020-01-01"
+
+
+# ---- メモの事実と優先条件の証拠を、ページで照合する -------------------------------------
+
+PAGES = {
+    "https://a.example.jp/works/": "施工事例 2017年1月31日 キッチン改修"
+    " ビフォーアフター写真で課題と要望を紹介",
+    "https://a.example.jp/company/": "会社概要 設立 2009年6月1日 資本金300万円 豊島区で内装工事",
+    "https://a.example.jp/news/": "お知らせ 2026.06.19 新社屋完成に伴う事務所移転のお知らせ"
+    " 2024.05.02 夏季休業",
+}
+
+
+def reader(url: str) -> str:
+    if url not in PAGES:
+        raise OSError("読めない")
+    return PAGES[url]
+
+
+@pytest.mark.parametrize(
+    ("url", "claim", "updates_only", "result"),
+    [
+        ("https://a.example.jp/works/", "施工事例の最新は2017年1月31日", True, "ok"),
+        ("https://a.example.jp/works/", "施工事例の最新は2016年4月", True, "missing"),
+        ("https://a.example.jp/company/", "最新の日付は2009年6月", True, "missing"),  # 設立日
+        ("https://a.example.jp/company/", "2009年6月設立", False, "ok"),
+        (
+            "https://a.example.jp/news/",
+            "お知らせの最新は2024年5月",
+            True,
+            "missing",
+        ),  # もっと新しい
+        ("https://a.example.jp/news/", "2026年6月に新社屋完成に伴う移転を告知", False, "ok"),
+        (
+            "https://a.example.jp/works/",
+            "ビフォーアフター写真で、課題・要望を紹介している",
+            False,
+            "ok",
+        ),
+        ("https://a.example.jp/works/", "屋上緑化と太陽光発電の大規模工事を受注", False, "missing"),
+        (
+            "https://a.example.jp/works/",
+            "A の施工事例",
+            False,
+            "ok",
+        ),  # 会社名と一般の言葉は照合しない
+        ("https://a.example.jp/news/", "令和8年6月に事務所を移転", False, "ok"),  # 和暦
+        ("https://a.example.jp/works/", "浴室とトイレの改修事例", False, "missing"),
+        ("https://a.example.jp/gone/", "何か", False, "unreadable"),
+    ],
+)
+def test_claims_are_matched_on_the_page(
+    url: str, claim: str, updates_only: bool, result: str
+) -> None:
+    got = pagecheck.confirm_claim(url, claim, ignore="A", updates_only=updates_only, reader=reader)
+    assert got == result
+
+
+def test_memo_is_split_into_facts_and_pages() -> None:
+    memo = (
+        "新社屋が完成（https://a.example.jp/news/）。キッチン改修の事例 https://a.example.jp/works/"
+    )
+    assert leads.memo_facts(memo) == [
+        ("新社屋が完成", "https://a.example.jp/news/"),
+        ("キッチン改修の事例", "https://a.example.jp/works/"),
+    ]
+    assert leads.memo_facts("URL のないメモ") == []
+
+
+def test_memo_needs_at_least_one_fact_on_its_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pagecheck, "read_page", reader)
+    good = "新社屋完成に伴う事務所移転を告知（https://a.example.jp/news/）"
+    wrong = "屋上緑化と太陽光発電の工事を受注（https://a.example.jp/works/）"
+    assert leads.verify_claims("A", good, None) == (None, [])
+    _, notes = leads.verify_claims("A", good + wrong, None)
+    assert len(notes) == 1 and "屋上緑化" in notes[0]
+    with pytest.raises(ValidationError) as e:
+        leads.verify_claims("A", wrong, None)
+    assert e.value.code == "memo_not_on_page" and "屋上緑化" in (e.value.hint or "")
+    # 読めないページは、確かめずに通す
+    assert leads.verify_claims("A", "何かの事実を確認（https://a.example.jp/gone/）", None)[1] == []
+
+
+def test_priority_evidence_not_on_the_page_becomes_unchecked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(pagecheck, "read_page", reader)
+    checks = [
+        {
+            "condition": COND[0],
+            "met": True,
+            "evidence": "最新日付は2009年6月",
+            "url": "https://a.example.jp/company/",
+        },
+        {
+            "condition": COND[1],
+            "met": False,
+            "evidence": "2026年6月19日に更新",
+            "url": "https://a.example.jp/news/",
+        },
+    ]
+    fixed, notes = leads.verify_claims("A", "", checks)
+    assert fixed is not None
+    assert fixed[0]["met"] is None and fixed[0]["evidence"].startswith("（ページで確かめられず）")
+    assert fixed[1] == checks[1] and len(notes) == 1 and COND[0] in notes[0]
+
+
+def _add(capsys: pytest.CaptureFixture[str], **extra: Any) -> tuple[int, Any]:
+    item = {
+        **BASE,
+        "priority_checks": UNCHECKED,
+        "exclusion_checks": NOT_EXCLUDED,
+        "form_url": "https://a.example.jp/contact/",
+        "memo": "新社屋完成に伴う事務所移転（https://a.example.jp/news/）",
+        **extra,
+    }
+    return run(capsys, "lead", "add", "--data", json.dumps(item, ensure_ascii=False))
+
+
+def test_cli_checks_claims_on_add(
+    home: Paths, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run(capsys, "init")
+    monkeypatch.setattr(pagecheck, "read_page", reader)
+    code, out = _add(capsys, memo="屋上緑化の工事を受注（https://a.example.jp/works/）")
+    assert code != 0 and out["error"]["code"] == "claims_not_verified"
+    checks = [
+        {
+            **UNCHECKED[0],
+            "met": True,
+            "evidence": "施工日記の画像が2016年4月",
+            "url": "https://a.example.jp/works/",
+        },
+        UNCHECKED[1],
+    ]
+    code, out = _add(capsys, priority_checks=checks, fit_score=90, fit_reason="業種: 40")
+    lead = out["data"]["leads"][0]
+    assert code == 0 and lead["fit_score"] == 69 and lead["counted"] is True
+    assert "未確認にしました" in lead["notes"][0]
+    assert leads.priority_list(lead["priority_checks"])[0]["met"] is None
+    # 後から書き足すときも確かめる
+    code, out = run(
+        capsys,
+        "lead",
+        "update",
+        "--data",
+        json.dumps(
+            {"id": lead["id"], "memo": "屋上緑化（https://a.example.jp/works/）"},
+            ensure_ascii=False,
+        ),
+    )
+    assert code != 0 and out["error"]["code"] == "memo_not_on_page"
+
+
+def test_low_scores_are_not_counted(home: Paths, capsys: pytest.CaptureFixture[str]) -> None:
+    run(capsys, "init")
+    code, out = _add(capsys, fit_score=23, fit_reason="業種: 20")
+    lead = out["data"]["leads"][0]
+    assert code == 0 and lead["counted"] is False and "40点未満" in lead["notes"][-1]
+    assert run(capsys, "lead", "today")[1]["data"]["stock"] == {"email": 0, "form": 0}
+
+
+# ---- 足切り・除外の条件 ---------------------------------------------------------------
+
+
+def test_exclusions_skip_what_the_script_checks_itself() -> None:
+    text = (
+        "## 足切り\n- 大手チェーン\n- （ここに書く）\n<!-- - 例 -->\n"
+        "## 除外条件\n- サイトに「営業お断り」の表記がある\n"
+        "- 公開メールアドレスも問い合わせフォームもない\n"
+        "- 既存顧客\n- 実在が確認できない事業者\n- 同業\n- 大手チェーン\n"
+    )
+    assert strategy.parse_exclusions(text) == ("大手チェーン", "同業")
+    assert strategy.parse_exclusions("## 地域\n- 全国\n") == ()
+    assert leads.exclusion_reason(None, ()) is None  # 条件がなければ記録は要らない
+
+
+def test_excluded_leads_are_not_added_and_recorded(
+    home: Paths, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run(capsys, "init")
+    code, out = _add(capsys, exclusion_checks=NOT_EXCLUDED[:2])
+    assert code != 0 and "exclusion_checks_required" in json.dumps(out, ensure_ascii=False)
+    no_proof = [{**NOT_EXCLUDED[0], "met": True}, *NOT_EXCLUDED[1:]]
+    code, out = _add(capsys, exclusion_checks=no_proof)
+    assert code != 0 and "exclusion_checks_required" in json.dumps(out, ensure_ascii=False)
+    big = [
+        {
+            **NOT_EXCLUDED[0],
+            "met": True,
+            "evidence": "従業員340名、全国20拠点",
+            "url": "https://a.example.jp/company/",
+        },
+        *NOT_EXCLUDED[1:],
+    ]
+    code, out = _add(capsys, exclusion_checks=big)
+    assert code != 0 and '"excluded"' in json.dumps(out)
+    seen = run(capsys, "lead", "seen", "--domains", "https://a.example.jp")[1]["data"]
+    assert "除外: 大手チェーン" in json.dumps(seen, ensure_ascii=False)
+    assert run(capsys, "lead", "list")[1]["data"]["leads"] == []
