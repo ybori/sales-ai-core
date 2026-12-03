@@ -576,6 +576,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             conn,
             statuses=statuses,
             selected=settings_mod.get(conn, "ai_tool"),
+            backup=settings_mod.get(conn, "ai_backup") == "1",
             can_install={t: aitools.install_command(t) is not None for t in aitools.TOOLS},
             docs=aitools.DOCS,
             job=ai_job.snapshot(),
@@ -600,6 +601,30 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         if not onboarding.progress(conn, paths.strategy)[2]:
             return flash_redirect("/start", f"{aitools.LABELS[tool]} を使います")
         return flash_redirect("/ai", f"{aitools.LABELS[tool]} を使います")
+
+    @app.post("/ai/backup")
+    async def ai_backup(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        """もう片方の AI ツールも併用する（利用枠が上限に達したら引き継ぐ）か。"""
+        on = str((await request.form()).get("on", "")) == "1"
+        main = settings_mod.get(conn, "ai_tool")
+        other = next((t for t in aitools.TOOLS if t != main), "")
+        if on:
+            if not main or not aitools.status(other, workspace=paths.home).logged_in:
+                return flash_redirect(
+                    "/ai",
+                    error="併用するには、先に両方の AI ツールを入れて、ログインしてください",
+                )
+            settings_mod.set_value(conn, "ai_backup", "1")
+            return flash_redirect(
+                "/ai",
+                f"{aitools.LABELS[main]} と {aitools.LABELS[other]} を併用します。"
+                f"{aitools.LABELS[main]} の利用枠が上限に達したら、"
+                f"{aitools.LABELS[other]} が続けます",
+            )
+        settings_mod.set_value(conn, "ai_backup", "0")
+        return flash_redirect(
+            "/ai", f"併用をやめました。{aitools.LABELS.get(main, '')} だけを使います"
+        )
 
     @app.post("/ai/install")
     async def ai_install(request: Request) -> Response:
@@ -909,6 +934,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         request: Request,
         new: int = 0,
         focus: str = "",
+        file: str = "",
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
         chat = None if new else aichat.latest_chat(conn)
@@ -919,9 +945,9 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             except SalesAIError as e:
                 return flash_redirect("/settings#ai-tool", error=_error_text(e))
         if focus == "mail":
-            # 「文面の型」の画面から：今の文面を AI と話して直す
+            # 「文面の型」の画面から：開いていた型を AI と話して直す
             try:
-                aichat.revise_mail(conn, runner, chat, paths.strategy, clock)
+                aichat.revise_mail(conn, runner, chat, paths.strategy, clock, template_file=file)
             except SalesAIError as e:
                 return flash_redirect("/templates", error=_error_text(e))
             return RedirectResponse("/strategy/ai", status_code=303)
@@ -2010,31 +2036,109 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
 
     # ---- 文面の型 ------------------------------------------------------------------------
 
-    @app.get("/templates", response_class=HTMLResponse)
-    def templates_page(
+    def template_view(
         request: Request,
-        file: str = "",
-        new: str = "",
+        conn: sqlite3.Connection,
+        *,
+        current: strategy.Template | None,
+        values: dict[str, str],
+        copied: str = "",
+        undo: tuple[str, int, str] | None = None,
         msg: str = "",
         error: str = "",
-        conn: sqlite3.Connection = Depends(get_conn),
+        status_code: int = 200,
     ) -> Response:
         items = strategy.list_templates(paths.strategy)
-        current = None
-        if not new:
-            current = next((t for t in items if t.file == file), items[0] if items else None)
-        return render(
+        messaging = strategy.load_messaging(paths.strategy)
+        response = render(
             request,
             "templates.html",
             conn,
             items=items,
             current=current,
-            advice=mailguide.check_numbers(current.body, strategy.load_messaging(paths.strategy))
-            if current
-            else [],
+            values=values,
+            copied=copied,
+            undo=undo,
+            advice=mailguide.check_numbers(values["body"], messaging) if values["body"] else [],
+            target_advice=_target_advice(items),
+            categories=[
+                label
+                for slug, label in strategy.categories(paths.strategy).items()
+                if slug != "unset"
+            ],
             fields=TEMPLATE_FIELD_LABELS,
             name_max=strategy.TEMPLATE_NAME_MAX,
+            target_max=strategy.TEMPLATE_TARGET_MAX,
             body_max=strategy.TEMPLATE_BODY_MAX,
+            msg=msg,
+            error=error,
+        )
+        response.status_code = status_code
+        return response
+
+    def _target_advice(items: list[strategy.Template]) -> str:
+        """「使う相手」の決め方で、AI が型を選べなくなるときの注意。"""
+        if len(items) < 2:
+            return ""
+        blank = [t.name for t in items if not t.target.strip()]
+        if len(blank) > 1:
+            return (
+                f"「使う相手」が空の型が {len(blank)} つあります（{'・'.join(blank)}）。"
+                "AI がどれを使うか決められないので、1つ以外は「使う相手」を書いてください"
+            )
+        if not blank:
+            return (
+                "どの型の「使う相手」にも合わない相手には、AI が近い型を選びます。"
+                "決めておきたいときは、1つの型の「使う相手」を空にしてください"
+            )
+        return ""
+
+    @app.get("/templates", response_class=HTMLResponse)
+    def templates_page(
+        request: Request,
+        file: str = "",
+        new: str = "",
+        base: str = "",
+        deleted: str = "",
+        v: int = 0,
+        msg: str = "",
+        error: str = "",
+        conn: sqlite3.Connection = Depends(get_conn),
+    ) -> Response:
+        items = strategy.list_templates(paths.strategy)
+        if new:
+            # 新しい型は、開いていた型の写しから始める（一から書かなくてよいように）
+            source = next((t for t in items if t.file == base), None)
+            return template_view(
+                request,
+                conn,
+                current=None,
+                values={
+                    "name": "",
+                    "target": "",
+                    "body": source.body if source else "",
+                },
+                copied=source.name if source else "",
+                msg=msg,
+                error=error,
+            )
+        current = next((t for t in items if t.file == file), items[0] if items else None)
+        undo = None
+        if deleted and v:
+            gone = strategy.snapshot_dir(paths.profile, v) / "templates" / deleted
+            if Path(deleted).name == deleted and gone.is_file():
+                name = strategy.parse_template(deleted, gone.read_text(encoding="utf-8")).name
+                undo = (deleted, v, name)
+        return template_view(
+            request,
+            conn,
+            current=current,
+            values={
+                "name": current.name if current else "",
+                "target": current.target if current else "",
+                "body": current.body if current else "",
+            },
+            undo=undo,
             msg=msg,
             error=error,
         )
@@ -2045,19 +2149,32 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     ) -> Response:
         form = await request.form()
         file = str(form.get("file") or "") or None
+        values = {k: str(form.get(k) or "") for k in ("name", "target", "body")}
         try:
             saved, version = strategy.save_template(
                 conn,
                 paths.profile,
                 paths.strategy,
                 file=file,
-                name=str(form.get("name") or ""),
-                target=str(form.get("target") or ""),
-                body=str(form.get("body") or ""),
+                name=values["name"],
+                target=values["target"],
+                body=values["body"],
             )
         except SalesAIError as e:
-            back = f"/templates?file={quote(file)}" if file else "/templates?new=1"
-            return flash_redirect(back, error=_error_text(e))
+            # 入れた内容を消さずに、そのまま直せるように出し直す
+            items = strategy.list_templates(paths.strategy)
+            current = next((t for t in items if t.file == file), None) if file else None
+            if file and current is None:
+                return flash_redirect("/templates", error=_error_text(e))
+            return template_view(
+                request,
+                conn,
+                current=current,
+                values=values,
+                copied=str(form.get("copied") or ""),
+                error=_error_text(e),
+                status_code=400,
+            )
         msg = (
             f"保存しました（営業ロジック v{version}）。次に作る下書きから使われます"
             if version
@@ -2078,10 +2195,35 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         form = await request.form()
         file = str(form.get("file") or "")
         try:
+            strategy.ensure_baseline(conn, paths.profile)
+            before = strategy.current_version(conn)  # 消す前の版（取り消しに使う）
             version = strategy.delete_template(conn, paths.profile, paths.strategy, file)
         except SalesAIError as e:
             return flash_redirect(f"/templates?file={quote(file)}", error=_error_text(e))
-        return flash_redirect("/templates", msg=f"削除しました（営業ロジック v{version}）")
+        return flash_redirect(
+            f"/templates?deleted={quote(file)}&v={before}",
+            msg=f"削除しました（営業ロジック v{version}）",
+        )
+
+    @app.post("/templates/restore")
+    async def templates_restore(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        form = await request.form()
+        file = str(form.get("file") or "")
+        try:
+            version = int(str(form.get("version") or ""))
+            restored, new_version = strategy.restore_template(
+                conn, paths.profile, paths.strategy, file, version
+            )
+        except ValueError:
+            return flash_redirect("/templates", error="戻す版の番号がおかしいです")
+        except SalesAIError as e:
+            return flash_redirect("/templates", error=_error_text(e))
+        return flash_redirect(
+            f"/templates?file={quote(restored)}",
+            msg=f"削除を取り消しました（営業ロジック v{new_version}）",
+        )
 
     @app.post("/history/rollback")
     async def history_rollback(

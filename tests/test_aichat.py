@@ -280,6 +280,52 @@ def test_mail_is_drafted_from_target_and_improved_by_talking(
     assert "自分で直した本文です。" in strategy.list_templates(home.strategy)[0].body
 
 
+def test_mail_chat_from_templates_screen_edits_the_open_template(
+    home: Paths, conn: sqlite3.Connection, fake: Path
+) -> None:
+    """型が複数あるとき、「文面の型」の画面で開いていた型を AI と直し、その型に保存する。"""
+    from .test_navigation import _ready
+
+    _ready(conn)
+    client = TestClient(create_app(home, token="t"))
+    runner = client.app.state.ai_runner  # type: ignore[attr-defined]
+    file, _ = strategy.save_template(
+        conn,
+        home.profile,
+        home.strategy,
+        file=None,
+        name="ジム向け",
+        target="ジム",
+        body="{{company}} 様\n\nジムの型です。",
+    )
+    default_before = (home.strategy / "templates" / "default.md").read_text("utf-8")
+    page = client.get(f"/templates?file={file}").text
+    assert f"/strategy/ai?focus=mail&amp;file={file}" in page
+    client.get(f"/strategy/ai?focus=mail&file={file}", follow_redirects=False)
+    runner.wait(20)
+    chat = aichat.latest_chat(conn)
+    assert chat is not None and chat.draft[aichat.TEMPLATE_FILE_KEY] == file
+    notes = [m["text"] for m in aichat.messages(conn, chat.id) if m["role"] == "note"]
+    assert "文面の型「ジム向け」を直します" in notes
+    prompt = [json.loads(x) for x in fake.read_text("utf-8").splitlines() if '"prompt"' in x][-1]
+    assert "ジムの型です。" in prompt["prompt"]
+    r = client.post(
+        f"/strategy/ai/{chat.id}/fix",
+        data={"key": "template", "value": "{{company}} 様\n\n直したジムの型です。"},
+        headers={"X-CSRF-Token": "t"},
+    )
+    assert "直して保存しました" in r.text
+    saved = {t.file: t for t in strategy.list_templates(home.strategy)}
+    assert saved[file].body.endswith("直したジムの型です。") and saved[file].target == "ジム"
+    assert (home.strategy / "templates" / "default.md").read_text("utf-8") == default_before
+    # 別の型を開いて頼み直すと、その型の今の本文から始める
+    client.get("/strategy/ai?focus=mail&file=default.md", follow_redirects=False)
+    runner.wait(20)
+    chat = aichat.get_chat(conn, chat.id)
+    assert chat.draft[aichat.TEMPLATE_FILE_KEY] == "default.md"
+    assert chat.draft["template"] == saved["default.md"].body.strip()
+
+
 def test_chat_tells_ai_how_to_read_a_url_and_not_to_guess() -> None:
     """URL を渡されたら Web を開く機能で読み、開けなければ推測せずに伝える。"""
     from salesai import airun

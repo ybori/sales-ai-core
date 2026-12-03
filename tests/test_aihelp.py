@@ -62,6 +62,9 @@ def test_answers_in_place_read_only_and_acts_only_after_confirming(
         assert args[args.index("--sandbox") + 1] == "read-only"
     prompt = [c["prompt"] for c in calls if "prompt" in c][-1]
     assert "今は読むだけです" in prompt and "## 文面の型" in prompt  # 今の状態の写しを添える
+    assert (
+        "（templates/default.md・すべての相手）" in prompt
+    )  # 型のファイル名も（直す・消すとき用）
     assert airun.URL_RULE in prompt  # URL の開き方と、開けないときに推測しないこと
     assert "「文面の型（/templates）」の画面" in prompt
     assert strategy.current_version(conn) == before  # 何も変えていない

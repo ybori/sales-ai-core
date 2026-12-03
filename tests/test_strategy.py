@@ -498,3 +498,48 @@ def test_old_git_versions_are_moved_to_snapshots(home: Paths, tmp_path: Path) ->
         strategy.rollback(c, home.profile, home.strategy, 3)
     assert e.value.code == "no_snapshot"
     assert strategy.rollback(c, home.profile, home.strategy, 1) == 1
+
+
+def test_templates_named_by_ai_can_be_edited_and_restored(
+    home: Paths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AI が英小文字以外の名前で置いた型も、画面から直せて、消しても戻せる。"""
+    from salesai import db
+
+    conn = db.open_db(home.db)
+    strategy.ensure_baseline(conn, home.profile)
+    folder = home.strategy / "templates"
+    (folder / "工務店.md").write_text("# 型: 工務店向け\n使う相手: 工務店\n\n本文", "utf-8")
+    before = strategy.commit(conn, home.profile, home.strategy, "AI が型を足す")
+    assert strategy.save_template(
+        conn,
+        home.profile,
+        home.strategy,
+        file="工務店.md",
+        name="工務店向け",
+        target="工務店",
+        body="直した本文",
+    ) == ("工務店.md", before + 1)
+    strategy.delete_template(conn, home.profile, home.strategy, "工務店.md")
+    # 消す前の版の写しから戻す。同じ名前のファイルがあれば、別の名前で戻す
+    (folder / "工務店.md").write_text("# 型: 別\n\n別の本文", "utf-8")
+    strategy.commit(conn, home.profile, home.strategy, "同じ名前の型を足す")
+    file, version = strategy.restore_template(
+        conn, home.profile, home.strategy, "工務店.md", before + 1
+    )
+    assert file == "type2.md" and version == strategy.current_version(conn)
+    restored = strategy.parse_template(file, (folder / file).read_text("utf-8"))
+    assert (restored.name, restored.target, restored.body) == ("工務店向け", "工務店", "直した本文")
+    with pytest.raises(NotFoundError):
+        strategy.restore_template(conn, home.profile, home.strategy, "none.md", before)
+    with pytest.raises(NotFoundError):
+        strategy.restore_template(conn, home.profile, home.strategy, "../工務店.md", before + 1)
+
+    # 確定に失敗したら、戻したファイルを残さない
+    def boom(*a: object, **k: object) -> int:
+        raise StateError("commit_failed", "失敗")
+
+    monkeypatch.setattr(strategy, "commit", boom)
+    with pytest.raises(StateError):
+        strategy.restore_template(conn, home.profile, home.strategy, "工務店.md", before + 1)
+    assert not (folder / "type3.md").exists()

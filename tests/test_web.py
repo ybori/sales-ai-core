@@ -723,11 +723,90 @@ def test_templates_screen(client: TestClient, conn: sqlite3.Connection) -> None:
     page = client.get("/templates?file=type2.md")
     assert "ジム向け" in page.text and "区分 C" in page.text and "この型を削除する" in page.text
     r = post(client, "/templates/save", {"file": "type2.md", "name": "", "body": "{{price}}"})
-    assert "error=" in r.headers["location"]
+    assert r.status_code == 400 and "{{price}}" in r.text  # 入れた内容を消さずに出し直す
     r = post(client, "/templates/delete", {"file": "type2.md"})
     assert r.status_code == 303 and "msg=" in r.headers["location"]
     r = post(client, "/templates/delete", {"file": "default.md"})  # 最後の1つ
     assert "error=" in r.headers["location"]
+    page = client.get("/templates").text
+    assert "この型を削除する" not in page and "型が1つだけのときは削除できません" in page
+
+
+def test_template_add_keeps_input_on_error_and_starts_from_a_copy(
+    client: TestClient, conn: sqlite3.Connection, home: Paths
+) -> None:
+    setup_done(conn)
+    # 新しい型は、開いていた型の本文の写しから始まる
+    page = client.get("/templates?new=1&base=default.md").text
+    assert "「基本」の本文を写しました" in page and "{{sender_company}}" in page
+    assert "この型を追加する" in page and "この型を削除する" not in page
+    blank = client.get("/templates?new=1&base=none.md").text
+    assert "本文を写しました" not in blank
+    # 「使う相手」は、営業の設定の区分から選べる
+    assert 'list="tpl_targets"' in page and "スクール・養成講座の運営者" in page
+    # 保存できないときは、入れた内容をそのまま出し直す（打ち直さなくてよい）
+    form = {
+        "name": "工務店向け",
+        "target": "工務店",
+        "body": "{{company}} 様 {{foo}}",
+        "copied": "基本",
+    }
+    r = post(client, "/templates/save", form)
+    assert r.status_code == 400
+    assert "{{foo}}" in r.text and 'value="工務店向け"' in r.text and 'value="工務店"' in r.text
+    assert "「基本」の本文を写しました" in r.text and "新しい型" in r.text
+    assert len(strategy.list_templates(home.strategy)) == 1
+    # 消された型を直そうとしたときは、一覧に戻す
+    r = post(client, "/templates/save", {"file": "gone.md", "name": "x", "body": "y"})
+    assert r.status_code == 303 and "error=" in r.headers["location"]
+
+
+def test_deleted_template_can_be_restored(
+    client: TestClient, conn: sqlite3.Connection, home: Paths
+) -> None:
+    from urllib.parse import unquote_plus
+
+    setup_done(conn)
+    post(
+        client, "/templates/save", {"name": "ジム向け", "target": "ジム", "body": "{{company}} 様"}
+    )
+    before = strategy.current_version(conn)
+    r = post(client, "/templates/delete", {"file": "type2.md"})
+    where = r.headers["location"]
+    assert f"deleted=type2.md&v={before}" in where and "削除しました" in unquote_plus(where)
+    assert not (home.strategy / "templates" / "type2.md").exists()
+    page = client.get(where).text
+    assert "「ジム向け」を間違えて消したときは" in page and "削除を取り消す" in page
+    # ほかの設定は今のままで、型だけが戻る（新しい版になる）
+    r = post(client, "/templates/restore", {"file": "type2.md", "version": before})
+    assert r.status_code == 303 and "type2.md" in r.headers["location"]
+    assert "削除を取り消しました" in unquote_plus(r.headers["location"])
+    t = next(t for t in strategy.list_templates(home.strategy) if t.file == "type2.md")
+    assert (t.name, t.target) == ("ジム向け", "ジム")
+    assert strategy.current_version(conn) == before + 2
+    # 戻せないものは、理由を出す
+    for bad in ({"file": "type2.md", "version": "x"}, {"file": "../a.md", "version": before}):
+        assert "error=" in post(client, "/templates/restore", bad).headers["location"]
+    assert "/templates/restore" not in client.get("/templates?deleted=../a.md&v=1").text
+
+
+def test_template_target_advice(client: TestClient, conn: sqlite3.Connection) -> None:
+    setup_done(conn)
+    assert "使う相手」が空の型が" not in client.get("/templates").text
+    post(client, "/templates/save", {"name": "予備", "target": "", "body": "{{company}} 様"})
+    assert "「使う相手」が空の型が 2 つあります" in client.get("/templates").text
+    post(
+        client,
+        "/templates/save",
+        {"file": "type2.md", "name": "予備", "target": "ジム", "body": "b"},
+    )
+    assert "使う相手」が空の型が" not in client.get("/templates").text
+    post(
+        client,
+        "/templates/save",
+        {"file": "default.md", "name": "基本", "target": "スクール", "body": "{{company}} 様"},
+    )
+    assert "AI が近い型を選びます" in client.get("/templates").text
 
 
 def test_template_with_numbers_not_in_settings_is_saved_with_a_warning(

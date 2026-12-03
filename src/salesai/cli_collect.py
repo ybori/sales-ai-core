@@ -65,6 +65,12 @@ def cmd_lead_precheck(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]
     if not url.startswith(("http://", "https://")):
         raise ValidationError("invalid_url", "URL は http(s):// で始めてください")
     r: dict[str, Any] = pagecheck.precheck(url)
+    if r["pages"]:
+        # 下調べを済ませた相手として記録する（下調べしていない相手は登録できない）
+        from salesai import leads
+        from salesai.cli import _open
+
+        leads.record_precheck(_open(paths), url)
     lines = [f"読んだページ: {len(r['pages'])} 件"]
     if r["refusals"]:
         lines.append("営業お断りの表記: あり（このサイトは外してください）")

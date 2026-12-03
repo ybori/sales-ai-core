@@ -40,6 +40,22 @@
 {% endfor %}
 </div>
 
+{% if connected %}
+{% set other = (statuses|rejectattr('tool', 'equalto', selected)|first) %}
+<div class="panel" id="backup">
+  <h3>2つを併用する {% if backup %}<span class="tag ok">併用中</span>{% endif %}</h3>
+  <p>{{ 'Claude Code' if selected == 'claude' else 'Codex' }} の利用枠が上限に達して作業が止まったとき、{{ other.label }} が引き継いで同じ作業を続けます。リスト集めは、続きから集めます。</p>
+  {% if backup %}
+  <form method="post" action="/ai/backup"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="on" value="0"><button type="submit">併用をやめる</button></form>
+  {% elif other.logged_in %}
+  <form method="post" action="/ai/backup"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="on" value="1"><button type="submit" class="primary">{{ other.label }} も併用する</button></form>
+  {% else %}
+  <p class="hint">併用するには、上の「{{ other.label }} に切り替える」を開いて、{{ other.label }} を入れてログインしてください（切り替えなくても、ログインだけで併用できます）。</p>
+  {% endif %}
+  <p class="hint">料金は、それぞれのサブスクの範囲です。右下の AI との会話の途中では引き継ぎません。</p>
+</div>
+{% endif %}
+
 {% include "_ai_job.html" %}
 
 <details class="panel" {{ 'open' if not connected }}>
@@ -47,7 +63,7 @@
   <ul>
     <li>「入れる」で止まったときは、公式の導入の案内の手順で入れてから、この画面を開き直してください。</li>
     <li>ログインのとき、ブラウザに表示されたコードを貼り付けるよう求められたら、上の欄に貼り付けて「送る」を押してください。</li>
-    <li>利用枠の上限に達すると、AI への依頼は止まります。時間をおいてから、もう一度試してください。</li>
+    <li>利用枠の上限に達すると、AI への依頼は止まります。時間をおいてから、もう一度試してください。上の「2つを併用する」をオンにすると、もう片方の AI が続けます。</li>
   </ul>
 </details>
 {% endblock %}

@@ -638,7 +638,6 @@ TEMPLATE_TARGET_MAX = 100
 TEMPLATE_BODY_MAX = 5000
 _TEMPLATE_HEAD_RE = re.compile(r"^#\s*型\s*[:：]\s*(.+?)\s*$")
 _TEMPLATE_TARGET_RE = re.compile(r"^使う相手\s*[:：]\s*(.*?)\s*$")
-_TEMPLATE_FILE_RE = re.compile(r"^[a-z0-9_-]{1,40}\.md$")
 
 
 @dataclass(frozen=True)
@@ -701,6 +700,25 @@ def _template_problems(name: str, target: str, body: str) -> list[str]:
     return problems
 
 
+def _require_template(folder: Path, file: str) -> Path:
+    """今ある型のファイルだけを受け付ける（AI が付けた名前のファイルも、画面から直せるように）。"""
+    names = {p.name for p in folder.glob("*.md")} if folder.is_dir() else set()
+    if file not in names:
+        raise NotFoundError(
+            "template_not_found",
+            f"文面の型 {file} はありません",
+            hint="「文面の型」の画面を開き直してください",
+        )
+    return folder / file
+
+
+def _new_template_file(folder: Path) -> str:
+    n = 2
+    while (folder / f"type{n}.md").exists():
+        n += 1
+    return f"type{n}.md"
+
+
 def _ensure_clean(conn: sqlite3.Connection, home: Path, strategy_dir: Path) -> None:
     """確定していない営業ロジックの変更があれば断る（人の保存に、AI の途中の変更を混ぜない）。"""
     ensure_baseline(conn, home)
@@ -737,13 +755,9 @@ def save_template(
         )
     folder = strategy_dir / "templates"
     if file:
-        if not _TEMPLATE_FILE_RE.match(file) or not (folder / file).is_file():
-            raise NotFoundError("template_not_found", f"文面の型 {file} はありません")
+        _require_template(folder, file)
     else:
-        n = 2
-        while (folder / f"type{n}.md").exists():
-            n += 1
-        file = f"type{n}.md"
+        file = _new_template_file(folder)
     _ensure_clean(conn, home, strategy_dir)
     path = folder / file
     old = path.read_text(encoding="utf-8") if path.is_file() else None
@@ -780,11 +794,13 @@ def delete_template(
 ) -> int:
     """文面の型を削除し、営業ロジックの新しい版として確定する。最後の1つは消せない。"""
     folder = strategy_dir / "templates"
-    path = folder / file
-    if not _TEMPLATE_FILE_RE.match(file) or not path.is_file():
-        raise NotFoundError("template_not_found", f"文面の型 {file} はありません")
+    path = _require_template(folder, file)
     if len(list(folder.glob("*.md"))) <= 1:
-        raise StateError("last_template", "文面の型は1つ以上必要なので、最後の1つは消せません")
+        raise StateError(
+            "last_template",
+            "文面の型は1つ以上必要なので、最後の1つは消せません",
+            hint="先に「新しい型を追加」で別の型を作ってから消してください",
+        )
     _ensure_clean(conn, home, strategy_dir)
     old = path.read_text(encoding="utf-8")
     name = parse_template(file, old).name
@@ -795,6 +811,44 @@ def delete_template(
         )
     except Exception:
         path.write_text(old, encoding="utf-8")
+        raise
+
+
+def restore_template(
+    conn: sqlite3.Connection,
+    home: Path,
+    strategy_dir: Path,
+    file: str,
+    version: int,
+    now: datetime | None = None,
+    actor: str = "user",
+) -> tuple[str, int]:
+    """消した文面の型を、その版の写しから戻す（ほかの設定は今のまま）。新しい版として確定する。"""
+    src = snapshot_dir(home, version) / "templates" / file
+    if Path(file).name != file or not file.endswith(".md") or not src.is_file():
+        raise NotFoundError(
+            "template_not_found",
+            "戻せる文面の型が見つかりません",
+            hint="「変更の履歴」で、型を消す前の版に戻せます",
+        )
+    old = parse_template(file, src.read_text(encoding="utf-8"))
+    folder = strategy_dir / "templates"
+    _ensure_clean(conn, home, strategy_dir)
+    target = file if not (folder / file).exists() else _new_template_file(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / target
+    path.write_bytes(src.read_bytes())
+    try:
+        return target, commit(
+            conn,
+            home,
+            strategy_dir,
+            f"文面の型「{old.name}」を元に戻す（管理画面）",
+            now=now,
+            actor=actor,
+        )
+    except Exception:
+        path.unlink()
         raise
 
 

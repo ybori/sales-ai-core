@@ -353,6 +353,9 @@ textarea.signature { min-height: 0; field-sizing: content; max-height: 10em; }
 .template-editor textarea { font-size: 14px; }
 .tpl-help ul { margin: 8px 0 0; padding-left: 1.2em; line-height: 1.7; }
 .delete-template { margin-top: 12px; text-align: right; }
+.undo-template { align-items: center; flex-wrap: wrap; }
+.undo-template > span { flex: 1; min-width: 12em; }
+.undo-template button { flex: none; }
 @media (max-width: 1100px) {
   .templates-layout { grid-template-columns: 1fr; }
   .template-list { flex-direction: row; flex-wrap: wrap; }
@@ -538,6 +541,7 @@ main:has(> .talk) > .talk { flex: 1 0 480px; min-height: 0; }
 .send-result:empty { display: none; }
 .advice { margin-top: 10px; font-size: 13px; background: var(--warn-weak); color: var(--warn); border-radius: 8px; padding: 8px 12px; }
 .advice ul { margin: 4px 0 0; padding-left: 18px; }
+.advice p { margin: 4px 0 0; }
 .toc { display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 var(--gap); }
 .toc a { font-size: 12px; text-decoration: none; padding: 2px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--card); }
 .toc a:hover { color: var(--text); border-color: var(--line-strong); }

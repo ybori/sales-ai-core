@@ -392,7 +392,7 @@ def cmd_lead_add(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     items = payload if isinstance(payload, list) else [payload]
     # 先に全件を検証し、1件でも不正なら何も保存しない
     errors = []
-    parsed = []
+    parsed: list[leads.LeadInput] = []
     to_reject: list[tuple[leads.LeadInput, str]] = []
     allowed = strategy.regions(paths.strategy)
     insta_rule = strategy.instagram_rule(paths.strategy)
@@ -426,6 +426,11 @@ def cmd_lead_add(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
                     f"この相手は、営業の設定の除外の条件に当たります（{reason}）",
                     hint="この相手は登録しません（外した記録は残しました）。ほかの相手だけで登録し直してください",
                 )
+            conn = _open(paths)
+            leads.require_precheck(conn, lead)
+            leads.refuse_copied(
+                leads.copied_texts(conn, lead.url, lead.fit_reason, lead.business, parsed)
+            )
             parsed.append(leads.apply_priorities(lead, conditions))
         except ValidationError as e:
             errors.append({"index": i, "error": e.to_dict()})
@@ -605,6 +610,16 @@ def cmd_lead_update(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
             )
             if fixed is not None:
                 obj = {**obj, "priority_checks": fixed}
+        if "fit_reason" in obj or "business" in obj:
+            current = leads.get_lead(conn, int(lead_id))
+            leads.refuse_copied(
+                leads.copied_texts(
+                    conn,
+                    str(current["url"]),
+                    obj.get("fit_reason") if "fit_reason" in obj else None,
+                    obj.get("business") if "business" in obj else None,
+                )
+            )
         obj = leads.cap_unproven(conn, int(lead_id), obj, strategy.priorities(paths.strategy))
         row = leads.update_lead(
             conn, int(lead_id), obj, categories=strategy.categories(paths.strategy)

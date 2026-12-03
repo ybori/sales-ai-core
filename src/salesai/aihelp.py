@@ -167,8 +167,8 @@ def context(conn: sqlite3.Connection, strategy_dir: Path) -> str:
     if templates:
         lines.append("\n## 文面の型（profile/strategy/templates/）")
         for t in templates[:6]:
-            target = f"（使う相手：{t.target}）" if t.target else "（すべての相手）"
-            lines.append(f"### {t.name}{target}\n{_clip(t.body, 700)}")
+            target = f"使う相手：{t.target}" if t.target else "すべての相手"
+            lines.append(f"### {t.name}（templates/{t.file}・{target}）\n{_clip(t.body, 700)}")
     for name, limit in (("messaging.md", 2500), ("targeting.md", 2000)):
         path = strategy_dir / name
         if path.is_file():
