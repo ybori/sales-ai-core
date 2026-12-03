@@ -354,8 +354,9 @@ def test_run_screen_shows_rounds_and_quality(home: Paths, conn: sqlite3.Connecti
 
     with conn:
         conn.execute(
-            "INSERT INTO ai_runs(tool, task, label, status, started_at, finished_at, rounds, quality)"
-            " VALUES ('codex', 'collect', 'リストを集める', 'done', '2026-01-01', '2026-01-01', 3, ?)",
+            "INSERT INTO ai_runs(tool, task, label, status, started_at, finished_at,"
+            " rounds, quality) VALUES ('codex', 'collect', 'リストを集める', 'done',"
+            " '2026-01-01', '2026-01-01', 3, ?)",
             (f"10 社の点数が、すべて 40 点でした\n{airun.STOPPED_FOR_QUALITY}",),
         )
     client = TestClient(server.create_app(home, token="t"), base_url="http://127.0.0.1")
