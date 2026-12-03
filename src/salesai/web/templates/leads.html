@@ -39,6 +39,7 @@
           <dt>区分</dt><dd>{{ categories.get(l.category, '') or '—' }}</dd>
           <dt>連絡先</dt><dd>{{ l.email or '' }}{% if l.form_url %}{% if l.email %}・{% endif %}フォームあり{% endif %}{% if not l.email and not l.form_url %}なし{% endif %}</dd>
           <dt>規模</dt><dd>{{ size|join(' / ') if size else '未確認' }}</dd>
+          {% for c in l.priority_checks|priority_checks %}{% if loop.first %}<dt>優先条件</dt><dd>{% endif %}{{ {True: '○', False: '×'}.get(c.met, '未確認') }} {{ c.condition }}{% if c.evidence %}（{{ c.evidence }}{% if c.url %} <a href="{{ c.url }}" target="_blank" rel="noopener noreferrer">出典</a>{% endif %}）{% endif %}<br>{% if loop.last %}</dd>{% endif %}{% endfor %}
           {% if l.fit_reason %}<dt>適合の理由</dt><dd class="reason">{{ l.fit_reason }}</dd>{% endif %}
           {% if l.similarity_reason %}<dt>類似の理由</dt><dd class="reason">{{ l.similarity_reason }}</dd>{% endif %}
           {% if l.eligibility_evidence %}<dt>送れるかの根拠</dt><dd>{{ l.eligibility_evidence }}</dd>{% endif %}

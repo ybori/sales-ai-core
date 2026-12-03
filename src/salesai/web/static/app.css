@@ -571,7 +571,7 @@ html { scroll-behavior: smooth; }
 .terms-key ol { margin: 0; padding-left: 1.4em; display: grid; gap: 6px; }
 .terms-key strong { margin-right: .3em; }
 
-/* 営業の設定の改善案（週次の振り返り）と、前の版で作った下書き */
+/* 営業の設定の改善案（週次の振り返り・アプリの更新）と、前の版で作った下書き */
 .proposal { border-color: var(--ai-line); }
 .proposal h3 { display: flex; align-items: center; gap: 8px; }
 .proposal-file { margin-top: 8px; }
@@ -581,7 +581,8 @@ html { scroll-behavior: smooth; }
 .diff .del { color: var(--live); background: var(--live-weak); display: block; text-decoration: line-through; }
 .diff .keep { color: var(--muted); display: block; }
 .diff .hunk { color: var(--muted); display: block; }
-.notice.outdated { justify-content: space-between; align-items: center; }
+.notice.outdated { align-items: center; }
+.notice.outdated > span { flex: 1; min-width: 0; }
 .notice.outdated form { flex: none; }
 
 /* レイアウトの崩れの直し（2026-12-01 の全ページ調査）

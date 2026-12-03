@@ -9,7 +9,10 @@ from __future__ import annotations
 import difflib
 import re
 import sqlite3
+import unicodedata
+from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from salesai import strategy
@@ -32,6 +35,8 @@ TRANSITIONS: dict[tuple[str, str], str] = {
     ("sending", "fail"): "failed",
     # 承認を取り消して下書きに戻す・却下も人の判断で可能にする
     ("approved", "reject"): "rejected",
+    # AI が書き直せなかった（相手の事実が見つからないなど）ときも、人が却下できる
+    ("redo_requested", "reject"): "rejected",
 }
 
 
@@ -87,6 +92,15 @@ def _check_text(
         )
 
 
+def _untouched(d: dict[str, Any]) -> bool:
+    """承認待ちのまま、人が直していない AI の案か。"""
+    return bool(
+        d["status"] == "draft"
+        and d["body_ai"] == d["body_final"]
+        and d["subject_ai"] == d["subject"]
+    )
+
+
 def put_draft(
     conn: sqlite3.Connection,
     obj: Any,
@@ -114,7 +128,8 @@ def put_draft(
 
     if obj.get("draft_id") is not None:
         d = get_draft(conn, int(obj["draft_id"]))
-        new = next_status(d["status"], "rewrite")
+        # 点検で見つけたところを AI が直せるように、人が触っていない承認待ちも書き直せる
+        new = "draft" if _untouched(d) else next_status(d["status"], "rewrite")
         _check_text(subject, body, limits, _char_limit(conn, d["lead_id"], d["channel"]))
         conn.execute(
             "UPDATE drafts SET subject_ai = ?, subject = ?, body_ai = ?, body_final = ?,"
@@ -339,44 +354,269 @@ def recent_redo_comments(conn: sqlite3.Connection, limit: int = RECENT_REDOS) ->
     """人が書き直しを頼んだときのコメント（新しい順。同じものは1つにする）。"""
     rows = conn.execute(
         "SELECT detail FROM audit_log WHERE action = 'draft.redo' AND detail != ''"
-        " ORDER BY id DESC LIMIT ?",
-        (limit * 3,),
+        # まとめての依頼は先に除く（何十件もあると、人のコメントが読む範囲から押し出される）
+        " AND detail NOT LIKE ? AND detail NOT LIKE ? ORDER BY id DESC LIMIT ?",
+        (*(f"{p}%" for p in BULK_REDO_PREFIXES), limit * 3),
     ).fetchall()
     out: list[str] = []
     for r in rows:
         text = str(r["detail"]).strip()
-        if text and text not in out and not text.startswith(OUTDATED_REDO_PREFIX):
+        if text and text not in out:
             out.append(text)
     return out[:limit]
 
 
-# ---- 前の版の型で作った下書き ----------------------------------------------------------------
+# ---- 書き直したほうがよい下書き（前の版・名乗りなし・事実なし） ----------------------------
 
 #: まとめて書き直しを頼むときのコメントの頭（人の直しの傾向には数えない）
 OUTDATED_REDO_PREFIX = "営業の設定が新しくなったので"
+INTRO_REDO_PREFIX = "まとめての書き直し："
+BULK_REDO_PREFIXES = (OUTDATED_REDO_PREFIX, INTRO_REDO_PREFIX)
+
+#: 書き直したほうがよい理由（この順に並べる）
+OUTDATED_REASONS = ("old_version", "no_intro", "no_grounds")
+#: 理由ごとの言い方（つなぐとき・「も」でつなぐとき・言い切るとき・「も」で言い切るとき）
+_REASON_WORDS = {
+    "old_version": ("前の版で作り", "前の版で作り", "前の版で作った", "前の版で作った"),
+    "no_intro": ("名乗りがなく", "名乗りもなく", "名乗りがない", "名乗りもない"),
+    "no_grounds": (
+        "相手の事実に触れておらず",
+        "相手の事実にも触れておらず",
+        "相手の事実に触れていない",
+        "相手の事実にも触れていない",
+    ),
+}
+#: 文面の根拠（調査メモの事実）を確かめるのに使う、リードの欄
+_GROUND_FIELDS = ("memo", "company", "industry", "region", "business", "owner_name")
 
 
-def outdated_drafts(conn: sqlite3.Connection) -> dict[str, list[int]]:
-    """承認待ちのうち、前の版の営業の設定で作ったもの。人が直したものは分けて返す。"""
+@dataclass(frozen=True)
+class Outdated:
+    """書き直したほうがよい承認待ちと、その理由。"""
+
+    id: int
+    #: 前の版で作った（文面の方針・型が今の版と違う。採点・探し方だけの違いは数えない）
+    old_version: bool
+    #: 送信者の名乗りがない
+    no_intro: bool
+    #: 相手の調査メモに事実と URL がないか、本文がその事実に触れていない
+    no_grounds: bool
+    edited: bool
+
+    @property
+    def reasons(self) -> tuple[str, ...]:
+        return tuple(k for k in OUTDATED_REASONS if getattr(self, k))
+
+
+def find_outdated(conn: sqlite3.Connection, home: Path) -> list[Outdated]:
+    """承認待ちのうち、前の版の営業の設定で作ったもの、名乗りが入っていないもの、
+    相手の事実に触れていないもの。home は営業の設定の置き場所（版の写しを比べる）。
+
+    前の版は、文面の方針・型が今の版と違うときだけ数える（採点・探し方だけの変更は数えない）。
+    名乗りは、送信者の会社名と名前が両方決まっているときだけ確かめる。
+    """
+    from salesai import leads, mailguide, settings
+
     current = strategy.current_version(conn)
-    rows = conn.execute(
-        "SELECT id, body_ai, body_final, subject_ai, subject FROM drafts"
-        " WHERE status = 'draft' AND strategy_version < ? ORDER BY id",
-        (current,),
-    ).fetchall()
-    edited = [
-        r["id"] for r in rows if r["body_ai"] != r["body_final"] or r["subject_ai"] != r["subject"]
-    ]
-    return {"untouched": [r["id"] for r in rows if r["id"] not in edited], "edited": edited}
+    who = settings.load_send_settings(conn).sender
+    company, name = who.company.strip(), who.name.strip()
+    changed: dict[int, bool] = {}
+    out: list[Outdated] = []
+    for r in conn.execute(
+        "SELECT d.id, d.strategy_version, d.body_ai, d.body_final, d.subject_ai, d.subject,"
+        " l.memo, l.company, l.industry, l.region, l.business, l.owner_name"
+        " FROM drafts d JOIN leads l ON l.id = d.lead_id WHERE d.status = 'draft' ORDER BY d.id"
+    ):
+        version = int(r["strategy_version"])
+        if version not in changed:
+            changed[version] = strategy.writing_changed(home, version, current)
+        body = str(r["body_final"])
+        no_intro = bool(company and name and not mailguide.has_intro(body, company, name))
+        lead = {k: r[k] for k in _GROUND_FIELDS}
+        no_grounds = not (leads.has_grounds(lead) and leads.uses_grounds(body, lead))
+        if changed[version] or no_intro or no_grounds:
+            edited = r["body_ai"] != r["body_final"] or r["subject_ai"] != r["subject"]
+            out.append(Outdated(r["id"], changed[version], no_intro, no_grounds, edited))
+    return out
 
 
-def redo_outdated(conn: sqlite3.Connection, actor: str = "user") -> int:
-    """前の版で作った承認待ち（人が直していないもの）に、新しい版で書き直す依頼を付ける。"""
-    ids = outdated_drafts(conn)["untouched"]
-    comment = (
-        f"{OUTDATED_REDO_PREFIX}（版 {strategy.current_version(conn)}）、"
-        "今の文面の型と方針で書き直してください"
+def outdated_drafts(conn: sqlite3.Connection, home: Path) -> dict[str, list[int]]:
+    """書き直したほうがよい承認待ちの番号。人が直したものは分けて返す。"""
+    found = find_outdated(conn, home)
+    return {
+        "untouched": [o.id for o in found if not o.edited],
+        "edited": [o.id for o in found if o.edited],
+    }
+
+
+def _reason_label(reasons: tuple[str, ...]) -> str:
+    """理由の組み合わせの言い方（例「前の版で作り、名乗りもない」）。"""
+    words = []
+    for i, k in enumerate(reasons):
+        joining, joining_mo, last, last_mo = _REASON_WORDS[k]
+        if i < len(reasons) - 1:
+            words.append(joining_mo if i else joining)
+        else:
+            words.append(last_mo if i else last)
+    return "、".join(words)
+
+
+#: 理由が1つだけのときのお知らせの言い方
+_SINGLE_REASON = {
+    ("old_version",): "前の版の営業の設定で作った文面です（今は版 {version}）",
+    ("no_intro",): "送信者の名乗り（会社名と名前）がない文面です",
+    ("no_grounds",): "相手の会社だけの事実（調査メモ）に触れていない文面です",
+}
+
+
+def outdated_summary(found: list[Outdated], version: int) -> str:
+    """承認待ちの画面のお知らせの文。理由の組み合わせごとに数える（同じ下書きを二度数えない）。"""
+    groups: dict[tuple[str, ...], int] = {}
+    for o in found:
+        groups[o.reasons] = groups.get(o.reasons, 0) + 1
+    if len(groups) == 1:
+        reasons, n = next(iter(groups.items()))
+        if reasons in _SINGLE_REASON:
+            return f"承認待ちのうち {n} 件は、{_SINGLE_REASON[reasons].format(version=version)}。"
+    order = sorted(groups, key=lambda rs: (len(rs), [OUTDATED_REASONS.index(k) for k in rs]))
+    parts = "、".join(f"{_reason_label(rs)}文面 {groups[rs]} 件" for rs in order)
+    return f"承認待ちのうち {len(found)} 件は、今の設定と合っていません（{parts}）。"
+
+
+_INTRO_REDO = (
+    "送信者の会社名と名前での名乗りが入っていません。"
+    "`salesai draft guide` の「名乗り」のとおりに、本文のはじめに書いてください"
+)
+_GROUNDS_REDO = (
+    "相手の会社だけの事実に触れていません。調査メモ（memo）にその会社だけの事実とページの URL が"
+    "なければ、先にその会社のサイトを読み、`salesai lead update` で memo に書き足してから、"
+    "その事実に触れて書き直してください。サイトに事実が見つからなければ、書き直さずにそう伝えてください"
+)
+
+
+def _redo_comment(o: Outdated, version: int) -> str:
+    parts = []
+    if o.old_version:
+        parts.append(
+            f"{OUTDATED_REDO_PREFIX}（版 {version}）、今の文面の型と方針で書き直してください"
+        )
+    if o.no_intro:
+        parts.append(_INTRO_REDO)
+    if o.no_grounds:
+        parts.append(_GROUNDS_REDO)
+    text = "。".join(parts)
+    return text if o.old_version else f"{INTRO_REDO_PREFIX}{text}"
+
+
+def redo_outdated(conn: sqlite3.Connection, home: Path, actor: str = "user") -> int:
+    """書き直したほうがよい承認待ち（人が直していないもの）に、理由を書いて書き直しを頼む。"""
+    version = strategy.current_version(conn)
+    targets = [o for o in find_outdated(conn, home) if not o.edited]
+    for o in targets:
+        request_redo(conn, o.id, _redo_comment(o, version), actor=actor)
+    return len(targets)
+
+
+# ---- 送る前の自動の点検 ----------------------------------------------------------------------
+
+
+def advice(conn: sqlite3.Connection, draft: dict[str, Any], messaging: str) -> list[str]:
+    """下書きの直したほうがよい点（保存と承認は止めない）。"""
+    from salesai import leads, mailguide
+
+    lead = conn.execute("SELECT * FROM leads WHERE id = ?", (draft["lead_id"],)).fetchone()
+    about = "\n".join(str(lead[k] or "") for k in LEAD_FACTS) if lead is not None else ""
+    out = mailguide.check(
+        str(draft["subject"]), str(draft["body_final"]), messaging=messaging, about_lead=about
     )
-    for draft_id in ids:
-        request_redo(conn, draft_id, comment, actor=actor)
-    return len(ids)
+    if lead is not None and not leads.uses_grounds(str(draft["body_final"]), dict(lead)):
+        out.append(NO_GROUNDS_USED)
+    if (similar := _similar_advice(conn, draft)) is not None:
+        out.append(similar)
+    return out
+
+
+NO_GROUNDS_USED = (
+    "相手の調査メモにある事実が本文に出てきません。どの会社にも当てはまる文ではなく、"
+    "メモの事実（施工事例の名前・取り組みなど）に触れてください"
+)
+
+
+#: 相手について調べた内容の欄
+LEAD_FACTS = ("company", "business", "stores", "employees", "revenue", "memo")
+
+
+# ---- ほかの文面との重なり ---------------------------------------------------------------------
+
+#: 見比べる、最近の文面の数（却下・書き直しを頼んだものは除く）
+SIMILAR_RECENT = 30
+#: 見比べる文の長さの下限（空白を除いた文字数。短い決まり文句は数えない）
+SIMILAR_MIN_CHARS = 15
+#: 同じ文が、ほかの何通以上にあれば重なりとして数えるか
+SIMILAR_MIN_DRAFTS = 2
+#: 重なった文がいくつ以上あれば知らせるか
+SIMILAR_MIN_SENTENCES = 3
+#: この言葉がある段落（あて名・あいさつ・名乗り）は見比べない
+_INTRO_MARKS = ("ご担当者", "初めてご連絡", "申します")
+#: この言葉がある文（結び・断りやすい一文）は見比べない
+_CLOSING_MARKS = (
+    "よろしくお願い",
+    "ご返信には及びません",
+    "ご不要でしたら",
+    "失礼いたします",
+    "お忙しいところ",
+)
+_SENTENCE_SPLIT_RE = re.compile(r"[。！？!?\n]+")
+
+
+def _squash(text: str) -> str:
+    """全角・半角と空白の違いをならす。"""
+    return re.sub(r"\s", "", unicodedata.normalize("NFKC", text))
+
+
+def _sentences(body: str, skip: tuple[str, ...]) -> list[str]:
+    """見比べる文（あて名・あいさつ・名乗り・結び、相手や送信者の名前のある段落を除く）。本文の順。"""
+    out: dict[str, None] = {}
+    for para in re.split(r"\n\s*\n", _norm(body)):
+        flat = _squash(para)
+        if any(m in flat for m in (*_INTRO_MARKS, *skip)):
+            continue
+        for raw in _SENTENCE_SPLIT_RE.split(para):
+            s = _squash(raw)
+            if len(s) >= SIMILAR_MIN_CHARS and not any(m in s for m in _CLOSING_MARKS):
+                out[s] = None
+    return list(out)
+
+
+def similar_sentences(conn: sqlite3.Connection, draft: dict[str, Any]) -> list[str]:
+    """この下書きの文のうち、最近のほかの文面の2通以上にも同じ文があるもの。"""
+    from salesai import settings
+
+    who = settings.load_send_settings(conn).sender
+    names = tuple(n for n in (_squash(who.company), _squash(who.name)) if n)
+    rows = conn.execute(
+        "SELECT d.body_final, l.company FROM drafts d JOIN leads l ON l.id = d.lead_id"
+        " WHERE d.id != ? AND d.lead_id != ? AND d.status NOT IN ('rejected', 'redo_requested')"
+        " ORDER BY d.updated_at DESC, d.id DESC LIMIT ?",
+        (draft["id"], draft["lead_id"], SIMILAR_RECENT),
+    ).fetchall()
+    seen: dict[str, int] = {}
+    for r in rows:
+        for s in _sentences(str(r["body_final"]), names):
+            seen[s] = seen.get(s, 0) + 1
+    lead = conn.execute("SELECT company FROM leads WHERE id = ?", (draft["lead_id"],)).fetchone()
+    company = _squash(str(lead["company"] or "")) if lead is not None else ""
+    mine = _sentences(str(draft["body_final"]), (*names, *((company,) if company else ())))
+    return [s for s in mine if seen.get(s, 0) >= SIMILAR_MIN_DRAFTS]
+
+
+def _similar_advice(conn: sqlite3.Connection, draft: dict[str, Any]) -> str | None:
+    same = similar_sentences(conn, draft)
+    if len(same) < SIMILAR_MIN_SENTENCES:
+        return None
+    sample = same[0] if len(same[0]) <= 30 else same[0][:30] + "…"
+    return (
+        f"ほかの文面と同じ文が {len(same)} つあります（「{sample}」など）。"
+        "ほぼ同じメールが何通も届くと、迷惑メールと見られやすくなります。"
+        "2段落目からも、この会社の様子や調べた事実に合わせて書き分けてください"
+    )

@@ -17,7 +17,7 @@ import pytest
 
 from salesai import accounts, drafts, formfill, formmap, leads, rules, sender, settings, strategy
 from salesai.errors import NotFoundError, StateError, ValidationError
-from tests.conftest import FakeClock, set_sender
+from tests.conftest import NOT_EXCLUDED, UNCHECKED, FakeClock, set_sender
 from tests.support.forms import PAGES, LocalForms
 
 LIMITS = strategy.Limits(40, 500)
@@ -357,6 +357,8 @@ def test_cli_form_map_put(home: Any, capsys: pytest.CaptureFixture[str]) -> None
                         "source_url": "https://f.example.jp",
                         "form_url": "https://f.example.jp/contact",
                         "business": "ジム",
+                        "priority_checks": UNCHECKED,
+                        "exclusion_checks": NOT_EXCLUDED,
                     }
                 ),
             ]
@@ -376,3 +378,31 @@ def test_cli_form_map_put(home: Any, capsys: pytest.CaptureFixture[str]) -> None
     out = json.loads(capsys.readouterr().out)
     assert code == 0 and out["data"]["form_maps"][0]["submit"] == "#submit"
     assert cli.main(["send", "--channel", "form", "--preview", "--json"]) == 0
+
+
+def test_form_signature_links_are_not_tagged(
+    ready: sqlite3.Connection, clock: FakeClock, tmp_path: Path
+) -> None:
+    """フォームでも、目印は本文のリンクにだけ付ける。署名は入れたとおりに載せる（FR-23）。"""
+    settings.set_value(ready, "sender_url", "https://sender.example/")
+    url = "https://f.example.jp/contact"
+    lead = form_lead(ready, url)
+    formmap.put(ready, form_map(int(lead["id"]), url))
+    body = "資料は https://sender.example/doc です。"
+    d = drafts.put_draft(
+        ready,
+        {"lead_id": lead["id"], "channel": "form", "subject": "ご案内", "body": body},
+        LIMITS,
+    )
+    drafts.approve(ready, int(d["id"]))
+    sent: list[str] = []
+
+    def submit(_c: Any, _m: Any, values: dict[str, str], **_kw: Any) -> formfill.FormResult:
+        sent.append(values["body"])
+        return formfill.FormResult(True)
+
+    report = send(ready, clock, tmp_path, form_submitter=submit)
+    assert [i.result for i in report.items] == ["sent"]
+    assert "https://sender.example/doc?utm_source=salesai" in sent[0]
+    assert sent[0].count("utm_source") == 1
+    assert sent[0].endswith(rules.build_form_footer(settings.load_send_settings(ready).sender))

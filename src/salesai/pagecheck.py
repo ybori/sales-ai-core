@@ -19,10 +19,12 @@ import secrets
 import socket
 import ssl
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -112,11 +114,12 @@ def check(url: str, email: str, fetcher: Fetcher | None = None) -> PageCheck:
 # ---- 定型ページの事前確認（lead precheck） ------------------------------------------------
 #
 # 営業先のサイトのトップと、お問い合わせ・プライバシーポリシー・特定商取引法の表記・会社概要の
-# ページを、最大 PRECHECK_MAX_PAGES ページだけ読み、AI が読む前に機械で分かることを返す。
+# ページと、施工事例・お知らせのページを、最大 PRECHECK_MAX_PAGES ページだけ読み、
+# AI が読む前に機械で分かることを返す。
 # robots.txt を守り、ページの間は PRECHECK_INTERVAL 秒あける。Instagram などの SNS は読まず、
 # サイトからリンクされている URL を拾うだけ（ログインしない・自動で読み込まない）。
 
-PRECHECK_MAX_PAGES = 5
+PRECHECK_MAX_PAGES = 7
 PRECHECK_INTERVAL = 1.0
 _HREF_RE = re.compile(
     r"<a\b[^>]*href=[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", re.IGNORECASE | re.DOTALL
@@ -137,7 +140,178 @@ _PAGE_KINDS = (
     ("tokushoho", ("特定商取引", "特商法", "tokushoho", "commercial", "law")),
     ("company", ("会社概要", "会社案内", "企業情報", "運営会社", "about", "company", "profile")),
     ("privacy", ("プライバシー", "個人情報", "privacy")),
+    (
+        "cases",
+        ("施工事例", "施工実績", "施工例", "事例", "実績", "作品", "works", "case", "gallery"),
+    ),
+    ("news", ("お知らせ", "ニュース", "新着", "ブログ", "news", "blog", "topics")),
 )
+_DATE_RE = re.compile(
+    r"(20\d\d)\s*[./\-年]\s*(1[0-2]|0?[1-9])\s*[./\-月]\s*(3[01]|[12]\d|0?[1-9])(?!\d)"
+)
+#: 更新の日ではない日付（会社の設立日・許可の日・規約の制定日など）の、前と後ろの言葉
+_NOT_UPDATE_BEFORE_RE = re.compile(
+    r"(設立|創業|創立|生年月日|許可|制定|改定|改訂|施行|©|copyright|\(c\))[^\d]{0,8}$", re.I
+)
+_NOT_UPDATE_AFTER_RE = re.compile(r"^\s*日?\s*[(（]?\s*(設立|創業|創立|制定|改定|改訂|施行)")
+
+
+def latest_date(text: str, today: date) -> str | None:
+    """ページの文字から、いちばん新しい日付を読む（今日と、それより先の日付は数えない）。
+
+    今日の日付は、カレンダーや時計が自動で出していることが多いので数えない。会社の設立日や
+    規約の制定日も、サイトの更新の日ではないので数えない。
+    """
+    found = []
+    flat = western_years(text)
+    for hit in _DATE_RE.finditer(flat):
+        if _NOT_UPDATE_BEFORE_RE.search(flat[max(0, hit.start() - 16) : hit.start()]):
+            continue
+        if _NOT_UPDATE_AFTER_RE.match(flat[hit.end() : hit.end() + 12]):
+            continue
+        try:
+            day = date(*(int(g) for g in hit.groups()))
+        except ValueError:
+            continue
+        if day < today:
+            found.append(day)
+    return max(found).isoformat() if found else None
+
+
+# ---- 事実と証拠の照合（lead add / lead update） ---------------------------------------
+#
+# AI が調査メモや優先条件の記録に書いた事実が、書かれたページに本当にあるかを確かめる。
+# 日付は「年と月」が同じものがページにあるか（更新の日として使うときは、設立日などを除く）。
+# 日付のない事実は、その事実の言葉の切れ端がページにどれだけあるかで見る（言い換えは許す）。
+
+_COPYRIGHT_RE = re.compile(r"(©|copyright|\(c\))[^\d]{0,8}$", re.I)
+_Y_RE = re.compile(r"((?:19|20)\d\d)\s*年")
+_YM_RE = re.compile(r"((?:19|20)\d\d)\s*[./\-年]\s*(1[0-2]|0?[1-9])(?!\d)")
+#: 「最新は〜」「〜以降ない」のように、それより新しい日付がないことを言う言葉
+_NEWEST_RE = re.compile(r"最新|最後|以降|止ま|途絶")
+#: 日付のない事実は、言葉のこの割合（かつ2つ以上）がページにあれば、載っているとみなす
+CLAIM_SHARE = 0.4
+_ERA_RE = re.compile(r"(令和|平成|昭和)\s*(元|\d{1,2})\s*年")
+_ERA_START = {"令和": 2018, "平成": 1988, "昭和": 1925}
+#: 事実の中身でない、ページのことを言う言葉（照合しない）
+_META_WORDS = "ページ サイト トップ 一覧 記載 最新 更新 日付 情報 内容 写真 画像 案内"
+#: 「最新は〜」と言う日付より、これだけ（月）新しい日付がページにあれば、食い違いとみなす
+NEWER_MONTHS = 3
+#: 事実の言葉（漢字・カタカナ・英数字の2文字以上の続き）
+_TOKEN_RE = re.compile(r"[一-龥々]{2,}|[ァ-ヶー]{2,}|[A-Za-z0-9]{2,}")
+
+
+def western_years(text: str) -> str:
+    """和暦の年（令和4年など）を、西暦の年（2022年）に書き換える。"""
+
+    def year(m: re.Match[str]) -> str:
+        n = 1 if m.group(2) == "元" else int(m.group(2))
+        return f"{_ERA_START[m.group(1)] + n}年"
+
+    return _ERA_RE.sub(year, unicodedata.normalize("NFKC", text))
+
+
+def _token_found(token: str, page: str) -> bool:
+    """言葉がページにあるか。漢字の長い言葉は、半分以上の2文字がページにあればよい（言い換え）。"""
+    if token in page:
+        return True
+    if len(token) < 4 or not re.fullmatch(r"[一-龥々]+", token):
+        return False
+    pairs = {token[i : i + 2] for i in range(len(token) - 1)}
+    return sum(p in page for p in pairs) * 2 >= len(pairs)
+
+
+def fact_found(claim: str, page: str, ignore: str = "") -> bool:
+    """日付のない事実が、ページに載っているとみなせるか。"""
+    from salesai.textcheck import GENERIC_WORDS
+
+    skip = (
+        set(GENERIC_WORDS.split())
+        | set(_META_WORDS.split())
+        | set(_TOKEN_RE.findall(unicodedata.normalize("NFKC", ignore)))
+    )
+    tokens = [w for w in dict.fromkeys(_TOKEN_RE.findall(western_years(claim))) if w not in skip]
+    if not tokens:
+        return True
+    flat = re.sub(r"\s+", "", western_years(page))
+    found = sum(_token_found(w, flat) for w in tokens)
+    return found >= (1 if len(tokens) <= 3 else 2) and found >= len(tokens) * CLAIM_SHARE
+
+
+ReadPage = Callable[[str], str]
+
+
+def read_page(url: str) -> str:
+    """照合のためにページを読み、読める文字にして返す。失敗したら OSError など。"""
+    return page_text(fetch(url))[0]
+
+
+def _months(text: str, updates_only: bool) -> list[tuple[int, int]]:
+    flat = western_years(text)
+    out = []
+    for hit in _YM_RE.finditer(flat):
+        if updates_only and (
+            _NOT_UPDATE_BEFORE_RE.search(flat[max(0, hit.start() - 16) : hit.start()])
+            or _NOT_UPDATE_AFTER_RE.match(re.sub(r"^[./\-]?\d{1,2}", "", flat[hit.end() :])[:12])
+        ):
+            continue
+        out.append((int(hit.group(1)), int(hit.group(2))))
+    return out
+
+
+def _page_years(page: str, updates_only: bool) -> set[int]:
+    flat = western_years(page)
+    out = {y for y, _ in _months(page, updates_only)}
+    for hit in _Y_RE.finditer(flat):
+        before = flat[max(0, hit.start() - 16) : hit.start()]
+        if _COPYRIGHT_RE.search(before) or (updates_only and _NOT_UPDATE_BEFORE_RE.search(before)):
+            continue  # 著作権表示の年は、いつも今年なので数えない
+        out.add(int(hit.group(1)))
+    return out
+
+
+def _check_years(page: str, claim: str, years: list[int], updates_only: bool) -> str:
+    """年だけの日付（「最新は2025年」）を確かめる。その年がページにあり、最新なら、より新しい年がないこと。"""
+    on_page = _page_years(page, updates_only)
+    if not set(years) <= on_page:
+        return "missing"
+    newer = [y for y in on_page if max(years) < y <= date.today().year]
+    return "missing" if _NEWEST_RE.search(claim) and newer else "ok"
+
+
+def confirm_claim(
+    url: str,
+    claim: str,
+    *,
+    ignore: str = "",
+    updates_only: bool = False,
+    reader: ReadPage | None = None,
+) -> str:
+    """事実がページに載っているか。"ok"・"missing"（載っていない）・"unreadable"（読めない）。
+
+    ignore は、どのページにも載っている言葉（会社名など）。それだけ合っても載っているとみなさない。
+    updates_only は、日付を更新の日として確かめるとき（設立日・規約の日付・未来の日付は数えない）。
+    """
+    try:
+        page = (reader or read_page)(url)
+    except (OSError, urllib.error.URLError, ValueError, http.client.HTTPException):
+        return "unreadable"
+    claimed = _months(claim, False)
+    years = [int(y) for y in _Y_RE.findall(western_years(claim))]
+    if years and not claimed:
+        return _check_years(page, claim, years, updates_only)
+    if claimed:
+        on_page = set(_months(page, updates_only))
+        if not set(claimed) <= on_page:
+            return "missing"
+        today = date.today()
+        y, m = max(claimed)
+        limit = divmod(y * 12 + m - 1 + NEWER_MONTHS, 12)
+        newer = [d for d in on_page if (limit[0], limit[1] + 1) <= d <= (today.year, today.month)]
+        return "missing" if _NEWEST_RE.search(claim) and newer else "ok"
+    return "ok" if fact_found(claim, page, ignore) else "missing"
+
+
 _SNS_HOSTS = {
     "instagram": "instagram.com/",
     "x": ("twitter.com/", "x.com/"),
@@ -179,15 +353,20 @@ def precheck(
     url: str,
     fetcher: Fetcher | None = None,
     sleep: Callable[[float], None] | None = None,
+    today: date | None = None,
 ) -> dict[str, object]:
-    """サイトの定型ページを読み、機械で分かることを返す（AI が読む前の下調べ）。"""
-    import time
+    """サイトの定型ページを読み、機械で分かることを返す（AI が読む前の下調べ）。
 
+    latest_update は、読んだページの中でいちばん新しい日付と、そのページ（更新の止まりの目安）。
+    """
+    from salesai.clock import system_clock
     from salesai.textcheck import detect_no_solicit
 
     get = fetcher or fetch
     wait = sleep or time.sleep
+    day = today or system_clock().date()
     out: dict[str, object] = {
+        "latest_update": None,
         "url": url,
         "pages": [],
         "emails": [],
@@ -222,8 +401,11 @@ def precheck(
         except (OSError, urllib.error.URLError, ValueError) as err:
             errors.append(f"{page}: 読み込めませんでした（{type(err).__name__}）")
             continue
-        pages.append({"kind": kind, "url": page})
         text, mailtos = page_text(source)
+        entry = {"kind": kind, "url": page}
+        if newest := latest_date(text, day):
+            entry["latest_date"] = newest
+        pages.append(entry)
         for found in sorted(mailtos | {m.lower() for m in _EMAIL_TEXT_RE.findall(text)}):
             if rules_email_ok(found):
                 emails.setdefault(found, page)
@@ -252,6 +434,10 @@ def precheck(
                     if target and target not in seen and all(t != target for _, t in queue):
                         queue.append((page_kind, target))
                     break
+    dated = [p for p in pages if "latest_date" in p]
+    if dated:
+        top = max(dated, key=lambda p: p["latest_date"])
+        out["latest_update"] = {"date": top["latest_date"], "url": top["url"]}
     out.update(
         pages=pages,
         emails=[{"email": e, "url": u} for e, u in emails.items()],

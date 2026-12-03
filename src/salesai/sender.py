@@ -13,7 +13,7 @@ import sqlite3
 import time as _time
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -356,16 +356,6 @@ def run(
     accs = [
         a for a in accounts_mod.list_accounts(conn, enabled_only=True) if not a.paused_at(clock())
     ]
-    domains = tracked_domains(conn, accs)
-    # 自分のサイトへのリンクに、アクセス解析用の目印を付ける（署名はフッターに入るので先に付ける）
-    cfg = replace(
-        cfg,
-        sender=replace(
-            cfg.sender,
-            signature=linktag.tag_links(cfg.sender.signature, domains),
-            url=linktag.tag_links(cfg.sender.url, domains),
-        ),
-    )
     now = clock()
     state = _load_state(conn, now, cfg.timezone, dry_run)
     interval = rules.effective_min_interval(cfg.min_interval_seconds)
@@ -501,7 +491,10 @@ def tracked_domains(
 
 
 def _tagged_body(conn: sqlite3.Connection, row: sqlite3.Row) -> str:
-    """承認された本文に、送るときだけ目印を付ける（保存されている本文は変えない）。"""
+    """承認された本文に、送るときだけ目印を付ける（保存されている本文は変えない）。
+
+    署名とウェブサイトの URL には付けず、入れたとおりに載せる（相手が読む場所のため）。
+    """
     return linktag.tag_links(str(row["body_final"]), tracked_domains(conn))
 
 

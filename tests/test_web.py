@@ -281,6 +281,10 @@ def test_reject_and_redo(client: TestClient, conn: sqlite3.Connection) -> None:
     assert "短く" in page.text
     assert 'class="on" aria-current="page">作り直し中' in page.text  # 開いているタブが分かる
     assert 'aria-current="page">却下' in client.get("/queue?status=rejected").text
+    # AI が書き直せなかった文面は、作り直し中のまま人が却下できる
+    assert "書き直せなかったとき" in client.get(f"/queue?status=redo_requested&id={d1['id']}").text
+    post(client, f"/drafts/{d1['id']}/reject")
+    assert drafts.get_draft(conn, d1["id"])["status"] == "rejected"
 
 
 def test_body_over_limit_cannot_be_saved(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -724,6 +728,29 @@ def test_templates_screen(client: TestClient, conn: sqlite3.Connection) -> None:
     assert r.status_code == 303 and "msg=" in r.headers["location"]
     r = post(client, "/templates/delete", {"file": "default.md"})  # 最後の1つ
     assert "error=" in r.headers["location"]
+
+
+def test_template_with_numbers_not_in_settings_is_saved_with_a_warning(
+    client: TestClient, conn: sqlite3.Connection, home: Paths
+) -> None:
+    from urllib.parse import unquote_plus
+
+    setup_done(conn)
+    path = home.strategy / "messaging.md"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace("## 使える実績\n", "## 使える実績\n- 12件の制作\n"), encoding="utf-8"
+    )
+    strategy.commit(conn, home.profile, home.strategy, "実績")
+    form = {"file": "default.md", "name": "基本", "target": ""}
+    r = post(client, "/templates/save", {**form, "body": "これまで12社の制作をお手伝いしました。"})
+    where = unquote_plus(r.headers["location"])
+    assert "保存しました" in where and "実績の数字に、見直すとよい点があります" in where
+    assert "12社" in strategy.list_templates(home.strategy)[0].body  # 保存は止めない
+    assert "実績の数字「12社」" in client.get("/templates?file=default.md").text
+    r = post(client, "/templates/save", {**form, "body": "これまで12件の制作をお手伝いしました。"})
+    assert "見直すとよい点" not in unquote_plus(r.headers["location"])
+    assert "見直すとよい点" not in client.get("/templates?file=default.md").text
 
 
 def test_signature_is_saved_and_previewed(client: TestClient, conn: sqlite3.Connection) -> None:

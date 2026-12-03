@@ -53,6 +53,8 @@ AI と人の操作はすべて `salesai` コマンドを通ります（開発ド
 | `salesai lead today` | 送信の設定から1日に送れる枠（メール・フォーム）を出し、まだ送っていない送信対象（在庫）と比べて、足りない件数（`need`）を返す。今日登録した件数と、営業ロジックの「毎日の収集」の調べる上限も返す。`done` が true なら探すのをやめてよい。在庫は、下書きを作る候補と同じ条件（評価が「営業対象外」でなく、スコア `min_score`＝40点以上か未採点）で数える。`to_draft` は今日作る下書きの数（送れる枠 − まだ送っていない下書き）、`regions` は対象の都道府県（空なら制限なし） |
 | `salesai lead update --data '{"id": N, …}'` | 調査結果（スコア・SNS・年商など）を書き足す。会社名と URL は変えられない |
 | `salesai account test-send --id N` | 送信アドレス自身に、営業のメールと同じ形のテストメールを1通送る（営業先には送らない。1日3通まで。送信の記録には数えない） |
+| `salesai lead add`（優先条件） | 営業ロジックの「## 優先条件（WANT）」に条件があれば、`priority_checks`（`[{"condition", "met", "evidence", "url"}]`。`met` は true / false / null＝未確認）に全部の条件を書く。当てはまる証拠（事実と URL）が1つもなければ、点数は69点までになる |
+| `salesai lead add`（照合と除外） | `memo` の事実と `priority_checks` の証拠を、書かれた URL のページで照合する（日付は年と月、和暦も読む。設立日などは更新の日として数えない）。メモの事実が1つも見つからなければ保存しない。証拠が見つからない優先条件は未確認に戻し、`notes` で知らせる。「## 足切り」「## 除外条件」のうちスクリプトが確かめない条件は、`exclusion_checks` に1つずつ記録する（必須）。当てはまる相手は保存せず、外した記録に残す。結果の `counted` は、送れる数に数えるか（40点未満は数えない） |
 | `salesai lead add`（地域） | 営業ロジックの「## 地域」に「- 対象の都道府県: 東京都、神奈川県」と書くと、`region`（所在地の都道府県）がないリード・対象外の地域のリードは登録しない |
 | `salesai sheet export --xlsx` | シートの7つのタブを、1つの .xlsx（`data/exports/sheets/営業AI_シート.xlsx`）にも書き出す。スプレッドシートの「インポート → スプレッドシートを置換」で全タブを入れ替えられる。管理画面の「リスト」「レポート」のボタンと同じ |
 | （予定）`salesai profile export` / `import`・`salesai uninstall` | 営業の設定の書き出し・読み込み（M11）と、アンインストール（M8）。開発ドキュメント 3.4 を参照 |
@@ -60,7 +62,7 @@ AI と人の操作はすべて `salesai` コマンドを通ります（開発ド
 | `salesai lead recheck [id …]` | 「営業お断り」の判定を、いまの検出ルールでやり直す（メモの「お断りの表記はなかった」を誤って拾ったものを戻す）。拒否の表示が少しでも見つかれば対象外のまま |
 | `salesai lead seen --domains <URL…>` | 調べる前に、ドメインごとに登録済み（lead）・外した（rejected）・候補にある（candidate）・新しい（new）を返す。`new` だけを調べる |
 | `salesai lead reject --data '{"url","reason"}'` | 調べて外した会社を、ドメイン・会社名・理由だけで記録する（次から `seen` で外した扱い）。`lead add` が地域外・Instagram なし（必須のとき）で断った相手は自動で記録する。あとで登録すれば記録は消える |
-| `salesai lead precheck <URL>` | 営業先サイトのトップと、会社概要・問い合わせ・特定商取引法の表記・プライバシーポリシーを間をあけて5ページまで読み（robots.txt に従う）、メールと掲載ページ・営業お断りの表記・所在地の都道府県・フォームと CAPTCHA・サイトからリンクされた SNS を返す。Instagram などの SNS は読まない（リンクだけ） |
+| `salesai lead precheck <URL>` | 営業先サイトのトップと、会社概要・問い合わせ・特定商取引法の表記・プライバシーポリシー・施工事例など・お知らせを間をあけて7ページまで読み（robots.txt に従う）、メールと掲載ページ・営業お断りの表記・所在地の都道府県・フォームと CAPTCHA・サイトからリンクされた SNS・本文にあるいちばん新しい日付（`latest_update`）を返す。Instagram などの SNS は読まない（リンクだけ） |
 | `salesai lead candidates add` / `list` | 一覧ページなどから取った候補を置いておき、古い順に確かめる。登録済み・外した・置いてあるものは飛ばす |
 | `salesai lead searches add --query --kind --found` / `list` | 試した検索語・一覧ページと新しい候補の数を記録し、そこから登録した数・送信対象・営業したいの数と合わせて返す |
 | `salesai report --by source` | 探し方（`source_list`）ごとの登録数・送信対象・営業したい率 |
@@ -71,7 +73,7 @@ AI と人の操作はすべて `salesai` コマンドを通ります（開発ド
 | `salesai form map-put --data '<JSON>'` | 問い合わせフォームの項目対応表を検証して保存する |
 | `salesai demo seed` | 架空の事業者でデモ用のデータを作る。`--db data/demo.db` のように demo で始まる DB にだけ入れられる |
 | `salesai sheet export [--tab 営業リスト]` | スプレッドシートの7タブに貼る表を JSON と CSV（`data/exports/sheets/`）で書き出す |
-| `salesai draft put --data '<JSON>'` | 下書きを保存。`{"lead_id", "subject", "body"}`、再作成依頼への書き直しは `{"draft_id", …}` |
+| `salesai draft put --data '<JSON>'` | 下書きを保存。`{"lead_id", "subject", "body"}`、再作成依頼への書き直しは `{"draft_id", …}`。調査メモに事実とページの URL がない相手（`no_grounds`）と、同じ会社にすでに文面がある相手（`same_company`）には保存できない。結果の `advice` は直したほうがよい点（「使える実績」「提供サービス」にない実績の数字、最近のほかの文面と同じ文が多いことなど。保存は止めない） |
 | `salesai draft list [--status redo_requested] [--full]` | 状態で下書きを取り出す |
 | `salesai send [--preview] [--dry-run] [--limit N] [--channel all/email/form]` | 承認済みを固定ルールに通して送信。`--preview` は事前判定だけ、`--dry-run` は試験モード。フォームは送信前後の画面を `data/screenshots/` に残す |
 | `salesai replies sync` | 返信を取り込み、分類して停止リストを更新 |

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
+import unicodedata
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -13,7 +15,7 @@ from salesai import rules
 from salesai.clock import iso, system_clock
 from salesai.db import audit
 from salesai.errors import NotFoundError, ValidationError
-from salesai.textcheck import detect_no_solicit
+from salesai.textcheck import detect_no_solicit, generic_grams, grams
 
 ELIGIBILITY = ("ok", "no_solicit", "captcha", "no_contact", "excluded")
 
@@ -194,12 +196,72 @@ class LeadInput:
     #: 見つけた探し方（search：検索 / list：一覧ページ / instagram）と、その検索語や一覧ページ
     source_kind: str = ""
     source_list: str = ""
+    #: 優先条件を確かめた記録（保存する形の JSON）
+    priority_checks: str = ""
 
 
 #: 見つけた探し方
 SOURCE_KINDS = ("", "search", "list", "instagram")
 _FIELDS = {f for f in LeadInput.__dataclass_fields__}
 _UPDATE_FIELDS = _FIELDS - {"company", "url"}
+
+
+def _parse_priority_checks(value: Any, errors: list[str]) -> str:
+    """優先条件を確かめた記録を検証する。当てはまる・当てはまらないには、事実とページが要る。"""
+    if not isinstance(value, list) or not all(isinstance(c, dict) for c in value):
+        errors.append(
+            'priority_checks は [{"condition": "条件", "met": true/false/null, '
+            '"evidence": "確かめた事実", "url": "確かめたページ"}] の形にしてください'
+        )
+        return ""
+    out: list[dict[str, Any]] = []
+    for c in value:
+        condition = str(c.get("condition") or "").strip()
+        met = c.get("met")
+        evidence = str(c.get("evidence") or "").strip()
+        url = str(c.get("url") or "").strip()
+        if (
+            not condition
+            or met not in (True, False, None)
+            or isinstance(met, int | float) != (isinstance(met, bool))
+        ):
+            errors.append("priority_checks の condition は必須、met は true・false・null です")
+        elif met is not None and (not evidence or not _valid_url(url)):
+            errors.append(
+                f"priority_checks「{condition}」は、確かめた事実（evidence）と"
+                "ページ（url）を書いてください。確かめられなければ met を null にします"
+            )
+        else:
+            known = {"condition": condition[:200], "met": met}
+            out.append({**known, "evidence": evidence[:300], "url": url[:500]})
+    return json.dumps(out, ensure_ascii=False)
+
+
+#: 優先条件を1つも確かめられていない相手の、点数の上限（70点以上が「優先」）
+UNPROVEN_SCORE_MAX = 69
+
+
+def apply_priorities(lead: LeadInput, conditions: tuple[str, ...]) -> LeadInput:
+    """優先条件を、すべて確かめた記録があるか調べる。当てはまる証拠がなければ優先の点にしない。"""
+    if not conditions:
+        return lead
+    checks = {c["condition"]: c for c in json.loads(lead.priority_checks or "[]")}
+    missing = [c for c in conditions if c not in checks]
+    strange = [c for c in checks if c not in conditions]
+    if missing or strange:
+        raise ValidationError(
+            "priority_checks_required",
+            "優先条件を確かめた記録が足りません",
+            hint="priority_checks に、targeting.md の「## 優先条件」を1つずつ、"
+            "書かれたとおりの言葉で入れてください（確かめられなければ met は null）。"
+            + (f"足りない: {' / '.join(missing)}。" if missing else "")
+            + (f"条件にない: {' / '.join(strange)}。" if strange else ""),
+        )
+    proven = any(checks[c]["met"] is True for c in conditions)
+    if proven or lead.fit_score is None or lead.fit_score <= UNPROVEN_SCORE_MAX:
+        return lead
+    note = f"\n優先条件に当てはまる証拠がないため、{UNPROVEN_SCORE_MAX}点まで"
+    return replace(lead, fit_score=UNPROVEN_SCORE_MAX, fit_reason=lead.fit_reason + note)
 
 
 def _parse_common(
@@ -281,6 +343,8 @@ def _parse_common(
             out[reason] = str(obj[reason]).strip()
         elif reason in obj:
             out[reason] = str(obj.get(reason) or "").strip()
+    if "priority_checks" in obj:
+        out["priority_checks"] = _parse_priority_checks(obj["priority_checks"], errors)
     if "evidence_urls" in obj:
         urls = obj["evidence_urls"]
         if isinstance(urls, str):
@@ -345,6 +409,130 @@ def verify_email(lead: LeadInput) -> LeadInput:
     return lead
 
 
+_MEMO_PART_RE = re.compile(r"(.*?)[（(]?\s*(https?://[^\s）)]+)\s*[）)]?", re.DOTALL)
+
+
+def memo_facts(memo: str) -> list[tuple[str, str]]:
+    """調査メモを、事実とそのページの組に分ける（URL の前に書いた文が、その URL の事実）。"""
+    out = []
+    for text, url in _MEMO_PART_RE.findall(memo or ""):
+        fact = text.strip(" 　。、,.\n")
+        if fact:
+            out.append((fact, url.rstrip("。、,.")))
+    return out
+
+
+def verify_claims(
+    company: str, memo: str | None, checks: list[dict[str, Any]] | None
+) -> tuple[list[dict[str, Any]] | None, list[str]]:
+    """メモの事実と、優先条件の証拠が、書かれたページに載っているかを確かめる。
+
+    - メモ：読めたページに、事実が1つも載っていなければ登録しない（ValidationError）。
+      載っていない事実があれば、知らせる。ページが読めないときは、確かめずに通す。
+    - 優先条件：証拠がページに載っていなければ「未確認」（met を null）に戻す。
+    戻り値は、直した優先条件の記録と、知らせること。
+    """
+    from salesai import pagecheck
+
+    pages: dict[str, str] = {}
+
+    def reader(url: str) -> str:
+        if url not in pages:
+            pages[url] = pagecheck.read_page(url)
+        return pages[url]
+
+    notes: list[str] = []
+    facts = memo_facts(memo or "")
+    if facts:
+        results = [
+            (fact, url, pagecheck.confirm_claim(url, fact, ignore=company, reader=reader))
+            for fact, url in facts
+        ]
+        missing = [f"「{fact[:60]}」（{url}）" for fact, url, r in results if r == "missing"]
+        if missing and not any(r == "ok" for _, _, r in results):
+            raise ValidationError(
+                "memo_not_on_page",
+                "調査メモの事実が、書いたページに見つかりません",
+                hint="そのページに載っている言葉で事実を書き直すか、事実が載っているページの URL に"
+                "直してください（日付は、ページにある年と月のとおりに）。見つからない: "
+                + " / ".join(missing),
+            )
+        notes += [f"メモの事実がページに見つかりません: {m}" for m in missing]
+    if not checks:
+        return checks, notes
+    fixed = []
+    for c in checks:
+        if c.get("met") is not None and c.get("evidence") and c.get("url"):
+            r = pagecheck.confirm_claim(
+                str(c["url"]), str(c["evidence"]), ignore=company, updates_only=True, reader=reader
+            )
+            if r == "missing":
+                notes.append(
+                    f"優先条件「{c.get('condition')}」の証拠が、ページに見つからないため未確認にしました"
+                    "（日付は、更新の日として載っているものだけを数えます。設立日や画像の名前は数えません）"
+                )
+                c = {**c, "met": None, "evidence": f"（ページで確かめられず）{c['evidence']}"[:300]}
+        fixed.append(c)
+    return fixed, notes
+
+
+def check_lead_claims(lead: LeadInput) -> tuple[LeadInput, list[str]]:
+    """登録の前に、メモと優先条件の証拠をページで確かめる。"""
+    checks = priority_list(lead.priority_checks) if lead.priority_checks else None
+    fixed, notes = verify_claims(lead.company, lead.memo, checks)
+    if fixed is not None and fixed != checks:
+        lead = replace(lead, priority_checks=json.dumps(fixed, ensure_ascii=False))
+    return lead, notes
+
+
+def exclusion_reason(value: Any, conditions: tuple[str, ...]) -> str | None:
+    """除外の条件を確かめた記録を調べ、当てはまる条件があればその理由を返す。
+
+    条件ごとの記録（当てはまる true・当てはまらない false・未確認 null）が必須。
+    当てはまるときは、確かめた事実とページが要る。
+    """
+    if not conditions:
+        return None
+    rows = value if isinstance(value, list) else None
+    if rows is None or not all(isinstance(c, dict) for c in rows):
+        rows = []
+    checks = {str(c.get("condition") or "").strip(): c for c in rows}
+    missing = [c for c in conditions if c not in checks]
+    bad = [
+        c
+        for c in conditions
+        if c in checks
+        and (
+            checks[c].get("met") not in (True, False, None)
+            or (
+                checks[c].get("met") is True
+                and (
+                    not checks[c].get("evidence") or not _valid_url(str(checks[c].get("url") or ""))
+                )
+            )
+        )
+    ]
+    if missing or bad:
+        raise ValidationError(
+            "exclusion_checks_required",
+            "除外の条件を確かめた記録が足りません",
+            hint='exclusion_checks に [{"condition": "条件", "met": true/false/null}] の形で、'
+            "targeting.md の「## 足切り」「## 除外条件」の次の条件を1つずつ、書かれたとおりの言葉で"
+            "入れてください。当てはまる（true）ときは evidence（確かめた事実）と"
+            " url（ページ）も書きます。"
+            + (f"足りない: {' / '.join(missing)}。" if missing else "")
+            + (f"直す: {' / '.join(bad)}。" if bad else ""),
+        )
+    hit = next((c for c in conditions if checks[c].get("met") is True), None)
+    return f"除外: {hit[:60]}" if hit else None
+
+
+def counts_toward_target(lead: dict[str, Any]) -> bool:
+    """送れる数（lead today の stock）に数えるリードか（sendable_stock と同じ条件）。"""
+    score = lead.get("fit_score")
+    return lead.get("eligibility") == "ok" and (score is None or int(score) >= MIN_SEND_SCORE)
+
+
 def judge(lead: LeadInput) -> tuple[str, str]:
     """適格判定と、その根拠の文言を返す（FR-03）。"""
     found = detect_no_solicit(lead.no_solicit_text, lead.memo)
@@ -360,7 +548,13 @@ def judge(lead: LeadInput) -> tuple[str, str]:
 #: 既存のリードにまとめるとき、空いていれば補う項目
 _FILL = ("industry", "region", "size", "form_url", "memo", *TEXT_FIELDS)
 #: 新しい調査結果があれば上書きする項目
-_OVERWRITE = ("fit_score", "fit_reason", "similarity_score", "similarity_reason")
+_OVERWRITE = (
+    "fit_score",
+    "fit_reason",
+    "similarity_score",
+    "similarity_reason",
+    "priority_checks",
+)
 
 
 def _merge_updates(existing: sqlite3.Row, lead: LeadInput) -> dict[str, Any]:
@@ -450,9 +644,10 @@ def add_lead(
         " source_url, memo, eligibility, eligibility_evidence, created_at, updated_at,"
         " category, owner_name, business, instagram_url, other_sns, sns_activity, revenue,"
         " employees, stores, fit_score, fit_reason, similarity_score, similarity_reason,"
-        " evidence_urls, verified, source, email_source_url, source_kind, source_list)"
+        " evidence_urls, verified, source, email_source_url, source_kind, source_list,"
+        " priority_checks)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-        " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             lead.company,
             domain,
@@ -487,6 +682,7 @@ def add_lead(
             lead.email_source_url,
             lead.source_kind,
             lead.source_list,
+            lead.priority_checks,
         ),
     )
     # 候補の置き場にあれば「確かめた」にする
@@ -846,3 +1042,76 @@ def exclude_lead(
     )
     audit(conn, actor, "lead.exclude", str(lead_id), reason)
     return get_lead(conn, lead_id)
+
+
+# ---- 文面の根拠（調査メモ） ------------------------------------------------------------------
+
+_MEMO_URL_RE = re.compile(r"https?://\S+")
+_MEMO_MIN = 10
+
+
+def priority_list(value: Any) -> list[dict[str, Any]]:
+    """保存した記録を、画面に出す形に戻す（読めなければ空）。"""
+    try:
+        data = json.loads(str(value or "[]"))
+    except ValueError:
+        return []
+    return [c for c in data if isinstance(c, dict)] if isinstance(data, list) else []
+
+
+def cap_unproven(
+    conn: sqlite3.Connection, lead_id: int, obj: dict[str, Any], conditions: tuple[str, ...]
+) -> dict[str, Any]:
+    """点数を書き足すときも、優先条件に当てはまる証拠がなければ優先の点にしない。"""
+    score = obj.get("fit_score")
+    if not conditions or not isinstance(score, int) or score <= UNPROVEN_SCORE_MAX:
+        return obj
+    raw = obj.get("priority_checks")
+    if raw is None:
+        raw = json.loads(get_lead(conn, lead_id)["priority_checks"] or "[]")
+    if isinstance(raw, list) and any(
+        isinstance(c, dict) and c.get("met") is True and c.get("condition") in conditions
+        for c in raw
+    ):
+        return obj
+    return {**obj, "fit_score": UNPROVEN_SCORE_MAX}
+
+
+def has_grounds(lead: dict[str, Any]) -> bool:
+    """調査メモに、事実の文とそのページの URL があるか。"""
+    memo = str(lead.get("memo") or "")
+    fact = re.sub(r"[\s（）()「」、。,.]+", "", _MEMO_URL_RE.sub("", memo))
+    return bool(_MEMO_URL_RE.search(memo)) and len(fact) >= _MEMO_MIN
+
+
+def uses_grounds(body: str, lead: dict[str, Any]) -> bool:
+    """本文が、調査メモの事実に触れているか（会社名・業種・事業内容にもある言葉は数えない）。"""
+    memo = _MEMO_URL_RE.sub(" ", str(lead.get("memo") or ""))
+    common = " ".join(
+        str(lead.get(k) or "") for k in ("company", "industry", "region", "business", "owner_name")
+    )
+    return bool((grams(memo) - generic_grams(common)) & grams(body))
+
+
+_CORP_RE = re.compile(r"株式会社|有限会社|合同会社|合資会社|合名会社|一般社団法人|[（(][株有][)）]")
+
+
+def _company_key(name: str) -> str:
+    return re.sub(r"\s+", "", _CORP_RE.sub("", unicodedata.normalize("NFKC", name))).lower()
+
+
+def same_company_contacted(conn: sqlite3.Connection, lead: dict[str, Any]) -> int | None:
+    """名前と都道府県が同じで、すでに文面がある別のリードの id。
+
+    サイトを2つ持つ会社に、2通作らないため。
+    """
+    key = _company_key(str(lead["company"]))
+    pref = re.match(r".{2,3}?[都道府県]", str(lead["region"] or ""))
+    if not key or pref is None:
+        return None
+    rows = conn.execute(
+        "SELECT DISTINCT l.id, l.company FROM leads l JOIN drafts d ON d.lead_id = l.id"
+        " WHERE l.id != ? AND d.status != 'rejected' AND l.region LIKE ? ORDER BY l.id",
+        (lead["id"], pref.group(0) + "%"),
+    )
+    return next((int(r["id"]) for r in rows if _company_key(r["company"]) == key), None)

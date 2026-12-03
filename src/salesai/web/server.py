@@ -55,6 +55,7 @@ from salesai import (
     strategy,
     strategy_form,
     terms,
+    upgrades,
     workspace,
 )
 from salesai import accounts as accounts_mod
@@ -372,6 +373,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     templates.env.filters["linkify"] = _linkify
     # アプリの窓の中で開いているか（外部のページは、アプリがいつものブラウザで開く）
     templates.env.globals["in_app"] = os.environ.get("SALESAI_APP") == "1"
+    templates.env.filters["priority_checks"] = leads.priority_list
     templates.env.globals["line_styles"] = rules.LINE_STYLES
     # 更新のあとに古い見た目（CSS）や動き（JS）が残らないよう、版と更新時刻を付けて読み込ませる
     stamp = max(int((HERE / "static" / n).stat().st_mtime) for n in ("app.css", "htmx.min.js"))
@@ -807,14 +809,19 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
     def strategy_proposal(
         proposal_id: int, action: str, conn: sqlite3.Connection = Depends(get_conn)
     ) -> Response:
-        """週次の振り返りで AI が出した改善案を、人が確定する・見送る（AI 用のコマンドはない）。"""
+        """改善案（AI の振り返り・アプリの更新）を、人が確定する・見送る（AI 用はない）。"""
         try:
             if action == "apply":
                 version = proposals.apply(
                     conn, paths.profile, paths.strategy, proposal_id, now=clock()
                 )
-                old = drafts.outdated_drafts(conn)
-                n = len(old["untouched"]) + len(old["edited"])
+                if proposals.get(conn, proposal_id)["kind"] == "system":
+                    return flash_redirect(
+                        "/home",
+                        msg=f"営業の設定を版 {version} に更新しました。"
+                        "次に採点する会社から、新しい配点で採点します",
+                    )
+                n = sum(o.old_version for o in drafts.find_outdated(conn, paths.profile))
                 more = (
                     f"承認待ちの {n} 件は前の版で作った文面です。"
                     "承認・送信の画面で書き直しを頼めます"
@@ -1628,7 +1635,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             )
         body_max = drafts.body_limit(conn, current, _limits()) if current else 0
         link_domains = sender.tracked_domains(conn, accs)
-        outdated = drafts.outdated_drafts(conn) if status == "draft" else None
+        outdated = drafts.find_outdated(conn, paths.profile) if status == "draft" else []
         tabs = {
             s: conn.execute("SELECT COUNT(*) FROM drafts WHERE status = ?", (s,)).fetchone()[0]
             for s in QUEUE_STATUSES
@@ -1654,10 +1661,18 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             error=error,
             diff_body=_diff(current["body_ai"], current["body_final"]) if current else "",
             diff_subject=_diff(current["subject_ai"], current["subject"]) if current else "",
-            advice=mailguide.check(current["subject"], current["body_final"]) if current else [],
+            advice=drafts.advice(conn, current, strategy.load_messaging(paths.strategy))
+            if current
+            else [],
             job=job,
             outdated=outdated,
-            strategy_now=strategy.current_version(conn),
+            outdated_text=drafts.outdated_summary(outdated, strategy.current_version(conn))
+            if outdated
+            else "",
+            old_ids={o.id for o in outdated if o.old_version},
+            no_intro_ids={o.id for o in outdated if o.no_intro},
+            no_grounds_ids={o.id for o in outdated if o.no_grounds},
+            intro_ready=bool(cfg.sender.company.strip() and cfg.sender.name.strip()),
             edits=edits if current and edits else None,
             only_auto=only_auto,
             auto_sent=auto_sent,
@@ -1673,8 +1688,9 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
 
     @app.post("/drafts/redo_outdated")
     def drafts_redo_outdated(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
-        """前の版で作った承認待ち（人が直していないもの）を、新しい型で書き直してもらう。"""
-        n = drafts.redo_outdated(conn)
+        """前の版で作った・名乗りのない・相手の事実に触れていない承認待ち（人が直していないもの）を
+        書き直してもらう。"""
+        n = drafts.redo_outdated(conn, paths.profile)
         return flash_redirect(
             "/queue",
             msg=f"{n} 件の書き直しを頼みました。AI が書き直すと、承認待ちに戻ります"
@@ -2013,6 +2029,9 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             conn,
             items=items,
             current=current,
+            advice=mailguide.check_numbers(current.body, strategy.load_messaging(paths.strategy))
+            if current
+            else [],
             fields=TEMPLATE_FIELD_LABELS,
             name_max=strategy.TEMPLATE_NAME_MAX,
             body_max=strategy.TEMPLATE_BODY_MAX,
@@ -2044,6 +2063,12 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             if version
             else "変更はありませんでした"
         )
+        # 実績の数字が営業の設定と合わなくても、保存は止めない（画面に見直す点を出す）
+        saved_body = next(
+            t.body for t in strategy.list_templates(paths.strategy) if t.file == saved
+        )
+        if mailguide.check_numbers(saved_body, strategy.load_messaging(paths.strategy)):
+            msg += "。実績の数字に、見直すとよい点があります"
         return flash_redirect(f"/templates?file={quote(saved)}", msg=msg)
 
     @app.post("/templates/delete")
@@ -2301,6 +2326,8 @@ def serve(paths: Paths, port: int = 8765, open_browser: bool = True) -> None:
     try:
         # 前回、動いている途中で管理画面が止まった依頼を「止まった」にする
         airun.mark_interrupted(conn)
+        # 更新の前から使っている営業の設定に足りないものがあれば、改善案を出す（確定は人がする）
+        upgrades.offer_on_startup(conn, paths)
     finally:
         conn.close()
     if os.environ.get("SALESAI_APP") == "1":

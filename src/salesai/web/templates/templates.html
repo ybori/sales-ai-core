@@ -26,6 +26,7 @@
     </div>
     <label for="tpl_body">本文の型</label>
     <textarea id="tpl_body" name="body" rows="18" maxlength="{{ body_max }}" required>{{ current.body if current else '' }}</textarea>
+    {% if advice %}<div class="advice"><b>見直すとよい点</b><ul>{% for a in advice %}<li>{{ a }}</li>{% endfor %}</ul></div>{% endif %}
     <details class="tpl-help"><summary>書き方</summary>
       <ul>
         <li><code>{{ '{{company}}' }}</code> のような差し込み項目は、AI が相手の情報で埋めます。使える項目:

@@ -110,6 +110,12 @@ def published_pages(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(pagecheck, "fetch_public", offline)
 
+    def unreadable(url: str) -> str:
+        raise OSError("テストでは通信しない")
+
+    # メモと証拠の照合も、ページを読まない（読めないページは、確かめずに通す）
+    monkeypatch.setattr(pagecheck, "read_page", unreadable)
+
 
 class FakeClock:
     def __init__(self, start: datetime = WEEKDAY_MORNING) -> None:
@@ -179,6 +185,20 @@ def set_sender(conn: sqlite3.Connection) -> None:
         settings.set_value(conn, k, v)
 
 
+#: 見本の営業の設定の足切り・除外の条件（どれも当てはまらない）
+NOT_EXCLUDED = [
+    {"condition": "大手チェーン・上場企業・その子会社", "met": False},
+    {"condition": "求人サイト・まとめサイト・口コミサイトそのもの", "met": False},
+    {"condition": "個人のブログ・SNS だけで、事業のサイトがない", "met": False},
+]
+
+#: 見本の営業の設定の優先条件（どれも未確認）
+UNCHECKED = [
+    {"condition": "経営者自身が SNS を発信している", "met": None},
+    {"condition": "事業が安定して続いている", "met": None},
+]
+
+
 def add_lead(conn: sqlite3.Connection, n: int, **over: Any) -> dict[str, Any]:
     from salesai import leads
 
@@ -190,7 +210,7 @@ def add_lead(conn: sqlite3.Connection, n: int, **over: Any) -> dict[str, Any]:
         "email_source_url": f"https://www.company{n}.example.jp/contact",
         "industry": "製造業",
         "region": "東京都",
-        "memo": "金属加工",
+        "memo": f"2026年に精密板金の新工場を開設（https://www.company{n}.example.jp/news/）",
         "business": "精密板金加工",
     }
     obj.update(over)

@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 #: AI が文面（型・1社ずつの文面）を作るときに守る決まり
 RULES = """\
@@ -28,7 +29,7 @@ RULES = """\
 1. 順番は「宛名 → あいさつと名乗り → 連絡した理由 → できること → 次の一歩 → 結び」。あいさつは「初めてご連絡いたします。」、名乗りは「〇〇の△△と申します。」に、何をしている者かを1文で添える。
 2. 連絡した理由として、その会社を調べて分かった事実を1つ、良いと感じた点として書く（サイトで見た施工事例・取り組み・メニューなど）。その会社でしか成り立たない一文にする。相手の欠点や足りない所を指摘しない。調べていない事実は書かない。
 3. 困りごとは、相手のことと決めつけず、業界でよく聞く声として書く（「〜というお声をよく伺います」）。「貴社は〜できていない」のような書き方をしない。
-4. できることは1〜2文。同じ業種での実績を、事実で控えめに書く（「お手伝いしてまいりました」）。使える実績にないことは書かない。「必ず」「何倍」「ROI」「圧倒的」のような誇張や保証はしない。
+4. できることは1〜2文。同じ業種での実績を、事実で控えめに書く（「お手伝いしてまいりました」）。使える実績にないことは書かない。件数・社数などの数字は、使える実績の数字と単位のまま書く（「件」を「社」に変えない）。「必ず」「何倍」「ROI」「圧倒的」のような誇張や保証はしない。
 5. 次の一歩は1つだけ。日時や面談は求めず、すぐ役立つ資料（同業の事例・料金の目安など）を送ってよいかを聞く。相手のサイトの改善点や診断のような、頼まれていない評価の申し出はしない。料金を書くなら、資料に目安があると伝える程度にする。
 6. 結びの前に、断りやすい一文を入れる（「ご不要でしたら、ご返信には及びません。」）。結びは「何卒よろしくお願いいたします。」。
 7. 本文は 250〜400 字。スマホの1画面に収まるよう、段落を短くする。
@@ -80,6 +81,16 @@ def self_intro(company: str, name: str) -> str:
     )
 
 
+def _squash(text: str) -> str:
+    """全角・半角と空白の違いをならす。"""
+    return re.sub(r"\s", "", unicodedata.normalize("NFKC", text))
+
+
+def has_intro(body: str, company: str, name: str) -> bool:
+    """本文に名乗り（「〇〇の△△」）があるか。空白と全角・半角の違いは見ない。"""
+    return _squash(f"{company}の{name}") in _squash(body)
+
+
 SUBJECT_SOFT_MAX = 30
 BODY_SOFT_MAX = 400
 _NG_SUBJECT_WORDS = ("無料", "至急", "重要")
@@ -98,8 +109,13 @@ _NG_BODY = (
 _TIMES_RE = re.compile(r"\d+(?:\.\d+)?\s*倍")
 
 
-def check(subject: str, body: str) -> list[str]:
-    """送る前の自動の点検。直したほうがよい点を返す（送るのは止めない）。"""
+def check(
+    subject: str, body: str, *, messaging: str | None = None, about_lead: str = ""
+) -> list[str]:
+    """送る前の自動の点検。直したほうがよい点を返す（送るのは止めない）。
+
+    messaging（messaging.md の中身）を渡すと、自社の実績の数字も確かめる。
+    """
     out: list[str] = []
     subject = subject.strip()
     if len(subject) > SUBJECT_SOFT_MAX:
@@ -118,4 +134,95 @@ def check(subject: str, body: str) -> list[str]:
             out.append(why)
     if _TIMES_RE.search(text) or _TIMES_RE.search(subject):
         out.append("「何倍」のような効果の誇示は避けます")
+    if messaging is not None:
+        out += check_numbers(f"{subject}\n\n{body}", messaging, about_lead)
     return out
+
+
+# ---- 自社の実績の数字 -----------------------------------------------------------------------
+
+#: 数字と照らし合わせる messaging.md の見出し
+FACT_HEADINGS = ("使える実績", "提供サービス")
+#: 実績の数（「1社ずつ」は数ではない）
+_FIGURE_RE = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?[千万億]?)\s*(件|社|名|人|店|校|年|%|倍)(?!ずつ)")
+#: この言葉がある文だけを、自社の実績の文として見る
+_TRACK_RECORD_RE = re.compile(r"これまで|実績|お手伝い|制作|支援|導入")
+#: 自分たちのことだと分かる言葉
+_OURS_RE = re.compile(
+    r"弊社|当社|当方|小社|私ども|わたくしども|私たち|当サービス|お手伝い"
+    r"|(?:制作|支援|導入)(?:させ|いたし|いただ)|(?:し|がけ)てまいり|してきました"
+)
+#: 相手のことを書いていなければ、自分たちのことと読める言葉
+_OURS_SOFT_RE = re.compile(r"(?:制作|支援|導入)し")
+_THEY = r"(?:貴(?:[社店院校園所塾]|事務所|法人|団体|サロン|スクール|教室)|御[社店院校])(?:様)?"
+#: 相手のことを言う言葉（「貴社と同じ」「貴社のような」は、自社の実績を言う前置き）
+_THEIRS_RE = re.compile(
+    rf"{_THEY}(?!と同|と近|のような|に似|同様)|拝見|拝読|感銘|お持ち|いらっしゃ"
+    r"|手[がか掛]けられ|てこられ|ておられ|続けられ|創業|設立|開業"
+)
+#: 相手が主語のとき（「貴社では、…」）は、次の「、」のあとも相手のこと
+_THEIR_TOPIC_RE = re.compile(rf"{_THEY}(?:は|が|も|では|には|におかれ)")
+
+
+def _figures(text: str) -> list[str]:
+    """「12件」「1000社」のような数字と単位（全角・半角と桁区切りの違いはならす）。"""
+    text = re.sub(r"(?<=\d),(?=\d)", "", unicodedata.normalize("NFKC", text))
+    text = re.sub(r"1([件社名人店校])1\1", "", text)  # 「1社1社」は数ではない
+    return [a + b for a, b in _FIGURE_RE.findall(text)]
+
+
+def _sentences(text: str) -> list[str]:
+    """文に分ける。文の途中の改行はつなげ、空行と箇条書きの行では分ける。"""
+    text = re.sub(r"\r\n?", "\n", unicodedata.normalize("NFKC", text))
+    text = re.sub(r"\n(?=\s*[・●○■□◆◇*-])", "\n\n", text)
+    parts = re.split(r"[。!?]|\n\s*\n", text)
+    return [re.sub(r"\s*\n\s*", "", p).strip() for p in parts if p.strip()]
+
+
+def _facts(messaging: str) -> set[str]:
+    """messaging.md の「使える実績」「提供サービス」に書かれた数字と単位。"""
+    text = re.sub(r"<!--.*?-->", "", messaging, flags=re.DOTALL)  # 書き方の例は読まない
+    found: set[str] = set()
+    for h in FACT_HEADINGS:
+        m = re.search(rf"^##\s+{h}\s*$(.*?)(?=^##\s|\Z)", text, re.MULTILINE | re.DOTALL)
+        found |= set(_figures(m.group(1))) if m else set()
+    return found
+
+
+def _our_figures(sentence: str, about_lead: set[str]) -> list[str]:
+    """自社の実績の文から、相手のことを書いた数字を除いた数字。"""
+    out: list[str] = []
+    their_topic = False
+    for clause in sentence.split("、"):
+        theirs = bool(_THEIRS_RE.search(clause))
+        ours = bool(_OURS_RE.search(clause) or (not theirs and _OURS_SOFT_RE.search(clause)))
+        if ours:
+            their_topic = False
+        elif _THEIR_TOPIC_RE.search(clause):
+            their_topic = True
+        if ours or not (theirs or their_topic):
+            out += [f for f in _figures(clause) if ours or f not in about_lead]
+    return out
+
+
+def check_numbers(text: str, messaging: str, about_lead: str = "") -> list[str]:
+    """自社の実績の数字が、営業の設定（使える実績・提供サービス）にあるかを確かめる。
+
+    about_lead は相手について調べた内容。そこにある数字は、相手のこととして扱う
+    （「お手伝い」など、自分たちのことを言う言葉と一緒に書かれているときを除く）。
+    """
+    known = _facts(messaging)
+    lead_figures = set(_figures(about_lead))
+    left = [
+        f
+        for s in _sentences(text)
+        if _TRACK_RECORD_RE.search(s)
+        for f in _our_figures(s, lead_figures)
+        if f not in known
+    ]
+    if not left:
+        return []
+    return [
+        f"実績の数字「{'・'.join(dict.fromkeys(left))}」が、営業の設定の"
+        "「使える実績」「提供サービス」にありません。数字と単位を設定に合わせます"
+    ]

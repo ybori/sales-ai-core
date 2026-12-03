@@ -126,6 +126,45 @@ def regions(strategy_dir: Path) -> tuple[str, ...]:
     return parse_regions(path.read_text(encoding="utf-8")) if path.is_file() else ()
 
 
+_ITEM_RE = re.compile(r"^\s*[-*]\s+(.+?)\s*$", re.MULTILINE)
+
+
+def parse_priorities(targeting_text: str) -> tuple[str, ...]:
+    """targeting.md の「## 優先条件」を1つずつ返す（書き方の例や、まだ決めていない欄は除く）。"""
+    text = re.sub(r"<!--.*?-->", "", targeting_text, flags=re.DOTALL)
+    items = _ITEM_RE.findall(_sections(text).get("優先条件", ""))
+    return tuple(dict.fromkeys(i for i in items if not i.startswith(("（ここに", "(ここに"))))
+
+
+def priorities(strategy_dir: Path) -> tuple[str, ...]:
+    path = strategy_dir / "targeting.md"
+    return parse_priorities(path.read_text(encoding="utf-8")) if path.is_file() else ()
+
+
+#: スクリプトが自分で確かめる除外の条件（営業お断り・連絡先なし・停止リスト・出典）。AI には聞かない
+_HANDLED_EXCLUSION_RE = re.compile(
+    r"お断り|ご遠慮|拒否|連絡先|メールアドレスも|フォームも|既存顧客|断られた|停止リスト|実在|出典"
+)
+
+
+def parse_exclusions(targeting_text: str) -> tuple[str, ...]:
+    """targeting.md の「## 足切り」「## 除外条件」のうち、AI が相手ごとに確かめる条件。"""
+    text = re.sub(r"<!--.*?-->", "", targeting_text, flags=re.DOTALL)
+    sections = _sections(text)
+    items = [
+        i
+        for name in ("足切り", "除外条件")
+        for i in _ITEM_RE.findall(sections.get(name, ""))
+        if not i.startswith(("（ここに", "(ここに")) and not _HANDLED_EXCLUSION_RE.search(i)
+    ]
+    return tuple(dict.fromkeys(items))
+
+
+def exclusions(strategy_dir: Path) -> tuple[str, ...]:
+    path = strategy_dir / "targeting.md"
+    return parse_exclusions(path.read_text(encoding="utf-8")) if path.is_file() else ()
+
+
 def parse_categories(targeting_text: str) -> dict[str, str]:
     """targeting.md の「## 区分」から {名前: 表示名} を取り出す（書いた順）。"""
     sec = _sections(targeting_text).get("区分", "")
@@ -286,6 +325,12 @@ def validate_dir(strategy_dir: Path) -> list[str]:
     return errors
 
 
+def load_messaging(strategy_dir: Path) -> str:
+    """messaging.md の中身（なければ空）。"""
+    path = strategy_dir / "messaging.md"
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
 def load_limits(strategy_dir: Path) -> Limits:
     path = strategy_dir / "messaging.md"
     limits = parse_limits(path.read_text(encoding="utf-8")) if path.is_file() else None
@@ -407,6 +452,45 @@ def _write_snapshot(strategy_dir: Path, dest: Path) -> None:
 
 def current_version(conn: sqlite3.Connection) -> int:
     return int(settings.get(conn, "strategy_version") or 0)
+
+
+#: 文面の作り方に関わらないファイル（採点・探し方・参考アカウント）。
+#: これだけが変わった版では、前に作った承認待ちを「前の版」としない
+NOT_FOR_WRITING = frozenset({"scoring.md", "targeting.md", "references.md"})
+
+#: 版の写しの、文面に関わるファイルの要約（写しの置き場所・版・更新時刻ごと）
+_writing_cache: dict[tuple[str, int, int], str] = {}
+
+
+def _writing_digest(home: Path, version: int) -> str | None:
+    """版の写しのうち、文面に関わるファイルの要約。写しがなければ None。"""
+    import hashlib
+
+    snap = snapshot_dir(home, version)
+    try:
+        key = (str(snap), version, snap.stat().st_mtime_ns)
+    except OSError:
+        return None
+    if key not in _writing_cache:
+        h = hashlib.sha256()
+        for rel, data in _files(snap).items():
+            if rel not in NOT_FOR_WRITING:
+                h.update(rel.encode("utf-8") + b"\0" + hashlib.sha256(data).digest())
+        _writing_cache[key] = h.hexdigest()
+    return _writing_cache[key]
+
+
+def writing_changed(home: Path, old: int, new: int) -> bool:
+    """2つの版で、文面の作り方に関わるファイル（文面の方針・型など）が違うか。
+
+    採点・探し方だけを変えた版は、違うとしない。写しのない版は、番号で比べる。
+    """
+    if old == new:
+        return False
+    a, b = _writing_digest(home, old), _writing_digest(home, new)
+    if a is None or b is None:
+        return old < new
+    return a != b
 
 
 def list_versions(conn: sqlite3.Connection) -> list[dict[str, object]]:

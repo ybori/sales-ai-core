@@ -28,12 +28,17 @@
   <a class="btn small {{ 'primary' if only_auto }}" href="/queue?status=sent&auto=1">自動で承認・送信したもの<span class="count">{{ auto_sent }}</span></a>
 </div>
 {% endif %}
-{% if outdated and (outdated.untouched or outdated.edited) %}
+{% if status == 'draft' and tabs.draft and not intro_ready %}
+<p class="notice" role="status"><span>送信者の会社名と名前が未登録のため、名乗りのない文面で作っています。<a href="/settings#sender">登録する</a></span></p>
+{% endif %}
+{% if outdated %}
+{% set edited = outdated|selectattr('edited')|list|length %}
+{% set untouched = outdated|length - edited %}
 <div class="notice outdated" role="status">
-  <span>承認待ちのうち {{ outdated.untouched|length + outdated.edited|length }} 件は、前の版の営業の設定で作った文面です（今は版 {{ strategy_now }}）。{% if outdated.edited %}人が直した {{ outdated.edited|length }} 件は、そのままにします。{% endif %}</span>
-  {% if outdated.untouched %}<form method="post" action="/drafts/redo_outdated" onsubmit="return confirm('{{ outdated.untouched|length }} 件を、今の型で AI に書き直してもらいます。よろしいですか？')">
+  <span>{{ outdated_text }}{% if edited %}人が直した {{ edited }} 件は、そのままにします。{% endif %}</span>
+  {% if untouched %}<form method="post" action="/drafts/redo_outdated" onsubmit="return confirm('{{ untouched }} 件を、今の設定に合わせて AI に書き直してもらいます。よろしいですか？')">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit" class="small">{{ outdated.untouched|length }} 件を新しい型で書き直す</button></form>{% endif %}
+    <button type="submit" class="small">{{ untouched }} 件を{{ '新しい型で' if old_ids }}書き直す</button></form>{% endif %}
 </div>
 {% endif %}
 {% if not items and not current %}
@@ -49,7 +54,7 @@
 <div class="three">
   <nav class="panel list" aria-label="文面の一覧">
     {% for d in items %}
-    <a href="/queue?status={{ status }}{{ '&auto=1' if only_auto }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {% if current and current.id == d.id %}aria-current="true"{% endif %}>{{ d.company }}{% if status == 'draft' and d.strategy_version is defined and d.strategy_version < strategy_now %} <span class="tag muted" style="font-size:11px" title="前の版の営業の設定で作った文面">前の版</span>{% endif %}{% if d.approved_by == 'auto' %} <span class="tag warn" style="font-size:11px">自動</span>{% endif %}<small>{{ d.subject }}</small></a>
+    <a href="/queue?status={{ status }}{{ '&auto=1' if only_auto }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {% if current and current.id == d.id %}aria-current="true"{% endif %}>{{ d.company }}{% if d.id in old_ids %} <span class="tag muted" style="font-size:11px" title="前の版の営業の設定で作った文面">前の版</span>{% endif %}{% if d.id in no_intro_ids %} <span class="tag muted" style="font-size:11px" title="送信者の名乗り（会社名と名前）がない文面">名乗りなし</span>{% endif %}{% if d.id in no_grounds_ids %} <span class="tag muted" style="font-size:11px" title="相手の会社だけの事実（調査メモ）に触れていない文面">事実なし</span>{% endif %}{% if d.approved_by == 'auto' %} <span class="tag warn" style="font-size:11px">自動</span>{% endif %}<small>{{ d.subject }}</small></a>
     {% endfor %}
   </nav>
   {% if current %}
@@ -90,6 +95,12 @@
     {% endif %}
     {% elif current.redo_comment %}
     <p class="notice" style="margin:16px 0 0">再作成の依頼: {{ current.redo_comment }}</p>
+    {% endif %}
+    {% if current.status == 'redo_requested' %}
+    <div class="actions">
+      <p class="help">AI が書き直すと、承認待ちに戻ります。書き直せなかったとき（相手の事実が見つからないなど）は、却下できます。</p>
+      <button class="danger push" type="submit" formaction="/drafts/{{ current.id }}/reject" formnovalidate onclick="return confirm('この文面を却下しますか？')">却下</button>
+    </div>
     {% endif %}
   </form>
   <div>

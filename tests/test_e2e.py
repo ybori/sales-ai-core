@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from salesai import accounts, cli, db, sender
 from salesai.paths import Paths
 from salesai.web import server
-from tests.conftest import FakeClock
+from tests.conftest import NOT_EXCLUDED, UNCHECKED, FakeClock
 from tests.support.forms import LocalForms
 from tests.support.mailservers import DummyImap, DummySmtp
 
@@ -121,6 +121,13 @@ def test_full_sales_cycle(home: Paths, capsys: pytest.CaptureFixture[str]) -> No
                 "no_solicit_text": "営業お断り",
             },
         ]
+        for item in leads:
+            item["memo"] = f"2026年に新しい講座を公開（{item['url']}/news/）"
+            item["priority_checks"] = [
+                {**c, "met": True, "evidence": "会社概要で確認", "url": item["url"]}
+                for c in UNCHECKED
+            ]
+            item["exclusion_checks"] = NOT_EXCLUDED
         added = run(capsys, "lead", "add", "--data", json.dumps(leads, ensure_ascii=False))
         assert [x["eligibility"] for x in added["leads"]] == ["ok", "ok", "ok", "no_solicit"]
 

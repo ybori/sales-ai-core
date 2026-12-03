@@ -72,7 +72,7 @@ def test_draft_put_auto_approves_only_when_mode_is_on(
     good = {
         "lead_id": 1,
         "subject": "株式会社テスト1様へ",
-        "body": "株式会社テスト1様の事業を拝見しました。",
+        "body": "株式会社テスト1様の、新工場の開設を拝見しました。",
     }
     out = run(capsys, "draft", "put", "--data", json.dumps(good, ensure_ascii=False))
     d = out["drafts"][0]
@@ -81,7 +81,7 @@ def test_draft_put_auto_approves_only_when_mode_is_on(
     autosend.set_enabled(conn, True)
     good["lead_id"] = 2
     good["subject"] = "株式会社テスト2様へ"
-    good["body"] = "株式会社テスト2様の事業を拝見しました。"
+    good["body"] = "株式会社テスト2様の、新工場の開設を拝見しました。"
     d = run(capsys, "draft", "put", "--data", json.dumps(good, ensure_ascii=False))["drafts"][0]
     assert d["status"] == "approved" and d["approved_by"] == "auto" and d["auto_approved"]
     # チェックで止まったものは承認待ちに残り、理由が残る
@@ -90,6 +90,7 @@ def test_draft_put_auto_approves_only_when_mode_is_on(
     d = run(capsys, "draft", "put", "--data", json.dumps(bad, ensure_ascii=False))["drafts"][0]
     assert d["status"] == "draft" and not d["auto_approved"]
     assert "確認中" in " ".join(d["auto_check"])
+    assert drafts.NO_GROUNDS_USED in d["auto_check"]  # どの会社にも当てはまる文は、自動で承認しない
     # 人が承認すれば approved_by は user。編集で承認待ちに戻ると消える
     assert drafts.approve(conn, int(d["id"]))["approved_by"] == "user"
     from salesai import strategy

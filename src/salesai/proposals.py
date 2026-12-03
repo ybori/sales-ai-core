@@ -4,6 +4,7 @@
 今の版に戻す（人の保存や、次の文面作りに、確定していない変更を混ぜない）。
 人が管理画面で差分を見て「この内容で更新する」を押したときだけ、新しい版として確定する。
 AI 用の確定のコマンドはない（AI は改善案を出すところまで）。
+アプリの更新に伴う改善案（kind が system。upgrades.py）も、同じように人が決める。
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import difflib
 import json
 import shutil
 import sqlite3
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -80,6 +82,78 @@ def propose(
     return get(conn, int(cur.lastrowid or 0))
 
 
+def propose_files(
+    conn: sqlite3.Connection,
+    home: Path,
+    files: dict[str, str | None],
+    note: str,
+    *,
+    upgrade_key: str,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """アプリの更新に伴う改善案を出す（strategy/ は読まず、変えない。もとは今の版の写し）。
+
+    files は {strategy/ からの相対パス: 中身（消すなら None）}。検査に通らなければ出さない。
+    決めていない改善案があるときは断る（人が見ている案を、置き換えない）。
+    """
+    if pending(conn) is not None:
+        raise StateError("proposal_pending", "まだ決めていない改善案があります")
+    base = strategy.current_version(conn)
+    snap = strategy.snapshot_dir(home, base)
+    # 作業フォルダの外に書かないよう、検査用の写しも home の中に作る
+    with tempfile.TemporaryDirectory(prefix=".proposal-", dir=home) as tmp:
+        copy = Path(tmp) / "strategy"
+        strategy._write_snapshot(snap, copy)
+        _write_files(copy, files)
+        errors = strategy.validate_dir(copy)
+    if errors:
+        raise ValidationError(
+            "strategy_invalid",
+            "営業ロジックの形式が不正です",
+            hint=" / ".join(errors),
+            details=errors,
+        )
+    cur = conn.execute(
+        "INSERT INTO strategy_proposals"
+        "(note, base_version, files, status, created_at, kind, upgrade_key)"
+        " VALUES (?, ?, ?, 'pending', ?, 'system', ?)",
+        (
+            note,
+            base,
+            json.dumps(files, ensure_ascii=False),
+            iso(now or system_clock()),
+            upgrade_key,
+        ),
+    )
+    audit(conn, "system", "strategy.propose", f"proposal:{cur.lastrowid}", upgrade_key, now=now)
+    return get(conn, int(cur.lastrowid or 0))
+
+
+def decided(conn: sqlite3.Connection, upgrade_key: str) -> bool:
+    """アプリの更新に伴う改善案を、人がもう決めたか（更新した・見送った）。
+
+    古くなった・置き換わった案は、人が決めていないので含めない。
+    """
+    return (
+        conn.execute(
+            "SELECT 1 FROM strategy_proposals"
+            " WHERE upgrade_key = ? AND status IN ('applied', 'dismissed') LIMIT 1",
+            (upgrade_key,),
+        ).fetchone()
+        is not None
+    )
+
+
+def _write_files(folder: Path, files: dict[str, str | None]) -> None:
+    for rel, text in files.items():
+        target = folder / rel
+        if text is None:
+            target.unlink(missing_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+
+
 def _row(r: sqlite3.Row) -> dict[str, Any]:
     d = dict(r)
     d["files"] = json.loads(d["files"])
@@ -146,16 +220,12 @@ def apply(
         raise StateError(
             "proposal_stale",
             "営業の設定が、この改善案を作ったあとに変わりました",
-            hint="次の振り返りで、新しい改善案が出ます",
+            hint="次にアプリを開いたときに、まだ必要なら新しい改善案が出ます"
+            if p["kind"] == "system"
+            else "次の振り返りで、新しい改善案が出ます",
         )
     strategy._ensure_clean(conn, home, strategy_dir)
-    for rel, text in p["files"].items():
-        target = strategy_dir / rel
-        if text is None:
-            target.unlink(missing_ok=True)
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8")
+    _write_files(strategy_dir, p["files"])
     try:
         version = strategy.commit(
             conn, home, strategy_dir, f"改善案：{p['note']}", now=now, actor=actor

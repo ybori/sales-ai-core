@@ -396,8 +396,14 @@ def cmd_lead_add(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     to_reject: list[tuple[leads.LeadInput, str]] = []
     allowed = strategy.regions(paths.strategy)
     insta_rule = strategy.instagram_rule(paths.strategy)
+    conditions = strategy.priorities(paths.strategy)
+    excluded_if = strategy.exclusions(paths.strategy)
     for i, obj in enumerate(items):
         try:
+            exclusion_checks = None
+            if isinstance(obj, dict):
+                obj = dict(obj)
+                exclusion_checks = obj.pop("exclusion_checks", None)
             lead = leads.parse_input(obj, strategy.categories(paths.strategy))
             if insta_rule == "require" and not lead.instagram_url:
                 to_reject.append((lead, "Instagram なし"))
@@ -412,7 +418,15 @@ def cmd_lead_add(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
                 if (lead.region or "").strip() and "対象の地域ではありません" in problem:
                     to_reject.append((lead, "地域外"))
                 raise ValidationError("out_of_region", "対象の地域を確かめられません", hint=problem)
-            parsed.append(lead)
+            reason = leads.exclusion_reason(exclusion_checks, excluded_if)
+            if reason:
+                to_reject.append((lead, reason))
+                raise ValidationError(
+                    "excluded",
+                    f"この相手は、営業の設定の除外の条件に当たります（{reason}）",
+                    hint="この相手は登録しません（外した記録は残しました）。ほかの相手だけで登録し直してください",
+                )
+            parsed.append(leads.apply_priorities(lead, conditions))
         except ValidationError as e:
             errors.append({"index": i, "error": e.to_dict()})
     if to_reject:
@@ -446,9 +460,34 @@ def cmd_lead_add(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
             " email を外してから再実行してください",
             details=errors,
         )
+    # メモの事実と優先条件の証拠を、書かれたページで確かめる（メモが1つも合わなければ保存しない）
+    confirmed: list[tuple[leads.LeadInput, list[str]]] = []
+    for i, lead in enumerate(checked):
+        try:
+            lead, notes = leads.check_lead_claims(lead)
+            confirmed.append((leads.apply_priorities(lead, conditions), notes))
+        except ValidationError as e:
+            errors.append({"index": i, "error": e.to_dict()})
+    if errors:
+        raise ValidationError(
+            "claims_not_verified",
+            f"{len(errors)} 件の調査メモを、書いたページで確かめられなかったため、保存していません",
+            hint="details の各 hint に従ってメモを直してから、もう一度実行してください",
+            details=errors,
+        )
     conn = _open(paths)
-    saved = [leads.add_lead(conn, lead, verify=False) for lead in checked]
-    cols = ["id", "company", "domain", "eligibility", "duplicate"]
+    saved = []
+    for lead, notes in confirmed:
+        row = leads.add_lead(conn, lead, verify=False)
+        row["counted"] = leads.counts_toward_target(row)
+        if not row["counted"] and row.get("eligibility") == "ok":
+            notes = [
+                *notes,
+                f"{leads.MIN_SEND_SCORE}点未満のため、送れる数に数えません（文面も作りません）",
+            ]
+        row["notes"] = notes
+        saved.append(row)
+    cols = ["id", "company", "domain", "eligibility", "fit_score", "counted", "duplicate"]
     return {"leads": saved}, _table(saved, cols)
 
 
@@ -554,11 +593,23 @@ def cmd_lead_update(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
             raise ValidationError("id_required", "更新するリードの id を入れてください")
         if "region" in obj and (problem := leads.check_region(obj.get("region"), allowed)):
             raise ValidationError("out_of_region", "対象の地域を確かめられません", hint=problem)
-        out.append(
-            leads.update_lead(
-                conn, int(lead_id), obj, categories=strategy.categories(paths.strategy)
+        notes: list[str] = []
+        if "memo" in obj or isinstance(obj.get("priority_checks"), list):
+            current = leads.get_lead(conn, int(lead_id))
+            fixed, notes = leads.verify_claims(
+                str(current["company"]),
+                obj.get("memo"),
+                obj.get("priority_checks")
+                if isinstance(obj.get("priority_checks"), list)
+                else None,
             )
+            if fixed is not None:
+                obj = {**obj, "priority_checks": fixed}
+        obj = leads.cap_unproven(conn, int(lead_id), obj, strategy.priorities(paths.strategy))
+        row = leads.update_lead(
+            conn, int(lead_id), obj, categories=strategy.categories(paths.strategy)
         )
+        out.append({**row, "notes": notes})
     return {"leads": out}, _table(out, ["id", "company", "category", "fit_score", "eligibility"])
 
 
@@ -598,6 +649,32 @@ def cmd_lead_feedback(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]
 # ---- draft -----------------------------------------------------------------------------
 
 
+def _require_grounds(conn: sqlite3.Connection, obj: Any) -> None:
+    """その会社だけの事実（調査メモ）がない相手には、文面を作らせない。"""
+    if not isinstance(obj, dict):
+        return
+    lead_id = obj.get("lead_id")
+    if obj.get("draft_id") is not None:
+        lead_id = drafts.get_draft(conn, int(obj["draft_id"]))["lead_id"]
+    if lead_id is None:
+        return
+    lead = leads.get_lead(conn, int(lead_id))
+    if obj.get("draft_id") is None and (other := leads.same_company_contacted(conn, lead)):
+        raise ValidationError(
+            "same_company",
+            f"同じ名前・同じ都道府県の会社（リード id={other}）に、すでに文面があります",
+            hint="別のドメインのサイトを持つ同じ会社とみられます。2通送らないよう、作りません",
+        )
+    if not leads.has_grounds(lead):
+        raise ValidationError(
+            "no_grounds",
+            f"リード id={lead_id} の調査メモに、文面の根拠になる事実がありません",
+            hint="その会社のサイトを読み、その会社だけの事実（施工事例の名前・最近の取り組みなど）と"
+            "ページの URL を salesai lead update の memo に書いてから、文面を作ってください。"
+            "サイトに事実が見つからない相手には作りません",
+        )
+
+
 def cmd_draft_put(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     payload = _read_json(args)
     items = payload if isinstance(payload, list) else [payload]
@@ -607,12 +684,13 @@ def cmd_draft_put(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
 
     saved = []
     for obj in items:
+        _require_grounds(conn, obj)
         d = drafts.put_draft(conn, obj, limits)
         # 自動送信モードなら、自動チェックを通った下書きはスクリプトが承認する
         result = autosend.try_approve(conn, int(d["id"]), paths.strategy)
         got = drafts.get_draft(conn, int(d["id"]))
         # 送る前の自動の点検（直したほうがよい点。保存は止めない）
-        advice = mailguide.check(str(got.get("subject", "")), str(got.get("body_final", "")))
+        advice = drafts.advice(conn, got, strategy.load_messaging(paths.strategy))
         saved.append({**got, **result, "advice": advice})
     return {"drafts": saved}, _table(
         saved, ["id", "lead_id", "status", "subject", "strategy_version", "auto_check"]
