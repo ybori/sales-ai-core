@@ -86,12 +86,6 @@
       <button type="submit">保存</button>
       <button class="danger push" type="submit" formaction="/drafts/{{ current.id }}/reject" formnovalidate onclick="return confirm('この文面を却下しますか？')">却下</button>
     </div>
-    {% if current.status == 'redo_requested' %}
-    <div class="actions">
-      <p class="help">AI が書き直すと、承認待ちに戻ります。書き直せなかったとき（相手の事実が見つからないなど）は、却下できます。</p>
-      <button class="danger push" type="submit" formaction="/drafts/{{ current.id }}/reject" formnovalidate onclick="return confirm('この文面を却下しますか？')">却下</button>
-    </div>
-    {% endif %}
     {% if current.status == 'approved' %}<p class="help">承認済みです。編集して保存すると承認待ちに戻り、もう一度承認が必要になります。</p>{% endif %}
     {% if current.status == 'draft' %}
     <h3 class="section-title">AI に書き直してもらう</h3>
@@ -101,6 +95,12 @@
     {% endif %}
     {% elif current.redo_comment %}
     <p class="notice" style="margin:16px 0 0">再作成の依頼: {{ current.redo_comment }}</p>
+    {% endif %}
+    {% if current.status == 'redo_requested' %}
+    <div class="actions">
+      <p class="help">AI が書き直すと、承認待ちに戻ります。書き直せなかったとき（相手の事実が見つからないなど）は、却下できます。</p>
+      <button class="danger push" type="submit" formaction="/drafts/{{ current.id }}/reject" formnovalidate onclick="return confirm('この文面を却下しますか？')">却下</button>
+    </div>
     {% endif %}
   </form>
   <div>

@@ -35,7 +35,7 @@ TRANSITIONS: dict[tuple[str, str], str] = {
     ("sending", "fail"): "failed",
     # 承認を取り消して下書きに戻す・却下も人の判断で可能にする
     ("approved", "reject"): "rejected",
-    # 書き直しを頼んだが、AI が書き直せなかった（相手の事実が見つからないなど）ときも、人が却下できる
+    # AI が書き直せなかった（相手の事実が見つからないなど）ときも、人が却下できる
     ("redo_requested", "reject"): "rejected",
 }
 
