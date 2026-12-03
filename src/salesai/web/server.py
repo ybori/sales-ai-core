@@ -427,7 +427,8 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             return {
                 "key": f"step-{now['key']}",
                 "persist": "1",
-                "lead": f"次にやること（{now['n']}/{len(steps)}）",
+                # 何番目かは出さない（左の「はじめの準備」は済んだ数なので、飛ばすと食い違う）
+                "lead": "次にやること",
                 "text": now["name"],
                 "sub": now["desc"],
                 "go": "続ける",

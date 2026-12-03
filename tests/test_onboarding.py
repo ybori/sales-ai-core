@@ -82,7 +82,7 @@ def test_steps_in_order_with_later(
     assert onboarding.progress(conn, home.strategy) == (7, 7, True)
     assert client.get("/", follow_redirects=False).headers["location"] == "/home"
     home_page = client.get("/home").text
-    assert "次にやること（" not in home_page and 'href="/start"' not in home_page
+    assert "次にやること" not in home_page and 'href="/start"' not in home_page
     # 送信の準備をあとでにしたので、送るときに要ることだけを知らせる
     assert "送るには、送信者情報と送信アドレスの登録が要ります" in home_page
 

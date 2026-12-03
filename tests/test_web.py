@@ -89,7 +89,7 @@ def test_screens_open_before_sending_is_set_up(
         page = client.get(path, follow_redirects=False)
         assert page.status_code == 200, path
         # 次にやることの案内はホームにだけ出す（ほかの画面ではボタンにかぶるため）
-        assert ("次にやること（" in page.text) is (path == "/home"), path
+        assert ("次にやること" in page.text) is (path == "/home"), path
 
 
 def test_setup_screen_flow(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -951,7 +951,7 @@ def test_ai_hint_shows_the_next_step_until_setup_is_done(client: TestClient) -> 
     ほかの画面では出さない（ボタンにかぶるため。進み具合は左の「はじめの準備」に出ている）。
     """
     hint = _hint(client.get("/home").text)
-    assert "次にやること（" in hint and 'data-persist="1"' in hint and "hidden" not in hint
+    assert "次にやること" in hint and 'data-persist="1"' in hint and "hidden" not in hint
     assert 'href="/start"' in hint
     for path in ("/leads", "/settings"):
         assert _hint(client.get(path).text) == "", path
