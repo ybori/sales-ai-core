@@ -3,7 +3,7 @@
 {% block main %}
 <div class="page-head"><h2>営業の設定</h2><div class="actions">{% if current %}<a class="btn small primary" href="/strategy/ai?focus=mail&amp;file={{ current.file|urlencode }}">この型を AI と話して直す</a>{% endif %}<a class="btn small" href="/templates?new=1{{ '&base=' ~ current.file|urlencode if current }}">新しい型を追加</a></div></div>
 {% include "_strategy_tabs.html" %}
-<p class="lead">AI が文面を作るときに沿う、メール本文の型です。AI は型に沿いながら、相手ごとに内容を書き分けます。型が複数あるときは、「使う相手」を見て相手ごとに選びます。保存すると、前の内容は「変更の履歴」に残ります。</p>
+<p class="lead">AI が文面を作るときに沿う、メール本文の型です。型が複数あれば、「使う相手」で選びます。</p>
 {% if undo %}
 <form method="post" action="/templates/restore" class="notice undo-template">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

@@ -414,16 +414,11 @@ BULK_REDO_PREFIXES = (OUTDATED_REDO_PREFIX, INTRO_REDO_PREFIX)
 
 #: 書き直したほうがよい理由（この順に並べる）
 OUTDATED_REASONS = ("old_version", "no_intro", "no_grounds")
-#: 理由ごとの言い方（つなぐとき・「も」でつなぐとき・言い切るとき・「も」で言い切るとき）
-_REASON_WORDS = {
-    "old_version": ("前の版で作り", "前の版で作り", "前の版で作った", "前の版で作った"),
-    "no_intro": ("名乗りがなく", "名乗りもなく", "名乗りがない", "名乗りもない"),
-    "no_grounds": (
-        "相手の事実に触れておらず",
-        "相手の事実にも触れておらず",
-        "相手の事実に触れていない",
-        "相手の事実にも触れていない",
-    ),
+#: 理由の短い名前（一覧の印の説明と、お知らせに使う）
+REASON_LABELS = {
+    "old_version": "前の版の設定",
+    "no_intro": "名乗りなし",
+    "no_grounds": "事実なし",
 }
 #: 文面の根拠（調査メモの事実）を確かめるのに使う、リードの欄
 _GROUND_FIELDS = ("memo", "company", "industry", "region", "business", "owner_name")
@@ -488,38 +483,14 @@ def outdated_drafts(conn: sqlite3.Connection, home: Path) -> dict[str, list[int]
     }
 
 
-def _reason_label(reasons: tuple[str, ...]) -> str:
-    """理由の組み合わせの言い方（例「前の版で作り、名乗りもない」）。"""
-    words = []
-    for i, k in enumerate(reasons):
-        joining, joining_mo, last, last_mo = _REASON_WORDS[k]
-        if i < len(reasons) - 1:
-            words.append(joining_mo if i else joining)
-        else:
-            words.append(last_mo if i else last)
-    return "、".join(words)
-
-
-#: 理由が1つだけのときのお知らせの言い方
-_SINGLE_REASON = {
-    ("old_version",): "前の版の営業の設定で作った文面です（今は版 {version}）",
-    ("no_intro",): "送信者の名乗りがない文面です",
-    ("no_grounds",): "相手の会社だけの事実（調査メモ）に触れていない文面です",
-}
-
-
 def outdated_summary(found: list[Outdated], version: int) -> str:
-    """承認待ちの画面のお知らせの文。理由の組み合わせごとに数える（同じ下書きを二度数えない）。"""
-    groups: dict[tuple[str, ...], int] = {}
-    for o in found:
-        groups[o.reasons] = groups.get(o.reasons, 0) + 1
-    if len(groups) == 1:
-        reasons, n = next(iter(groups.items()))
-        if reasons in _SINGLE_REASON:
-            return f"承認待ちのうち {n} 件は、{_SINGLE_REASON[reasons].format(version=version)}。"
-    order = sorted(groups, key=lambda rs: (len(rs), [OUTDATED_REASONS.index(k) for k in rs]))
-    parts = "、".join(f"{_reason_label(rs)}文面 {groups[rs]} 件" for rs in order)
-    return f"承認待ちのうち {len(found)} 件は、今の設定と合っていません（{parts}）。"
+    """承認待ちの画面のお知らせの文（短く。理由ごとの件数だけ）。"""
+    counts = [
+        f"{REASON_LABELS[k]} {sum(k in o.reasons for o in found)} 件"
+        for k in OUTDATED_REASONS
+        if any(k in o.reasons for o in found)
+    ]
+    return f"承認待ちのうち {len(found)} 件は、書き直しをおすすめします（{'・'.join(counts)}）。"
 
 
 _INTRO_REDO = (

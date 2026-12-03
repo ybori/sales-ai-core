@@ -417,21 +417,25 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         設定が終わるまでは、次にやることを出し続ける（閉じても、次の画面でまた出す）。
         終わったあとは、困りそうな状態の画面でだけ出す（閉じたら、その画面では二度と出さない）。
         """
+        # 次にやることの案内は、ホームにだけ出す（ほかの画面ではボタンにかぶるため。
+        # 進み具合は、左の「はじめの準備」に出ている）
+        home_page = path in ("/", "/home")
         now = next((st for st in steps if st["now"]), None)
         if now is not None:
-            if path.startswith("/start"):
+            if not home_page:
                 return None
             return {
                 "key": f"step-{now['key']}",
                 "persist": "1",
-                "lead": f"次にやること（{now['n']}/{len(steps)}）",
+                # 何番目かは出さない（左の「はじめの準備」は済んだ数なので、飛ばすと食い違う）
+                "lead": "次にやること",
                 "text": now["name"],
                 "sub": now["desc"],
                 "go": "続ける",
                 "href": "/start",
             }
         if not settings_mod.setup_complete(conn):
-            if path.startswith(("/setup", "/start")):
+            if not home_page:
                 return None
             return {
                 "key": "sending",

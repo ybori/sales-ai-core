@@ -3,7 +3,7 @@
 {% block main %}
 <div class="page-head"><h2>営業の設定</h2></div>
 {% include "_strategy_tabs.html" %}
-<p class="lead">営業の設定（狙う相手・採点・文面の方針・文面の型）を変えるたびに、番号が1つ増えます。前の内容に戻したいときは、その版の「この版に戻す」を押してください。今の内容も履歴に残るので、あとでまた戻せます。文面の型を1つだけ消したいときは、「文面の型」の画面の「この型を削除する」で消せます。</p>
+<p class="lead">営業の設定を変えるたびに、版が1つ増えます。「この版に戻す」で前の内容に戻せます（今の内容も残ります）。</p>
 {% for v in items %}
 <div class="panel" {{ 'style="border-color:var(--ok)"'|safe if v.version == current }}>
   <h3>v{{ v.version }} {% if v.version == current %}<span class="tag ok">使用中</span>{% endif %}<span class="hint">{{ v.created_at|localtime }}</span></h3>

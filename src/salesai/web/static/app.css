@@ -66,18 +66,7 @@ code { font-family: var(--mono); font-size: 12px; background: var(--sunken); bor
 .badge.warn { background: var(--warn-mark); }
 
 main { padding: 0 32px 104px; min-width: 0; max-width: 1560px; }
-main > :first-child:not(.mode-band) { margin-top: 28px; }
-
-/* ---- 本番か試験か：どの画面でも上端に出す ---- */
-.mode-band { position: sticky; top: 0; z-index: 20; margin: 0 -32px 24px; padding: 8px 32px; font-size: 13px; font-weight: 700;
-  display: flex; align-items: center; gap: 10px; border-bottom: 1px solid; }
-.mode-band::before { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; }
-.mode-band.live { background: var(--live); color: #fff; border-color: var(--live); }
-.mode-band.live::before { content: "!"; background: #fff; color: var(--live); }
-.mode-band.test { background: var(--warn-weak); color: var(--warn); border-color: var(--warn-mark); }
-.mode-band.test::before { content: "試"; background: var(--warn-mark); color: #241800; }
-.mode-band a { color: inherit; margin-left: auto; font-weight: 400; }
-@media (prefers-color-scheme: dark) { .mode-band.live { color: #1a0605; } .mode-band.live::before { background: #1a0605; } }
+main > :first-child { margin-top: 28px; }
 
 .page-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 0 0 16px; }
 .page-head h2 { margin: 0; }
@@ -320,8 +309,7 @@ table.breakdown th:first-child, table.breakdown td:first-child { width: 34%; }
   .side { flex-direction: row; position: static; height: auto; overflow-x: auto; gap: 4px; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); }
   .side h1, .side .ver, .side .mode-pill { display: none; }
   main { padding: 0 16px 96px; }
-  .mode-band { margin: 0 -16px 16px; padding: 8px 16px; }
-  .panel { padding: 16px; }
+    .panel { padding: 16px; }
 }
 
 /* メール設定の案内（初回セットアップ・送信アドレスの追加） */
@@ -634,3 +622,10 @@ td > form.cell-row button { flex: none; }
   .notice.redo-now > span, .notice.outdated > span { flex-basis: calc(100% - 24px); }
   .notice.redo-now form, .notice.outdated form { margin-left: 20px; }
 }
+
+/* 送り方（試験・本番）は、送信の欄に小さく出す */
+.mode-tag { margin-left: 8px; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; text-decoration: none; white-space: nowrap; }
+.mode-tag.live { color: var(--live); background: var(--live-weak); }
+.mode-tag.test { color: var(--warn); background: var(--warn-weak); }
+.pick-more { display: contents; }
+.pick-more[hidden] { display: none; }

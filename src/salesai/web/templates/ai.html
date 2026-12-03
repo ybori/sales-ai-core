@@ -3,7 +3,7 @@
 {% block main %}
 <p class="hint"><a href="/settings">← 設定に戻る</a></p>
 <div class="page-head"><h2>AI ツールと接続</h2>{% if selected %}<span class="tag ok">{{ 'Claude Code' if selected == 'claude' else 'Codex' }} を使っています</span>{% endif %}</div>
-<p class="lead">営業AI は、あなたが契約している AI ツール（Claude Code か Codex）を裏で動かして、リスト集めや文面作りを頼みます。料金は、それぞれのサブスクの範囲です。ログインは各社のページで行い、営業AI にパスワードを入力することはありません。</p>
+<p class="lead">リスト集めと文面作りに、あなたが契約している AI ツールを使います（料金はそのサブスクの範囲。ログインは各社のページで行います）。</p>
 
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
 {% set connected = selected and (statuses|selectattr('tool', 'equalto', selected)|first).logged_in %}

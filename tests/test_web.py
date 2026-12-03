@@ -88,7 +88,8 @@ def test_screens_open_before_sending_is_set_up(
     for path in ("/home", "/queue", "/leads", "/report", "/history"):
         page = client.get(path, follow_redirects=False)
         assert page.status_code == 200, path
-        assert "次にやること（" in page.text and "続ける" in page.text, path
+        # 次にやることの案内はホームにだけ出す（ほかの画面ではボタンにかぶるため）
+        assert ("次にやること" in page.text) is (path == "/home"), path
 
 
 def test_setup_screen_flow(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -945,11 +946,15 @@ def _hint(page: str) -> str:
 
 
 def test_ai_hint_shows_the_next_step_until_setup_is_done(client: TestClient) -> None:
-    """設定が終わるまでは、どの画面でも次にやることを出し続ける（閉じても次の画面でまた出る）。"""
-    for path in ("/home", "/leads", "/settings"):
-        hint = _hint(client.get(path).text)
-        assert "次にやること（" in hint and 'data-persist="1"' in hint and "hidden" not in hint
-        assert 'href="/start"' in hint, path
+    """設定が終わるまでは、ホームで次にやることを出し続ける（閉じても、またホームを開くと出る）。
+
+    ほかの画面では出さない（ボタンにかぶるため。進み具合は左の「はじめの準備」に出ている）。
+    """
+    hint = _hint(client.get("/home").text)
+    assert "次にやること" in hint and 'data-persist="1"' in hint and "hidden" not in hint
+    assert 'href="/start"' in hint
+    for path in ("/leads", "/settings"):
+        assert _hint(client.get(path).text) == "", path
     # はじめの準備の画面そのものでは出さない
     assert _hint(client.get("/start").text) == ""
 
@@ -978,3 +983,20 @@ def test_ai_hint_after_setup_depends_on_the_screen(
     assert _hint(client.get("/settings").text) == ""
     for page in (client.get(p).text for p in ("/leads", "/settings", "/home")):
         assert not re.search("パスワード|承認して|自動送信|同意", _hint(page))
+
+
+def test_stylesheet_is_well_formed() -> None:
+    """app.css の括弧がそろい、規則の外に宣言がはみ出していない（後ろの規則が効かなくなる）。"""
+    import re as _re
+    from pathlib import Path as _Path
+
+    css = (_Path(server.__file__).parent / "static" / "app.css").read_text(encoding="utf-8")
+    text = _re.sub(r"/\*.*?\*/", "", css, flags=_re.S)
+    depth = 0
+    for n, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if depth == 0 and stripped and not ("{" in stripped or stripped.startswith(("@", "}"))):
+            raise AssertionError(f"app.css {n} 行目が、規則の外にあります: {stripped}")
+        depth += stripped.count("{") - stripped.count("}")
+        assert depth >= 0, f"app.css {n} 行目で、閉じる括弧が多すぎます"
+    assert depth == 0
