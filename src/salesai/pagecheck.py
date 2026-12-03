@@ -259,6 +259,56 @@ def _token_found(token: str, page: str) -> bool:
     return sum(p in page for p in pairs) * 2 >= len(pairs)
 
 
+#: 題名を写しただけのメモを見分けるとき、中身の言葉として数えない言葉
+_PAGE_NAME_WORDS = (
+    "戸建 戸建住宅 住宅 新築 施工 事例 実績 作品 ギャラリー 一覧 公式 掲載 紹介 工務店 リフォーム"
+    " リノベーション リノベ 注文住宅 会社 ホーム お任せ 専門 地域 works gallery case"
+)
+_INVISIBLE_RE = re.compile(r"[\s\u200b-\u200f\ufeff]+")
+
+
+def _flat(text: str) -> str:
+    return _INVISIBLE_RE.sub("", unicodedata.normalize("NFKC", text)).lower()
+
+
+def _specific_words(text: str, ignore: str) -> list[str]:
+    """一般の言葉・ページの名前によくある言葉・会社名を除いた、中身の言葉。"""
+    from salesai.textcheck import GENERIC_WORDS
+
+    rest = unicodedata.normalize("NFKC", text)
+    for w in sorted(
+        {*GENERIC_WORDS.split(), *_META_WORDS.split(), *_PAGE_NAME_WORDS.split()}, key=len
+    )[::-1]:
+        rest = rest.replace(w, " ")
+    skip = set(_TOKEN_RE.findall(unicodedata.normalize("NFKC", ignore)))
+    return [w for w in _TOKEN_RE.findall(rest) if w not in skip]
+
+
+def title_only(fact: str, title: str, ignore: str = "") -> bool:
+    """事実が、ページの題名やページの種類の名前を写しただけか（その会社の中身の事実がない）。
+
+    例：「公式サイトに「リフォーム施工事例｜〇〇工務店」を掲載」「公式サイトに「戸建住宅」を掲載」。
+    事例そのものの名前（「入間市 G様 ウッドデッキ施工」）は、題名と同じでも中身の事実として扱う。
+    """
+    quotes = re.findall(r"[「『]([^」』]+)[」』]", fact)
+    if not quotes:
+        return False
+    outside = re.sub(r"[「『][^」』]+[」』]", " ", fact)
+    if _specific_words(outside, ignore):
+        return False  # 引用の外に、その会社の事実が書いてある
+    name = _flat(ignore)
+    for q in quotes:
+        whole_title = (
+            bool(title)
+            and _flat(q) == _flat(title)
+            and bool(name)
+            and (name in _flat(title) or _flat(title) in name or len(_flat(title)) >= 15)
+        )
+        if not whole_title and _specific_words(q, ignore):
+            return False
+    return True
+
+
 def fact_found(claim: str, page: str, ignore: str = "") -> bool:
     """日付のない事実が、ページに載っているとみなせるか。"""
     from salesai.textcheck import GENERIC_WORDS
@@ -279,9 +329,20 @@ def fact_found(claim: str, page: str, ignore: str = "") -> bool:
 ReadPage = Callable[[str], str]
 
 
+_HEAD_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+
+
+def fetch_page(url: str) -> tuple[str, str]:
+    """照合のためにページを読み、読める文字と題名（<title>）を返す。失敗したら OSError など。"""
+    source = fetch(url)
+    m = _HEAD_TITLE_RE.search(source)
+    title = re.sub(r"\s+", " ", html.unescape(m.group(1))).strip() if m else ""
+    return page_text(source)[0], title
+
+
 def read_page(url: str) -> str:
     """照合のためにページを読み、読める文字にして返す。失敗したら OSError など。"""
-    return page_text(fetch(url))[0]
+    return fetch_page(url)[0]
 
 
 def _months(text: str, updates_only: bool) -> list[tuple[int, int]]:

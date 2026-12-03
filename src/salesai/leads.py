@@ -434,20 +434,36 @@ def verify_claims(
     """
     from salesai import pagecheck
 
-    pages: dict[str, str] = {}
+    pages: dict[str, tuple[str, str]] = {}
+
+    def page(url: str) -> tuple[str, str]:
+        if url not in pages:
+            pages[url] = pagecheck.fetch_page(url)
+        return pages[url]
 
     def reader(url: str) -> str:
-        if url not in pages:
-            pages[url] = pagecheck.read_page(url)
-        return pages[url]
+        return page(url)[0]
+
+    def judge_fact(fact: str, url: str) -> str:
+        found = pagecheck.confirm_claim(url, fact, ignore=company, reader=reader)
+        if found == "ok" and pagecheck.title_only(fact, page(url)[1], _company_key(company)):
+            return "title"
+        return found
 
     notes: list[str] = []
     facts = memo_facts(memo or "")
     if facts:
-        results = [
-            (fact, url, pagecheck.confirm_claim(url, fact, ignore=company, reader=reader))
-            for fact, url in facts
-        ]
+        results = [(fact, url, judge_fact(fact, url)) for fact, url in facts]
+        titles = [f"「{fact[:60]}」" for fact, _, r in results if r == "title"]
+        if titles and not any(r == "ok" for _, _, r in results):
+            raise ValidationError(
+                "memo_is_title",
+                "調査メモが、ページの題名や種類の名前を写しただけです",
+                hint="その会社だけの中身の事実（事例の名前・場所・工事の内容・最近の取り組み・受賞など）を、"
+                "ページで読んだとおりに書いてください。ページの題名（例「施工事例｜〇〇工務店」）や、"
+                "「戸建住宅」のようなページの種類の名前だけでは、文面を書けません: "
+                + " / ".join(titles),
+            )
         missing = [f"「{fact[:60]}」（{url}）" for fact, url, r in results if r == "missing"]
         if missing and not any(r == "ok" for _, _, r in results):
             raise ValidationError(
@@ -525,6 +541,108 @@ def exclusion_reason(value: Any, conditions: tuple[str, ...]) -> str | None:
         )
     hit = next((c for c in conditions if checks[c].get("met") is True), None)
     return f"除外: {hit[:60]}" if hit else None
+
+
+#: 下調べ（lead precheck）を登録の前に済ませている必要があるか（テストで切り替える）
+PRECHECK_REQUIRED = True
+#: 下調べの記録を使える日数
+PRECHECK_DAYS = 7
+
+
+def record_precheck(conn: sqlite3.Connection, url: str, now: datetime | None = None) -> None:
+    """下調べをした相手を記録する（登録のときに確かめる）。"""
+    domain = normalize_domain(url)
+    if not domain:
+        return
+    with conn:
+        conn.execute(
+            "INSERT INTO lead_prechecks(domain, checked_at) VALUES (?, ?)"
+            " ON CONFLICT(domain) DO UPDATE SET checked_at = excluded.checked_at",
+            (domain, iso(now or system_clock())),
+        )
+
+
+def require_precheck(
+    conn: sqlite3.Connection, lead: LeadInput, now: datetime | None = None
+) -> None:
+    """公式サイトのある相手は、下調べを済ませてからでないと登録しない（1社ずつ読ませるため）。"""
+    if not PRECHECK_REQUIRED or normalize_instagram(lead.url):
+        return
+    from datetime import timedelta
+
+    since = iso((now or system_clock()) - timedelta(days=PRECHECK_DAYS))
+    row = conn.execute(
+        "SELECT 1 FROM lead_prechecks WHERE domain = ? AND checked_at >= ?",
+        (normalize_domain(lead.url), since),
+    ).fetchone()
+    if row is None:
+        raise ValidationError(
+            "not_prechecked",
+            f"{lead.company} のサイトを、まだ下調べしていません",
+            hint=f"先に salesai lead precheck {lead.url} --json で下調べし、"
+            "見つかったページを読んで確かめてから登録してください",
+        )
+
+
+_REASON_LINE_RE = re.compile(r"^\s*[-*]?\s*(.+?)\s*[:：]\s*(\d+)\s*点?\s*[（(](.+)[）)]\s*$")
+#: 理由の文が、これより短ければ見比べない（「SNS は問わない」など、同じでよい短い文）
+_COPY_MIN = 12
+#: 最近の何社と見比べるか
+COPY_RECENT = 100
+
+
+def _reason_texts(fit_reason: str) -> set[str]:
+    """点を付けた項目の根拠の文（0点の項目と短い文は除く）。"""
+    out = set()
+    for line in (fit_reason or "").splitlines():
+        m = _REASON_LINE_RE.match(line)
+        if m and int(m.group(2)) > 0:
+            text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", m.group(3)))
+            if len(text) >= _COPY_MIN:
+                out.add(text)
+    return out
+
+
+def _flat_text(text: str | None) -> str:
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text or ""))
+
+
+def copied_texts(
+    conn: sqlite3.Connection,
+    url: str,
+    fit_reason: str | None,
+    business: str | None,
+    earlier: list[LeadInput] | None = None,
+) -> list[str]:
+    """採点の理由や事業内容が、ほかの2社以上と同じ文になっているもの（使い回しの文）。"""
+    rows = conn.execute(
+        "SELECT domain, fit_reason, business FROM leads ORDER BY id DESC LIMIT ?", (COPY_RECENT,)
+    ).fetchall()
+    domain = lead_key(url)
+    others = [
+        (str(r["fit_reason"] or ""), str(r["business"] or ""))
+        for r in rows
+        if r["domain"] != domain
+    ]
+    others += [(e.fit_reason, e.business or "") for e in earlier or [] if lead_key(e.url) != domain]
+    problems = []
+    for text in sorted(_reason_texts(fit_reason or "")):
+        if sum(text in _reason_texts(reason) for reason, _ in others) >= 2:
+            problems.append(f"採点の理由「{text[:40]}」")
+    flat = _flat_text(business)
+    if len(flat) >= _COPY_MIN and sum(flat == _flat_text(b) for _, b in others) >= 2:
+        problems.append(f"事業内容「{flat[:40]}」")
+    return problems
+
+
+def refuse_copied(problems: list[str]) -> None:
+    if problems:
+        raise ValidationError(
+            "copied_text",
+            "ほかの会社と同じ文を使い回しています",
+            hint="その会社のページで確かめたことを、その会社の言葉で書いてください"
+            "（まとめて機械的に登録しない）。同じ文: " + " / ".join(problems),
+        )
 
 
 def counts_toward_target(lead: dict[str, Any]) -> bool:

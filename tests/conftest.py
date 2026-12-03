@@ -116,6 +116,21 @@ def published_pages(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
     # メモと証拠の照合も、ページを読まない（読めないページは、確かめずに通す）
     monkeypatch.setattr(pagecheck, "read_page", unreadable)
 
+    def unreadable_page(url: str) -> tuple[str, str]:
+        raise OSError("テストでは通信しない")
+
+    monkeypatch.setattr(pagecheck, "fetch_page", unreadable_page)
+
+
+@pytest.fixture(autouse=True)
+def precheck_not_required(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """テストでは、登録の前の下調べを求めない（test_collect_quality.py で確かめる）。"""
+    if request.node.get_closest_marker("real_precheck_rule"):
+        return
+    from salesai import leads
+
+    monkeypatch.setattr(leads, "PRECHECK_REQUIRED", False)
+
 
 class FakeClock:
     def __init__(self, start: datetime = WEEKDAY_MORNING) -> None:

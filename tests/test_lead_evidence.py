@@ -268,7 +268,7 @@ def test_memo_is_split_into_facts_and_pages() -> None:
 
 
 def test_memo_needs_at_least_one_fact_on_its_page(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pagecheck, "read_page", reader)
+    monkeypatch.setattr(pagecheck, "fetch_page", lambda u: (reader(u), ""))
     good = "新社屋完成に伴う事務所移転を告知（https://a.example.jp/news/）"
     wrong = "屋上緑化と太陽光発電の工事を受注（https://a.example.jp/works/）"
     assert leads.verify_claims("A", good, None) == (None, [])
@@ -284,7 +284,7 @@ def test_memo_needs_at_least_one_fact_on_its_page(monkeypatch: pytest.MonkeyPatc
 def test_priority_evidence_not_on_the_page_becomes_unchecked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(pagecheck, "read_page", reader)
+    monkeypatch.setattr(pagecheck, "fetch_page", lambda u: (reader(u), ""))
     checks = [
         {
             "condition": COND[0],
@@ -321,7 +321,7 @@ def test_cli_checks_claims_on_add(
     home: Paths, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run(capsys, "init")
-    monkeypatch.setattr(pagecheck, "read_page", reader)
+    monkeypatch.setattr(pagecheck, "fetch_page", lambda u: (reader(u), ""))
     code, out = _add(capsys, memo="屋上緑化の工事を受注（https://a.example.jp/works/）")
     assert code != 0 and out["error"]["code"] == "claims_not_verified"
     checks = [
