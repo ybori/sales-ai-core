@@ -62,7 +62,7 @@ AI と人の操作はすべて `salesai` コマンドを通ります（開発ド
 | `salesai lead recheck [id …]` | 「営業お断り」の判定を、いまの検出ルールでやり直す（メモの「お断りの表記はなかった」を誤って拾ったものを戻す）。拒否の表示が少しでも見つかれば対象外のまま |
 | `salesai lead seen --domains <URL…>` | 調べる前に、ドメインごとに登録済み（lead）・外した（rejected）・候補にある（candidate）・新しい（new）を返す。`new` だけを調べる |
 | `salesai lead reject --data '{"url","reason"}'` | 調べて外した会社を、ドメイン・会社名・理由だけで記録する（次から `seen` で外した扱い）。`lead add` が地域外・Instagram なし（必須のとき）で断った相手は自動で記録する。あとで登録すれば記録は消える |
-| `salesai lead precheck <URL>` | 営業先サイトのトップと、会社概要・問い合わせ・特定商取引法の表記・プライバシーポリシー・施工事例など・お知らせを間をあけて7ページまで読み（robots.txt に従う）、メールと掲載ページ・営業お断りの表記・所在地の都道府県・フォームと CAPTCHA・サイトからリンクされた SNS・本文にあるいちばん新しい日付（`latest_update`）を返す。Instagram などの SNS は読まない（リンクだけ） |
+| `salesai lead precheck <URL>` | 営業先サイトのトップと、会社概要・問い合わせ・特定商取引法の表記・プライバシーポリシー・施工事例など・お知らせを間をあけて7ページまで読み（robots.txt に従う）、メールと掲載ページ・営業お断りの表記・所在地の都道府県・フォームと CAPTCHA・サイトからリンクされた SNS のアカウント・本文にあるいちばん新しい日付（`latest_update`）を返す。Instagram などの SNS は読まない（リンクだけ）。連絡先と会社の情報のページを先に読み、同じページ（末尾の / の違い）は1度だけ、HTML のコメントの中は読まない。トップに転送されたページと「見つかりません」の画面は数えない。メールにはサイトと同じドメインか（`same_site`）、本文の欄のないフォーム（`forms_without_message`）、JavaScript で表示するため読めなかったか（`js_only`）も返す |
 | `salesai lead candidates add` / `list` | 一覧ページなどから取った候補を置いておき、古い順に確かめる。登録済み・外した・置いてあるものは飛ばす |
 | `salesai lead searches add --query --kind --found` / `list` | 試した検索語・一覧ページと新しい候補の数を記録し、そこから登録した数・送信対象・営業したいの数と合わせて返す |
 | `salesai report --by source` | 探し方（`source_list`）ごとの登録数・送信対象・営業したい率 |

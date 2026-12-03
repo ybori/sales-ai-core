@@ -199,13 +199,152 @@ def test_precheck_reads_the_usual_pages_only() -> None:
     assert "https://other.example.com/" not in calls  # 他のサイトは読まない
     assert not any("instagram.com" in c for c in calls)  # Instagram は読まない（リンクだけ拾う）
     assert len(r["pages"]) == 4 and len(waits) == 3  # 間をあけて読む
-    assert r["emails"] == [{"email": "info@shop.example.jp", "url": "https://shop.example.jp/law"}]
+    assert r["emails"] == [
+        {"email": "info@shop.example.jp", "url": "https://shop.example.jp/law", "same_site": True}
+    ]
     assert r["prefectures"] == ["東京都"]
     assert r["forms"] == [{"url": "https://shop.example.jp/contact", "captcha": True}]
     assert r["refusals"] and r["refusals"][0]["url"] == "https://shop.example.jp/contact"
     sns = r["sns"]
     assert sns["instagram"] == ["https://www.instagram.com/shop_jp/"] and "x" in sns
     assert set(r["kinds_found"]) >= {"top", "company", "contact", "tokushoho"}
+
+
+def _site(pages: dict[str, object]) -> tuple[list[str], pagecheck.FinalFetcher]:
+    calls: list[str] = []
+
+    def fetcher(url: str) -> str | tuple[str, str]:
+        calls.append(url)
+        if url.endswith("/robots.txt"):
+            raise OSError("404")
+        got = pages.get(url)
+        if got is None:
+            raise OSError("404")
+        return got  # type: ignore[return-value]
+
+    return calls, fetcher
+
+
+def test_precheck_skips_redirects_not_found_pages_and_duplicates() -> None:
+    top = (
+        '<html><body><a href="/company">会社概要</a> <a href="/company/">会社概要</a>'
+        ' <a href="/law/">特定商取引法</a> <a href="/contact/">お問い合わせ</a>'
+        "<p>パーソナルジムの運営をしています。" + "東京と神奈川で営業しています。" * 10 + "</p>"
+        "</body></html>"
+    )
+    calls, fetcher = _site(
+        {
+            "https://a.example.jp/": top,
+            "https://a.example.jp/company": "<p>所在地 神奈川県藤沢市1-1</p>",
+            # 特定商取引法のページはトップに転送される
+            "https://a.example.jp/law/": (top, "https://a.example.jp/"),
+            # 状態コード 200 の「見つかりません」の画面
+            "https://a.example.jp/contact/": (
+                "<title>404 Not Found</title><p>埼玉県 info@a.example.jp</p>"
+            ),
+        }
+    )
+    r = pagecheck.precheck("https://a.example.jp/", fetcher=fetcher, sleep=lambda _s: None)
+    # 末尾の / が違うだけの会社概要は1度だけ読む
+    assert (
+        calls.count("https://a.example.jp/company") + calls.count("https://a.example.jp/company/")
+        == 1
+    )
+    kinds = {p["kind"] for p in r["pages"]}  # type: ignore[union-attr]
+    assert kinds == {"top", "company"}  # 転送されたページと 404 の画面は数えない
+    assert r["prefectures"] == ["神奈川県"]  # 404 の画面の「埼玉県」は拾わない
+    assert r["emails"] == []
+    errors = " ".join(r["errors"])  # type: ignore[arg-type]
+    assert "転送" in errors and "見つかりません" in errors
+
+
+def test_precheck_ignores_comments_and_non_profile_sns_links() -> None:
+    top = (
+        "<html><body><p>" + "オンライン英語コーチングを運営しています。" * 10 + "</p>"
+        "<!-- <a href='mailto:old@a.example.jp'>旧</a> 東京都 -->"
+        '<a href="https://help.twitter.com/ja/safety">X のヘルプ</a>'
+        '<a href="https://ads.tiktok.com/i18n/official/policy/privacy">TikTok 広告</a>'
+        '<a href="https://biz-solution-dx.com/blog/recommend">ブログ</a>'
+        '<a href="https://www.youtube.com/watch">動画</a>'
+        '<a href="https://www.instagram.com/p/AbC123/">投稿</a>'
+        '<a href="https://twitter.com/intent/tweet?text=x">共有</a>'
+        '<a href="https://x.com/a_school">X</a>'
+        '<a href="https://www.youtube.com/@a_school">YouTube</a>'
+        '<a href="https://www.tiktok.com/@a_school">TikTok</a>'
+        '<a href="https://www.instagram.com/a_school/">Instagram</a>'
+        '<a href="mailto:media@other-group.example.com">取材</a>'
+        "</body></html>"
+    )
+    _calls, fetcher = _site({"https://a.example.jp/": top})
+    r = pagecheck.precheck("https://a.example.jp/", fetcher=fetcher, sleep=lambda _s: None)
+    assert r["sns"] == {
+        "x": ["https://x.com/a_school"],
+        "youtube": ["https://www.youtube.com/@a_school"],
+        "tiktok": ["https://www.tiktok.com/@a_school"],
+        "instagram": ["https://www.instagram.com/a_school/"],
+    }
+    assert r["prefectures"] == []  # コメントの中は読まない
+    # 別のドメインのアドレスは、same_site が False（運営会社の担当者宛てなどに注意）
+    assert r["emails"] == [
+        {
+            "email": "media@other-group.example.com",
+            "url": "https://a.example.jp/",
+            "same_site": False,
+        }
+    ]
+
+
+def test_precheck_follows_a_redirect_to_a_new_page() -> None:
+    top = "<p>" + "整体院を運営しています。" * 20 + '</p><a href="/contact">お問い合わせ</a>'
+    _calls, fetcher = _site(
+        {
+            "https://a.example.jp/": top,
+            "https://a.example.jp/contact": (
+                "<form><textarea></textarea></form>",
+                "https://a.example.jp/inquiry/",
+            ),
+        }
+    )
+    r = pagecheck.precheck("https://a.example.jp/", fetcher=fetcher, sleep=lambda _s: None)
+    # 新しいページへの転送は、転送先の URL で数える
+    assert r["forms"] == [{"url": "https://a.example.jp/inquiry/", "captcha": False}]
+
+
+def test_precheck_reports_forms_without_a_message_field_and_js_sites() -> None:
+    contact = (
+        '<form method="post"><input type="text" name="name"><input type="email" name="mail">'
+        '<input type="submit"></form>'
+    )
+    top = (
+        '<html><body><div id="app"></div><a href="/contact/">お問い合わせ</a>'
+        '<script src="/app.js"></script></body></html>'
+    )
+    _calls, fetcher = _site(
+        {"https://a.example.jp/": top, "https://a.example.jp/contact/": contact}
+    )
+    r = pagecheck.precheck("https://a.example.jp/", fetcher=fetcher, sleep=lambda _s: None)
+    assert r["forms"] == []  # 本文の欄がないので、営業文を送れるフォームではない
+    assert r["forms_without_message"] == [{"url": "https://a.example.jp/contact/"}]
+    assert r["js_only"] is True and "JavaScript" in " ".join(r["errors"])  # type: ignore[arg-type]
+
+
+def test_sns_profile_and_page_key() -> None:
+    assert pagecheck.sns_profile("https://m.facebook.com/a.school?ref=1") == (
+        "facebook",
+        "https://m.facebook.com/a.school",
+    )
+    assert pagecheck.sns_profile("https://www.facebook.com/sharer/sharer.php?u=x") is None
+    assert pagecheck.sns_profile("https://www.youtube.com/channel/UC123") is not None
+    assert pagecheck.sns_profile("https://lin.ee/abc") == ("line", "https://lin.ee/abc")
+    assert pagecheck.sns_profile("https://www.youtube.com/somepage") is None
+    assert pagecheck.sns_profile("https://www.tiktok.com/foryou") is None
+    assert pagecheck.sns_profile("mailto:a@b.jp") is None
+    assert pagecheck.sns_profile("https://www.instagram.com/") is None
+    assert pagecheck.page_key("https://WWW.A.jp/about/#x") == pagecheck.page_key(
+        "https://a.jp/about"
+    )
+    assert pagecheck.same_site_email("info@a.jp", "https://www.shop.a.jp/")
+    assert not pagecheck.same_site_email("info@g-salus.com", "http://www.g-salus.net/")
 
 
 def test_precheck_respects_robots() -> None:
