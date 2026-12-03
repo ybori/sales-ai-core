@@ -47,6 +47,7 @@ from salesai import (
     profile_io,
     progress,
     proposals,
+    readiness,
     report,
     rules,
     scheduler,
@@ -823,6 +824,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             sched_logs=sched.logs(conn),
             sched_busy=scheduler.JOB_LABELS.get(sched.busy, ""),
             auto_update=settings_mod.get(conn, "auto_update") == "1",
+            draft_missing=readiness.draft_blockers(conn, paths.strategy),
             proposal=(prop := proposals.pending(conn)),
             proposal_diff=proposals.diff(paths.profile, prop) if prop else [],
             msg=msg,
@@ -1165,6 +1167,11 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 return flash_redirect(back, error=_error_text(e))
             sep = "&" if "?" in back else "?"
             return RedirectResponse(f"{back}{sep}ai=open", status_code=303)
+        if task == "draft" and (missing := readiness.draft_blockers(conn, paths.strategy)):
+            return flash_redirect(
+                back,
+                error="文面を作る前に、次を入れてください: " + " / ".join(m.text for m in missing),
+            )
         try:
             run_id = runner.start(settings_mod.get(conn, "ai_tool"), task, screen, question)
         except SalesAIError as e:
@@ -1698,6 +1705,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             no_intro_ids={o.id for o in outdated if o.no_intro},
             no_grounds_ids={o.id for o in outdated if o.no_grounds},
             intro_ready=bool(cfg.sender.name.strip()),
+            draft_missing=readiness.draft_blockers(conn, paths.strategy),
             edits=edits if current and edits else None,
             only_auto=only_auto,
             auto_sent=auto_sent,
@@ -2302,6 +2310,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             p=reset_mod.preview(conn, paths),
             backups=reset_mod.list_backups(paths),
             word=reset_mod.CONFIRM_WORD,
+            preselect=request.query_params.getlist("scope"),
             busy=_reset_busy(),
             msg=msg,
             error=error,

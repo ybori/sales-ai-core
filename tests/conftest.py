@@ -123,6 +123,16 @@ def published_pages(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
 
 
 @pytest.fixture(autouse=True)
+def drafts_without_setup(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """テストでは、文面を作る前の設定（送信者情報・提供サービス）を求めない（test_readiness.py）。"""
+    if request.node.get_closest_marker("real_readiness"):
+        return
+    from salesai import readiness
+
+    monkeypatch.setattr(readiness, "REQUIRED", False)
+
+
+@pytest.fixture(autouse=True)
 def precheck_not_required(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """テストでは、登録の前の下調べを求めない（test_collect_quality.py で確かめる）。"""
     if request.node.get_closest_marker("real_precheck_rule"):

@@ -9,11 +9,11 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <h3>消す範囲</h3>
   <ul class="reset-scopes">
-    <li><label><input type="checkbox" name="scope" value="strategy"> <b>営業の設定を見本に戻す</b></label>
+    <li><label><input type="checkbox" name="scope" value="strategy" {{ 'checked' if 'strategy' in preselect }}> <b>営業の設定を見本に戻す</b></label>
       <p class="hint">狙う相手・採点・文面の方針・文面の型を、はじめの見本に戻します{% if p.strategy.files %}（今の設定と違うファイル {{ p.strategy.files }} 個）{% else %}（今は見本と同じです）{% endif %}。新しい版として残るので、「変更の履歴」からも戻せます。</p></li>
-    <li><label><input type="checkbox" name="scope" value="sending"> <b>送信の設定を消す</b></label>
+    <li><label><input type="checkbox" name="scope" value="sending" {{ 'checked' if 'sending' in preselect }}> <b>送信の設定を消す</b></label>
       <p class="hint">送信者情報・上限・送信時間帯・自動送信・毎晩の時刻を初期値に戻し、送信アドレス {{ p.sending.accounts }} 件とキーチェーンのパスワードを消します。{% if p.sending.kept_accounts %}送った記録のあるアドレス {{ p.sending.kept_accounts }} 件は、記録のために止めた状態で残します（パスワードは消します）。{% endif %}アドレスを登録し直すと、送れる数はまた少ない数から始まります。</p></li>
-    <li><label><input type="checkbox" name="scope" value="leads"> <b>リストと下書きを消す</b></label>
+    <li><label><input type="checkbox" name="scope" value="leads" {{ 'checked' if 'leads' in preselect }}> <b>リストと下書きを消す</b></label>
       <p class="hint">送っていないリード {{ p.leads.leads }} 件と下書き {{ p.leads.drafts }} 件、候補・外した会社・探し方の記録を消します。{% if p.leads.kept_leads %}送った相手 {{ p.leads.kept_leads }} 件は、送信の記録のために残します。{% endif %}</p></li>
     <li><label><input type="checkbox" name="scope" value="all" id="scope-all"> <b>全部</b></label>
       <p class="hint">上の3つに加えて、AI ツールの接続・利用条件への同意・はじめの準備の進み具合を戻し、はじめの準備から始め直します（利用条件には、もう一度同意してもらいます）。</p></li>

@@ -28,8 +28,8 @@
   <a class="btn small {{ 'primary' if only_auto }}" href="/queue?status=sent&auto=1">自動で承認・送信したもの<span class="count">{{ auto_sent }}</span></a>
 </div>
 {% endif %}
-{% if status == 'draft' and tabs.draft and not intro_ready %}
-<p class="notice" role="status"><span>送信者の名前が未登録のため、名乗りのない文面で作っています。<a href="/settings#sender">登録する</a></span></p>
+{% if status in ('draft', 'redo_requested') and draft_missing %}
+<p class="notice" role="status"><span>文面を作る前に必要な設定が済んでいないため、AI は文面を作りません（作り直しも止まります）。先に次を入れてください：{% for m in draft_missing %}<a href="{{ m.href }}">{{ m.text }}</a>{{ '、' if not loop.last }}{% endfor %}</span></p>
 {% endif %}
 {% if outdated %}
 {% set edited = outdated|selectattr('edited')|list|length %}

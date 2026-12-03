@@ -695,8 +695,9 @@ def cmd_draft_put(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     items = payload if isinstance(payload, list) else [payload]
     conn = _open(paths)
     limits = strategy.load_limits(paths.strategy)
-    from salesai import autosend
+    from salesai import autosend, readiness
 
+    readiness.require_for_drafts(conn, paths.strategy)
     saved = []
     for obj in items:
         _require_grounds(conn, obj)
@@ -719,7 +720,20 @@ def cmd_draft_guide(args: argparse.Namespace, paths: Paths) -> tuple[Any, str]:
     # 人が最近直したところと、書き直しの依頼。同じ直しを先回りするために読む
     edits = drafts.recent_edits(conn)
     redos = drafts.recent_redo_comments(conn)
+    from salesai import readiness
+
+    missing = readiness.draft_blockers(conn, paths.strategy)
+    if missing:
+        text = (
+            "文面を作る前に必要な設定が済んでいないので、文面は作らない。"
+            "利用者に、管理画面で次を入れてもらうよう伝える: "
+            + " / ".join(m.text for m in missing)
+            + "\n\n"
+            + text
+        )
     out = {
+        "ready": not missing,
+        "missing": [m.text for m in missing],
         "guide": text,
         "sender": {"company": who.company, "name": who.name},
         "recent_edits": edits,
