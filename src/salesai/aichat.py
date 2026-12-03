@@ -102,6 +102,8 @@ DRAFT_REQUEST = (
 #: 文面を良くするために、会話から頼める言葉（文面のまとめの下に出す）
 MAIL_CHIPS = ["もっと短く", "もう少し丁寧に", "売り込み感を減らす", "相手に合わせる一文を増やす"]
 #: 「文面の型」の画面から、AI と話して直すときに頼む言葉（画面には出さない）
+#: 「決まった内容」に入れておく、直している文面の型のファイル名（欄ではない）
+TEMPLATE_FILE_KEY = "template_file"
 REVISE_REQUEST = (
     "（今の文面の型を、もっと良くしたいと相談されました。良いところと直したいところを短く言ってから、"
     "直した文面の型の案を出してください）"
@@ -628,7 +630,11 @@ def apply_fields(
         version = strategy_form.save(conn, profile_dir, strategy_dir, form, now=clock())
     if "template" in keys and chat.draft.get("template", "").strip():
         templates = strategy.list_templates(strategy_dir)
-        first = templates[0] if templates else None
+        # 「文面の型」の画面で開いていた型を直す（なければ最初の型）
+        chosen = chat.draft.get(TEMPLATE_FILE_KEY, "")
+        first = next(
+            (t for t in templates if t.file == chosen), templates[0] if templates else None
+        )
         _, v = strategy.save_template(
             conn,
             profile_dir,
@@ -853,16 +859,31 @@ def revise_mail(
     chat: Chat,
     strategy_dir: Path,
     clock: Clock = system_clock,
+    template_file: str = "",
 ) -> None:
-    """「文面の型」の画面から、AI と相談して文面を直す。今の文面の型を読み直して、AI に案を頼む。"""
+    """「文面の型」の画面から、AI と相談して文面を直す。今の文面の型を読み直して、AI に案を頼む。
+
+    template_file は画面で開いていた型（空なら最初の型）。保存もその型に入る。
+    """
     if pending_run(conn, chat.id):
         return
     current = current_values(conn, strategy_dir)
+    templates = strategy.list_templates(strategy_dir)
+    chosen = next(
+        (t for t in templates if t.file == template_file), templates[0] if templates else None
+    )
+    if chosen is not None:
+        if chat.draft.get(TEMPLATE_FILE_KEY, templates[0].file) != chosen.file:
+            chat.status["template"] = "saved"  # 別の型に切り替えたら、前の型の直しかけは使わない
+        current["template"] = chosen.body.strip()
+        chat.draft[TEMPLATE_FILE_KEY] = chosen.file
     for k in ("template", "signature"):
         if chat.status.get(k, "saved") == "saved":
             chat.draft[k] = current.get(k, "")
     chat.stage = MAIL_STAGE
     _save(conn, chat, clock)
+    if chosen is not None and len(templates) > 1:
+        add_message(conn, chat.id, "note", f"文面の型「{chosen.name}」を直します", clock=clock)
     say(conn, runner, chat, REVISE_REQUEST, clock, show=False)
 
 

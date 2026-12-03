@@ -1,13 +1,23 @@
 {% extends "base.html" %}
 {% block title %}文面の型{% endblock %}
 {% block main %}
-<div class="page-head"><h2>営業の設定</h2><div class="actions"><a class="btn small primary" href="/strategy/ai?focus=mail">AI と話して直す</a><a class="btn small" href="/templates?new=1">新しい型を追加</a></div></div>
+<div class="page-head"><h2>営業の設定</h2><div class="actions">{% if current %}<a class="btn small primary" href="/strategy/ai?focus=mail&amp;file={{ current.file|urlencode }}">この型を AI と話して直す</a>{% endif %}<a class="btn small" href="/templates?new=1{{ '&base=' ~ current.file|urlencode if current }}">新しい型を追加</a></div></div>
 {% include "_strategy_tabs.html" %}
-<p class="lead">AI が文面を作るときに沿う、メール本文の型です。AI は型に沿いながら、相手ごとに内容を書き分けます。保存すると、前の内容は「変更の履歴」に残ります。</p>
+<p class="lead">AI が文面を作るときに沿う、メール本文の型です。AI は型に沿いながら、相手ごとに内容を書き分けます。型が複数あるときは、「使う相手」を見て相手ごとに選びます。保存すると、前の内容は「変更の履歴」に残ります。</p>
+{% if undo %}
+<form method="post" action="/templates/restore" class="notice undo-template">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="file" value="{{ undo[0] }}">
+  <input type="hidden" name="version" value="{{ undo[1] }}">
+  <span>文面の型「{{ undo[2] }}」を間違えて消したときは、ここから戻せます。</span>
+  <button type="submit" class="small">削除を取り消す</button>
+</form>
+{% endif %}
+{% if target_advice %}<div class="advice"><b>使う相手</b><p>{{ target_advice }}</p></div>{% endif %}
 <div class="templates-layout">
   <nav class="template-list" aria-label="文面の型の一覧">
     {% for t in items %}
-    <a href="/templates?file={{ t.file }}" class="{{ 'on' if current and current.file == t.file }}">
+    <a href="/templates?file={{ t.file|urlencode }}" class="{{ 'on' if current and current.file == t.file }}">
       <strong>{{ t.name }}</strong>
       <span class="hint">{{ t.target or 'すべての相手' }}</span>
     </a>
@@ -17,15 +27,18 @@
   <form method="post" action="/templates/save" class="panel template-editor">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="file" value="{{ current.file if current else '' }}">
+    <input type="hidden" name="copied" value="{{ copied }}">
+    {% if copied %}<p class="help">「{{ copied }}」の本文を写しました。名前と使う相手を入れ、相手に合わせて本文を直してください。</p>{% endif %}
     <div class="row">
       <div><label for="tpl_name">型の名前</label>
-        <input type="text" id="tpl_name" name="name" required maxlength="{{ name_max }}" value="{{ current.name if current else '' }}" placeholder="例: スクール経営者向け"></div>
+        <input type="text" id="tpl_name" name="name" required maxlength="{{ name_max }}" value="{{ values.name }}" placeholder="例: スクール経営者向け"></div>
       <div><label for="tpl_target">使う相手（任意）</label>
-        <input type="text" id="tpl_target" name="target" maxlength="100" value="{{ current.target if current else '' }}" placeholder="例: 専門家向けスクール（区分 school）">
-        <p class="help">空なら、すべての相手に使います。型が複数あるとき、AI はここを見て選びます</p></div>
+        <input type="text" id="tpl_target" name="target" maxlength="{{ target_max }}" value="{{ values.target }}" placeholder="例: {{ categories[0] if categories else '専門家向けスクール' }}"{% if categories %} list="tpl_targets"{% endif %}>
+        {% if categories %}<datalist id="tpl_targets">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>{% endif %}
+        <p class="help">空なら、すべての相手に使います。営業の設定の「区分」の名前や、業種・地域などを書くと、AI がそれに合う相手にこの型を使います</p></div>
     </div>
     <label for="tpl_body">本文の型</label>
-    <textarea id="tpl_body" name="body" rows="18" maxlength="{{ body_max }}" required>{{ current.body if current else '' }}</textarea>
+    <textarea id="tpl_body" name="body" rows="18" maxlength="{{ body_max }}" required>{{ values.body }}</textarea>
     {% if advice %}<div class="advice"><b>見直すとよい点</b><ul>{% for a in advice %}<li>{{ a }}</li>{% endfor %}</ul></div>{% endif %}
     <details class="tpl-help"><summary>書き方</summary>
       <ul>
@@ -37,16 +50,18 @@
       </ul>
     </details>
     <div class="actions">
-      <button class="primary" type="submit">保存する</button>
-      <a class="btn" href="/templates{{ '?file=' ~ current.file if current else '' }}">元に戻す</a>
+      <button class="primary" type="submit">{{ '保存する' if current else 'この型を追加する' }}</button>
+      <a class="btn" href="/templates{{ '?file=' ~ current.file|urlencode if current }}">{{ '元に戻す' if current else 'やめる' }}</a>
     </div>
   </form>
 </div>
 {% if current and items|length > 1 %}
-<form method="post" action="/templates/delete" class="delete-template" onsubmit="return confirm('文面の型「{{ current.name }}」を削除します。よろしいですか？（変更の履歴に残ります）')">
+<form method="post" action="/templates/delete" class="delete-template" data-confirm="文面の型「{{ current.name }}」を削除します。よろしいですか？（すぐ後なら「削除を取り消す」で戻せます）" onsubmit="return confirm(this.dataset.confirm)">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="file" value="{{ current.file }}">
   <button type="submit" class="small danger">この型を削除する</button>
 </form>
+{% elif current %}
+<p class="hint delete-template">型が1つだけのときは削除できません。別の型を追加すると、削除できるようになります。</p>
 {% endif %}
 {% endblock %}
