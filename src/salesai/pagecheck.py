@@ -33,9 +33,21 @@ MAX_BYTES = 3_000_000
 USER_AGENT = "Mozilla/5.0 (compatible; salesai-pagecheck/0.1)"
 
 Fetcher = Callable[[str], str]
+#: 読んだ中身と、転送されたあとの URL を返す読み込み（lead precheck 用）
+FinalFetcher = Callable[[str], "str | tuple[str, str]"]
 
 _SCRIPT_RE = re.compile(r"<(script|style|noscript)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
 _TAG_RE = re.compile(r"<[^>]+>")
+_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+#: 「ページが見つかりません」の画面（状態コード 200 で返すサイトがある）
+_NOT_FOUND_RE = re.compile(
+    r"404|not\s*found|ページが見つかりません|お探しのページ|ページは存在しません|"
+    r"ページが存在しません|削除されたか|移動した可能性",
+    re.IGNORECASE,
+)
+_TITLE_RE = re.compile(r"<(title|h1)\b[^>]*>(.*?)</\1\s*>", re.IGNORECASE | re.DOTALL)
+#: JavaScript で中身を描くサイト（読める文字がこれより少ない）
+JS_ONLY_TEXT_CHARS = 200
 _MAILTO_RE = re.compile(r"mailto:([^\"'?>\s]+)", re.IGNORECASE)
 _CHARSET_RE = re.compile(rb"<meta[^>]+charset=[\"']?([A-Za-z0-9_\-]+)", re.IGNORECASE)
 #: よくある「@ を隠す」書き方。画像のアドレスは読めない
@@ -57,23 +69,38 @@ class PageCheck:
 
 def fetch(url: str) -> str:
     """ページを読み込んで文字列で返す。失敗したら OSError（urllib.error.URLError を含む）。"""
+    return fetch_final(url)[0]
+
+
+def fetch_final(url: str) -> tuple[str, str]:
+    """ページを読み込み、中身と、転送されたあとの URL を返す。"""
     if not url.lower().startswith(("http://", "https://")):
         raise OSError("http(s) の URL ではありません")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310
     with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as res:  # noqa: S310
         raw: bytes = res.read(MAX_BYTES)
         charset: str | None = res.headers.get_content_charset()
+        final = str(res.geturl() or url)
     if not charset:
         m = _CHARSET_RE.search(raw[:4096])
         charset = m.group(1).decode("ascii") if m else "utf-8"
     try:
-        return raw.decode(charset, errors="replace")
+        return raw.decode(charset, errors="replace"), final
     except LookupError:
-        return raw.decode("utf-8", errors="replace")
+        return raw.decode("utf-8", errors="replace"), final
+
+
+def strip_comments(source: str) -> str:
+    """HTML のコメント（<!-- … -->）を消す。
+
+    コメントアウトされたリンクやアドレスは、画面に表示されていない。
+    """
+    return _COMMENT_RE.sub(" ", source)
 
 
 def page_text(source: str) -> tuple[str, set[str]]:
     """HTML から、読める文字と mailto のアドレスを取り出す。"""
+    source = strip_comments(source)
     mailtos = {html.unescape(m).strip().lower() for m in _MAILTO_RE.findall(source)}
     text = _TAG_RE.sub(" ", _SCRIPT_RE.sub(" ", source))
     # 空白を先に詰める（長い空白が続くページで、下の置き換えがとても遅くなるため）
@@ -134,6 +161,17 @@ _PREF_RE = re.compile(
 )
 _CAPTCHA_RE = re.compile(r"g-recaptcha|h-captcha|cf-turnstile|recaptcha/api|hcaptcha\.com", re.I)
 _FORM_RE = re.compile(r"<form\b.*?</form>", re.IGNORECASE | re.DOTALL)
+#: 読む順番（小さいほど先）と、種類ごとに読む上限（事例・お知らせは日付を見るだけなので少しでよい）
+_KIND_ORDER = {
+    "top": 0,
+    "contact": 1,
+    "tokushoho": 2,
+    "company": 3,
+    "privacy": 4,
+    "cases": 5,
+    "news": 6,
+}
+_KIND_LIMIT = {"cases": 1, "news": 1}
 #: 読みに行くページ（リンクの文字か URL に含まれる言葉）
 _PAGE_KINDS = (
     ("contact", ("お問い合わせ", "お問合せ", "問い合わせ", "contact", "inquiry")),
@@ -320,6 +358,91 @@ _SNS_HOSTS = {
     "tiktok": "tiktok.com/",
     "line": "lin.ee/",
 }
+#: SNS のアカウントの URL として扱うホスト（ヘルプ・広告・規約のサブドメインは除く）
+_SNS_PROFILE_HOSTS = {
+    "instagram": {"instagram.com"},
+    "x": {"twitter.com", "x.com"},
+    "facebook": {"facebook.com", "fb.com"},
+    "youtube": {"youtube.com"},
+    "tiktok": {"tiktok.com"},
+    "line": {"lin.ee"},
+}
+#: アカウントではないページ（投稿・共有・規約など）の最初のパス
+_SNS_NOT_PROFILE = {
+    "instagram": {"p", "reel", "reels", "tv", "explore", "accounts", "stories", "legal", "about"},
+    "x": {"intent", "share", "home", "hashtag", "search", "i", "privacy", "tos", "settings"},
+    "facebook": {
+        "sharer",
+        "sharer.php",
+        "share",
+        "dialog",
+        "plugins",
+        "policies",
+        "help",
+        "privacy",
+    },
+    "youtube": {"watch", "embed", "shorts", "results", "playlist", "t", "about", "howyoutubeworks"},
+    "tiktok": {"legal", "about", "embed", "tag", "music", "discover"},
+    "line": set(),
+}
+
+
+def sns_profile(href: str) -> tuple[str, str] | None:
+    """SNS のアカウントの URL なら（SNS の名前, クエリを除いた URL）を返す。
+
+    投稿・共有ボタン・ヘルプや規約のページ、別のサイト（例: …dx.com/）は、アカウントとして扱わない。
+    """
+    parts = urlsplit(href.strip())
+    if parts.scheme not in ("http", "https"):
+        return None
+    host = (parts.hostname or "").lower()
+    for prefix in ("www.", "m.", "mobile.", "web."):
+        host = host.removeprefix(prefix)
+    path = [seg for seg in parts.path.split("/") if seg]
+    for name, hosts in _SNS_PROFILE_HOSTS.items():
+        if host not in hosts:
+            continue
+        if not path or path[0].lower() in _SNS_NOT_PROFILE[name]:
+            return None
+        if name == "youtube" and not (
+            path[0].startswith("@") or path[0] in ("channel", "c", "user")
+        ):
+            return None
+        if name == "tiktok" and not path[0].startswith("@"):
+            return None
+        return name, f"{parts.scheme}://{parts.netloc}{parts.path}"
+    return None
+
+
+def page_key(url: str) -> str:
+    """同じページかを比べるための形（ホストの大小文字・www・末尾の / ・# を揃える）。"""
+    parts = urlsplit(url.strip())
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    path = parts.path.rstrip("/") or "/"
+    query = f"?{parts.query}" if parts.query else ""
+    return f"{host}{path}{query}"
+
+
+def looks_not_found(source: str) -> bool:
+    """「ページが見つかりません」の画面か（タイトルか見出しで判断する）。"""
+    for _tag, inner in _TITLE_RE.findall(source):
+        if _NOT_FOUND_RE.search(_TAG_RE.sub(" ", html.unescape(inner))):
+            return True
+    return False
+
+
+def _site_host(url: str) -> str:
+    host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+    return host
+
+
+def same_site_email(address: str, site_url: str) -> bool:
+    """アドレスのドメインが、サイトのドメインと同じか（サブドメインを含む）。"""
+    domain = address.rsplit("@", 1)[-1].lower()
+    host = _site_host(site_url)
+    return bool(host) and (
+        domain == host or host.endswith("." + domain) or domain.endswith("." + host)
+    )
 
 
 def _same_site(base: str, href: str) -> str | None:
@@ -351,18 +474,21 @@ def _robots_allows(url: str, fetcher: Fetcher) -> bool:
 
 def precheck(
     url: str,
-    fetcher: Fetcher | None = None,
+    fetcher: FinalFetcher | None = None,
     sleep: Callable[[float], None] | None = None,
     today: date | None = None,
 ) -> dict[str, object]:
     """サイトの定型ページを読み、機械で分かることを返す（AI が読む前の下調べ）。
 
     latest_update は、読んだページの中でいちばん新しい日付と、そのページ（更新の止まりの目安）。
+    fetcher は中身だけか、（中身, 転送後の URL）を返す。転送されてトップなどに戻ったページと、
+    「ページが見つかりません」の画面は、読んだページに数えない（errors に理由を書く）。
+    同じページ（末尾の / の違いなど）は1度だけ読む。HTML のコメントの中は読まない。
     """
     from salesai.clock import system_clock
     from salesai.textcheck import detect_no_solicit
 
-    get = fetcher or fetch
+    get: FinalFetcher = fetcher or fetch_final
     wait = sleep or time.sleep
     day = today or system_clock().date()
     out: dict[str, object] = {
@@ -377,31 +503,56 @@ def precheck(
         "kinds_found": [],
         "errors": [],
     }
-    if not _robots_allows(url, get):
+    if not _robots_allows(url, _text_only(get)):
         out["errors"] = ["robots.txt で読まないよう求められているため、読みませんでした"]
         return out
     queue: list[tuple[str, str]] = [("top", url)]
     seen: set[str] = set()
+    read: set[str] = set()
     emails: dict[str, str] = {}
     refusals: list[dict[str, str]] = []
     prefs: list[str] = []
     forms: list[dict[str, object]] = []
+    no_message_forms: list[dict[str, object]] = []
     sns: dict[str, list[str]] = {}
     pages: list[dict[str, str]] = []
     errors: list[str] = []
-    while queue and len(pages) < PRECHECK_MAX_PAGES:
-        kind, page = queue.pop(0)
-        if page in seen:
+    js_only = False
+    fetched = 0
+    while queue and fetched < PRECHECK_MAX_PAGES and len(pages) < PRECHECK_MAX_PAGES:
+        # 連絡先と会社の情報のページを先に読み、事例・お知らせは後にする（枠を使い切らないため）
+        kind, page = queue.pop(min(range(len(queue)), key=lambda i: _KIND_ORDER[queue[i][0]]))
+        if page_key(page) in seen:
             continue
-        seen.add(page)
-        if pages:
+        seen.add(page_key(page))
+        if fetched:
             wait(PRECHECK_INTERVAL)
+        fetched += 1
         try:
-            source = get(page)
+            got = get(page)
         except (OSError, urllib.error.URLError, ValueError) as err:
             errors.append(f"{page}: 読み込めませんでした（{type(err).__name__}）")
             continue
+        source, final = got if isinstance(got, tuple) else (got, page)
+        if kind != "top" and page_key(final) != page_key(page):
+            # 別のページ（多くはトップ）に転送された。そのページの中身として扱わない
+            if page_key(final) in read or page_key(final) == page_key(url):
+                errors.append(f"{page}: 別のページ（{final}）に転送されたため、数えませんでした")
+                continue
+            seen.add(page_key(final))
+            page = final
+        if looks_not_found(source):
+            errors.append(f"{page}: 「ページが見つかりません」の画面だったため、数えませんでした")
+            continue
+        read.add(page_key(page))
+        source = strip_comments(source)
         text, mailtos = page_text(source)
+        if kind == "top" and len(text.strip()) < JS_ONLY_TEXT_CHARS and "<script" in source.lower():
+            js_only = True
+            errors.append(
+                f"{page}: 中身を JavaScript で表示するサイトのため、文字を読めませんでした。"
+                "連絡先がないとは限りません"
+            )
         entry = {"kind": kind, "url": page}
         if newest := latest_date(text, day):
             entry["latest_date"] = newest
@@ -419,19 +570,28 @@ def precheck(
         for form in _FORM_RE.findall(source):
             if re.search(r"<textarea\b", form, re.I):
                 forms.append({"url": page, "captcha": bool(_CAPTCHA_RE.search(source))})
+            elif re.search(r"<input\b[^>]*type=[\"']?email", form, re.I):
+                # 名前とメールだけの資料請求などのフォーム。本文を書く欄がないので、営業文は送れない
+                no_message_forms.append({"url": page})
         for href, label in _HREF_RE.findall(source):
             low = href.lower()
-            for name, hosts in _SNS_HOSTS.items():
-                hs = (hosts,) if isinstance(hosts, str) else hosts
-                if any(h in low for h in hs) and href not in sns.get(name, []):
-                    sns.setdefault(name, []).append(href.split("?", 1)[0])
+            if profile := sns_profile(href):
+                name, link = profile
+                if link not in sns.get(name, []):
+                    sns.setdefault(name, []).append(link)
             if kind != "top":
                 continue
             link_text = _TAG_RE.sub("", label)
             for page_kind, words in _PAGE_KINDS:
                 if any(w.lower() in (link_text + " " + low).lower() for w in words):
                     target = _same_site(url, href)
-                    if target and target not in seen and all(t != target for _, t in queue):
+                    if (
+                        target
+                        and page_key(target) not in seen
+                        and all(page_key(t) != page_key(target) for _, t in queue)
+                        and sum(1 for k, _ in queue if k == page_kind)
+                        < _KIND_LIMIT.get(page_kind, 9)
+                    ):
                         queue.append((page_kind, target))
                     break
     dated = [p for p in pages if "latest_date" in p]
@@ -440,15 +600,29 @@ def precheck(
         out["latest_update"] = {"date": top["latest_date"], "url": top["url"]}
     out.update(
         pages=pages,
-        emails=[{"email": e, "url": u} for e, u in emails.items()],
+        emails=[
+            {"email": e, "url": u, "same_site": same_site_email(e, url)} for e, u in emails.items()
+        ],
         refusals=refusals,
         prefectures=prefs,
         forms=forms,
+        forms_without_message=[
+            f for f in no_message_forms if f["url"] not in {x["url"] for x in forms}
+        ],
         sns={k: v[:3] for k, v in sns.items()},
         kinds_found=sorted({p["kind"] for p in pages}),
+        js_only=js_only,
         errors=errors,
     )
     return out
+
+
+def _text_only(get: FinalFetcher) -> Fetcher:
+    def read(url: str) -> str:
+        got = get(url)
+        return got[0] if isinstance(got, tuple) else got
+
+    return read
 
 
 def rules_email_ok(address: str) -> bool:
