@@ -29,7 +29,7 @@ FIELDS: dict[str, tuple[str, str]] = {
     "results": ("使える実績", "1行に1つ。利用者が言ったものだけ（作らない）"),
     "categories": (
         "狙う相手（区分）",
-        "1行に1つ「英小文字の名前: 表示名」（例 school: 専門スクールの経営者）",
+        "1行に1つ、区分の呼び名（例 地域の工務店）。英字の名前は書かない（営業AI が付ける）",
     ),
     "regions": ("地域", "都道府県を「、」で区切る。制限しないなら「全国」"),
     "want": ("優先する条件", "1行に1つ"),
@@ -606,7 +606,7 @@ def apply_fields(
         form: dict[str, str | list[str]] = {}
         for f in strategy_form.FIELDS:
             v = current.get(f.key)
-            if f.kind == "items":
+            if f.kind in ("items", "categories"):
                 form[f.key] = "\n".join(str(x) for x in v) if isinstance(v, list) else ""
             elif f.kind == "regions":
                 form[f.key] = [str(x) for x in v] if isinstance(v, list) else []

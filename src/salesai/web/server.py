@@ -886,6 +886,9 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             fields=strategy_form.FIELDS,
             values=values,
             blanks=strategy_form.blanks(values),
+            categories_example=strategy_form.categories_are_example(
+                paths.strategy, paths.profile_example / "strategy"
+            ),
             prefectures=strategy_form.PREFECTURES,
             instagram_labels=strategy.INSTAGRAM_LABELS,
             ai_tool=settings_mod.get(conn, "ai_tool"),
