@@ -51,6 +51,8 @@ DEFAULTS: dict[str, str] = {
     "routine_registered_at": "",
     #: 使う AI ツール（claude / codex）。空なら未接続（FR-15）
     "ai_tool": "",
+    #: もう片方の AI ツールも併用する（1）。使っている方の利用枠が上限に達したら、もう片方が続ける
+    "ai_backup": "0",
     #: アプリの定期実行の時刻（FR-17）。夜はリスト集めと文面作り、朝は自動送信モードのときの送信
     "schedule_night": "02:00",
     "schedule_morning": "09:30",
@@ -129,6 +131,10 @@ def validate(key: str, value: str) -> str:
     if key == "routine_enabled":
         if value not in ("0", "1"):
             raise ValidationError("invalid_bool", "routine_enabled は 0 か 1 です")
+        return value
+    if key == "ai_backup":
+        if value not in ("0", "1"):
+            raise ValidationError("invalid_bool", "ai_backup は 0 か 1 です")
         return value
     if key == "ai_tool":
         if value not in ("", "claude", "codex"):

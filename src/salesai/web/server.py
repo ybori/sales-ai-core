@@ -576,6 +576,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             conn,
             statuses=statuses,
             selected=settings_mod.get(conn, "ai_tool"),
+            backup=settings_mod.get(conn, "ai_backup") == "1",
             can_install={t: aitools.install_command(t) is not None for t in aitools.TOOLS},
             docs=aitools.DOCS,
             job=ai_job.snapshot(),
@@ -600,6 +601,30 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         if not onboarding.progress(conn, paths.strategy)[2]:
             return flash_redirect("/start", f"{aitools.LABELS[tool]} を使います")
         return flash_redirect("/ai", f"{aitools.LABELS[tool]} を使います")
+
+    @app.post("/ai/backup")
+    async def ai_backup(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+        """もう片方の AI ツールも併用する（利用枠が上限に達したら引き継ぐ）か。"""
+        on = str((await request.form()).get("on", "")) == "1"
+        main = settings_mod.get(conn, "ai_tool")
+        other = next((t for t in aitools.TOOLS if t != main), "")
+        if on:
+            if not main or not aitools.status(other, workspace=paths.home).logged_in:
+                return flash_redirect(
+                    "/ai",
+                    error="併用するには、先に両方の AI ツールを入れて、ログインしてください",
+                )
+            settings_mod.set_value(conn, "ai_backup", "1")
+            return flash_redirect(
+                "/ai",
+                f"{aitools.LABELS[main]} と {aitools.LABELS[other]} を併用します。"
+                f"{aitools.LABELS[main]} の利用枠が上限に達したら、"
+                f"{aitools.LABELS[other]} が続けます",
+            )
+        settings_mod.set_value(conn, "ai_backup", "0")
+        return flash_redirect(
+            "/ai", f"併用をやめました。{aitools.LABELS.get(main, '')} だけを使います"
+        )
 
     @app.post("/ai/install")
     async def ai_install(request: Request) -> Response:

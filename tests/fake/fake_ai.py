@@ -33,6 +33,10 @@ elif "stream-json" in args or (args[:1] == ["exec"] and "--json" in args):
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps({"prompt": prompt}, ensure_ascii=False) + "\n")
     mode = os.environ.get("FAKE_AI_MODE", "ok")
+    # FAKE_AI_LIMIT_TOOL=codex なら、Codex（exec）だけが利用枠の上限で止まる
+    this_tool = "claude" if "stream-json" in args else "codex"
+    if os.environ.get("FAKE_AI_LIMIT_TOOL") == this_tool:
+        mode = "limit"
 
     def reply(text: str) -> None:
         if "stream-json" in args:

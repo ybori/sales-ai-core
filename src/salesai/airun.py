@@ -283,6 +283,21 @@ def _parse_codex(obj: dict[str, Any]) -> Parsed:
     return Parsed([])
 
 
+def is_limit(text: str) -> bool:
+    """利用枠の上限で止まったときのエラーか。"""
+    low = text.lower()
+    return any(w in low for w in LIMIT_WORDS)
+
+
+def backup_tool(conn: sqlite3.Connection, tool: str) -> str:
+    """併用するとき、tool の利用枠が上限に達したら引き継ぐ、もう片方の AI ツール。なければ空。"""
+    from salesai import settings
+
+    if settings.get(conn, "ai_backup") != "1":
+        return ""
+    return next((t for t in aitools.TOOLS if t != tool), "")
+
+
 def friendly_error(text: str) -> str:
     low = text.lower()
     if any(w in low for w in LIMIT_WORDS):
@@ -294,6 +309,16 @@ def friendly_error(text: str) -> str:
 
 
 # ---- 実行 ----------------------------------------------------------------------------------
+
+
+@dataclass
+class _Using:
+    """いま頼んでいる AI ツール（利用枠の上限で、もう片方に切り替わる）。"""
+
+    tool: str
+    cmd: list[str]
+    argv: list[str]
+    switched: bool = False
 
 
 class Runner:
@@ -309,6 +334,8 @@ class Runner:
         self._stopped = False
         self._reading = False
         self._thread: threading.Thread | None = None
+        self._can_switch = False
+        self._readonly = False
         #: 小分けに集めるとき、この作業で登録する件数（None なら今日の目標まで）
         self.target: int | None = None
         #: テストで差し替える
@@ -374,6 +401,9 @@ class Runner:
             self._run_id = run_id
             self._stopped = False
             argv = build_command(tool, cmd, self.workspace, resume=resume, readonly=readonly)
+            # 会話の続き（resume）は、その AI ツールの中でしか続けられないので、引き継がない
+            self._can_switch = not resume
+            self._readonly = readonly
             prompt = prompt or prompt_for(task, screen, question)
             if task in collectloop.CHUNKED:
                 first = (
@@ -554,14 +584,36 @@ class Runner:
             if pages:
                 prompt = f"{prompt}\n\n{pages}"
             first_start = iso(self.clock())
-            result, error, session = self._run_tool(conn, run_id, tool, cmd, argv, prompt)
-            if task in collectloop.CHUNKED and not error and not self._stopped:
-                reports, error, rounds, notes = self._more_rounds(
+            using = _Using(tool, cmd, argv)
+
+            def run_tool(text: str) -> tuple[str, str, str]:
+                """1回頼む。利用枠の上限で止まったら、併用しているもう片方に引き継いで頼み直す。"""
+                got = self._run_tool(conn, run_id, using.tool, using.cmd, using.argv, text)
+                if not (got[1] and is_limit(got[1])) or self._stopped or using.switched:
+                    return got
+                other = backup_tool(conn, using.tool) if self._can_switch else ""
+                other_cmd = self.find(other) if other else None
+                if other_cmd is None:
+                    return got
+                self._event(
                     conn,
                     run_id,
-                    task,
-                    lambda p: self._run_tool(conn, run_id, tool, cmd, argv, p),
-                    first_start,
+                    f"{aitools.LABELS[using.tool]} の利用枠が上限に達したため、"
+                    f"{aitools.LABELS[other]} に引き継いで続けます",
+                )
+                _close_routines(conn, first_start, self.clock)
+                using.tool, using.cmd, using.switched = other, other_cmd, True
+                using.argv = build_command(
+                    other, other_cmd, self.workspace, readonly=self._readonly
+                )
+                with conn:
+                    conn.execute("UPDATE ai_runs SET tool = ? WHERE id = ?", (other, run_id))
+                return self._run_tool(conn, run_id, other, other_cmd, using.argv, text)
+
+            result, error, session = run_tool(prompt)
+            if task in collectloop.CHUNKED and not error and not self._stopped:
+                reports, error, rounds, notes = self._more_rounds(
+                    conn, run_id, task, run_tool, first_start
                 )
                 result = "\n\n".join([result, *reports]) if reports else result
                 if notes:
@@ -601,6 +653,24 @@ class Runner:
     def wait(self, timeout: float | None = None) -> None:
         if self._thread is not None:
             self._thread.join(timeout)
+
+
+def _close_routines(conn: sqlite3.Connection, since: str, clock: Clock) -> None:
+    """引き継ぐ前に、止まった AI が始めた定期実行の記録を閉じる（引き継いだ AI が始め直せる）。"""
+    from salesai import routine
+
+    rows = conn.execute(
+        "SELECT id FROM routine_runs WHERE status = 'running' AND started_at >= ?", (since,)
+    ).fetchall()
+    for row in rows:
+        with conn:
+            routine.finish(
+                conn,
+                int(row[0]),
+                "stopped",
+                "AI ツールの利用枠が上限に達したため、もう片方の AI ツールに引き継ぎました",
+                clock(),
+            )
 
 
 def get_run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any] | None:
