@@ -983,3 +983,20 @@ def test_ai_hint_after_setup_depends_on_the_screen(
     assert _hint(client.get("/settings").text) == ""
     for page in (client.get(p).text for p in ("/leads", "/settings", "/home")):
         assert not re.search("パスワード|承認して|自動送信|同意", _hint(page))
+
+
+def test_stylesheet_is_well_formed() -> None:
+    """app.css の括弧がそろい、規則の外に宣言がはみ出していない（後ろの規則が効かなくなる）。"""
+    import re as _re
+    from pathlib import Path as _Path
+
+    css = (_Path(server.__file__).parent / "static" / "app.css").read_text(encoding="utf-8")
+    text = _re.sub(r"/\*.*?\*/", "", css, flags=_re.S)
+    depth = 0
+    for n, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if depth == 0 and stripped and not ("{" in stripped or stripped.startswith(("@", "}"))):
+            raise AssertionError(f"app.css {n} 行目が、規則の外にあります: {stripped}")
+        depth += stripped.count("{") - stripped.count("}")
+        assert depth >= 0, f"app.css {n} 行目で、閉じる括弧が多すぎます"
+    assert depth == 0
