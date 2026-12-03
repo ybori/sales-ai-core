@@ -1,6 +1,6 @@
 [package]
 name = "salesai-app"
-version = "0.2.13"
+version = "0.2.14"
 description = "営業AI のデスクトップアプリ（起動役）"
 edition = "2021"
 rust-version = "1.80"
