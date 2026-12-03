@@ -306,3 +306,41 @@ def test_night_done_when_routine_finished(home: Paths, conn: sqlite3.Connection)
     routine.finish(conn, out["run_id"], "done", "下書き 3 件")
     assert scheduler._stopped_routine(conn, "night", before) is None
     assert scheduler._stopped_routine(conn, "weekly", before) is None
+
+
+def _update_script(home: Paths, body: str) -> None:
+    (home.home / "scripts").mkdir(exist_ok=True)
+    (home.home / "scripts" / "auto_update.py").write_text(body, encoding="utf-8")
+
+
+def test_update_result_is_read_as_utf8_on_every_os(home: Paths) -> None:
+    """Windows では子の Python の出力が cp932 になる。UTF-8 にそろえて読む（文字化けしない）。"""
+    _update_script(
+        home,
+        "import json, os, sys\n"
+        "msg = '最新版です' if os.environ.get('PYTHONUTF8') == '1' else '設定なし'\n"
+        "print(json.dumps({'message': msg + sys.stdout.encoding}, ensure_ascii=False))\n",
+    )
+    assert scheduler.run_auto_update(home.home).startswith("最新版です")
+
+
+def test_garbled_update_results_are_not_shown(home: Paths, conn: sqlite3.Connection) -> None:
+    """前の版で文字化けしたまま残った記録も、画面には出さない。"""
+    _update_script(home, 'print(\'{"message": "\\ufffd\\ufffdV"}\')\n')
+    assert scheduler.run_auto_update(home.home) == scheduler.UNREADABLE_UPDATE
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES ('sched_log_night', ?)",
+        (json.dumps({"status": "done", "update": "�ÕV�"}),),
+    )
+    sched = scheduler.Scheduler(home, airun.Runner(home.db, home.home))
+    assert sched.logs(conn)["night"]["update"] == scheduler.UNREADABLE_UPDATE
+    assert sched.logs(conn)["night"]["status"] == "done"
+
+
+def test_command_output_in_the_pc_encoding_is_readable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows の PowerShell などが日本語の文字コード（cp932）で出した行も、化けずに読む。"""
+    from salesai import procjob
+
+    assert procjob.decode_line("入れました\n".encode()) == "入れました\n"
+    monkeypatch.setattr(procjob.locale, "getpreferredencoding", lambda do_setlocale=True: "cp932")
+    assert procjob.decode_line("ダウンロード中".encode("cp932")) == "ダウンロード中"

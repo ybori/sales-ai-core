@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -376,8 +377,10 @@ def _ensure(path: Path) -> Path:
 
 def main() -> int:
     out = update()
-    print(out["message"])
-    print(json.dumps(out, ensure_ascii=False))
+    # 呼んだ側が読む最後の行は、ASCII だけにする（Windows の文字コードでも化けない）
+    with contextlib.suppress(UnicodeEncodeError):
+        print(out["message"])
+    print(json.dumps(out))
     return 0
 
 
