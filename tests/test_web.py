@@ -281,6 +281,10 @@ def test_reject_and_redo(client: TestClient, conn: sqlite3.Connection) -> None:
     assert "短く" in page.text
     assert 'class="on" aria-current="page">作り直し中' in page.text  # 開いているタブが分かる
     assert 'aria-current="page">却下' in client.get("/queue?status=rejected").text
+    # AI が書き直せなかった文面は、作り直し中のまま人が却下できる
+    assert "書き直せなかったとき" in client.get(f"/queue?status=redo_requested&id={d1['id']}").text
+    post(client, f"/drafts/{d1['id']}/reject")
+    assert drafts.get_draft(conn, d1["id"])["status"] == "rejected"
 
 
 def test_body_over_limit_cannot_be_saved(client: TestClient, conn: sqlite3.Connection) -> None:
