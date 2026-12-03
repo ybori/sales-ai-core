@@ -36,7 +36,7 @@
   <form method="post" action="/ai/run"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="task" value="draft"><input type="hidden" name="screen" value="承認・送信"><input type="hidden" name="back" value="/queue?status=redo_requested">
   <button type="submit" class="small" {{ 'disabled' if ai_running or draft_missing }}>今すぐ AI に作り直してもらう</button></form></div>
 {% endif %}
-{% if outdated %}
+{% if outdated and not draft_missing %}
 {% set edited = outdated|selectattr('edited')|list|length %}
 {% set untouched = outdated|length - edited %}
 <div class="notice outdated" role="status">
@@ -69,7 +69,7 @@
   <nav class="panel list" aria-label="文面の一覧">
     {% for d in items %}
     {% if status == 'draft' %}<div class="pick-row"><input type="checkbox" name="ids" value="{{ d.id }}" form="redo-selected" aria-label="{{ d.company }} を選ぶ">{% endif %}
-    <a href="/queue?status={{ status }}{{ '&auto=1' if only_auto }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {% if current and current.id == d.id %}aria-current="true"{% endif %}>{{ d.company }}{% if d.id in old_ids %} <span class="tag muted" style="font-size:11px" title="前の版の営業の設定で作った文面">前の版</span>{% endif %}{% if d.id in no_intro_ids %} <span class="tag muted" style="font-size:11px" title="送信者の名乗りがない文面">名乗りなし</span>{% endif %}{% if d.id in no_grounds_ids %} <span class="tag muted" style="font-size:11px" title="相手の会社だけの事実（調査メモ）に触れていない文面">事実なし</span>{% endif %}{% if d.approved_by == 'auto' %} <span class="tag warn" style="font-size:11px">自動</span>{% endif %}<small>{{ d.subject }}</small></a>
+    <a href="/queue?status={{ status }}{{ '&auto=1' if only_auto }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {% if current and current.id == d.id %}aria-current="true"{% endif %}>{{ d.company }}{% set why = [] %}{% if d.id in old_ids %}{% set _ = why.append('前の版の設定で作った') %}{% endif %}{% if d.id in no_intro_ids %}{% set _ = why.append('名乗りがない') %}{% endif %}{% if d.id in no_grounds_ids %}{% set _ = why.append('相手の事実に触れていない') %}{% endif %}{% if why %} <span class="tag muted" style="font-size:11px" title="{{ why|join('・') }}">書き直し候補</span>{% endif %}{% if d.approved_by == 'auto' %} <span class="tag warn" style="font-size:11px">自動</span>{% endif %}<small>{{ d.subject }}</small></a>
     {% if status == 'draft' %}</div>{% endif %}
     {% endfor %}
   </nav>

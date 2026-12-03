@@ -3,7 +3,7 @@
 {% block main %}
 <div class="page-head"><h2>営業の設定</h2>{% if ai_tool %}<a class="btn ai small" href="/strategy/ai">AI と話して決める</a>{% endif %}</div>
 {% include "_strategy_tabs.html" %}
-<p class="lead">AI がリストを集めて文面を作るときの、狙う相手と伝える内容です。保存すると、前の内容は「変更の履歴」に残ります。AI が直した内容も、ここにそのまま出ます。</p>
+<p class="lead">AI がリストを集め、文面を作るときの設定です。前の内容は「変更の履歴」に残ります。</p>
 
 {% if blanks %}
 <div class="notice" role="status">
@@ -18,9 +18,8 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% for f in fields %}
   <div class="panel">
-    <h3>{{ f.label }} {% if f.label in blanks %}<span class="tag warn">未入力</span>{% elif f.key == 'categories' and categories_example %}<span class="tag warn">見本のまま</span>{% endif %}</h3>
+    <h3>{{ f.label }} {% if f.label in blanks %}<span class="tag warn">未入力</span>{% elif f.key == 'categories' and categories_example %}<span class="tag warn" title="見本（スクール・講座の運営者向け）の区分のままです">見本のまま：書き換えてください</span>{% endif %}</h3>
     <p class="hint">{{ f.help }}</p>
-    {% if f.key == 'categories' and categories_example %}<p class="notice" role="note"><span>いまの区分は、見本（スクールや講座の運営者向け）のままです。あなたが狙う相手の呼び名に書き換えてください。</span></p>{% endif %}
     {% if f.kind == 'text' %}
       <textarea name="{{ f.key }}" rows="3" style="width:100%">{{ values[f.key] if not values[f.key].startswith('（ここに') }}</textarea>
     {% elif f.kind in ('items', 'categories') %}

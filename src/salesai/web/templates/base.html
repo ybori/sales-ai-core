@@ -22,7 +22,7 @@
     <a href="/settings" class="{{ 'on' if here.startswith(('/settings', '/ai', '/setup')) and not here.startswith('/ai/runs') }}">設定</a>
   </nav>
   <main>
-    {% if setup_done %}
+    {% if setup_done and here.startswith(('/queue', '/settings', '/setup')) %}
     <div class="mode-band {{ 'test' if test_mode else 'live' }}" role="status">
       {% if test_mode %}試験モード：送信の操作をしても、実際には送りません{% else %}本番モード：承認したメールは、実際に相手に送られます{% endif %}{% if auto_send %}（自動送信オン：自動チェックを通った文面は、人の承認なしで送られます）{% endif %}
       <a href="/settings">切り替える</a>

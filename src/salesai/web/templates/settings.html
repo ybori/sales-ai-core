@@ -74,7 +74,6 @@
   <h3>送信者情報</h3>
   {% include "_sender_fields.html" %}
   <h3 class="section-title">上限と送信時間帯</h3>
-  <p class="help" style="margin:-4px 0 12px">上限はコード上の最大値を超えられません。1アドレス {{ hard_max }} 通／日、全体は「有効なアドレス数 × {{ hard_max }} 通」（最大 {{ hard_total }} 通）です。</p>
   {% include "_limit_fields.html" %}
   <div class="actions"><button class="primary" type="submit">保存する</button></div>
 </form>
@@ -83,7 +82,7 @@
   <input type="hidden" name="back" value="/settings">
   <input type="hidden" name="link_tracking_present" value="1">
   <h3>リンクの計測</h3>
-  <p class="hint">営業メールの本文にある自社サイトへのリンクに目印を付け（署名はそのまま）、メールから何人来たかを、自社サイトのアクセス解析で見られるようにします。</p>
+  <p class="hint">メールから自社サイトに何人来たかを、サイトのアクセス解析で見られるようにします。</p>
   <label class="check"><input type="checkbox" name="link_tracking" value="1" {{ 'checked' if s.link_tracking == '1' }}> 本文にある自社サイトへのリンクに目印を付ける</label>
   <details><summary>詳しい設定</summary>
     <label for="tracked_domains">自社サイトのドメイン（任意）</label>

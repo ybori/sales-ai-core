@@ -130,7 +130,8 @@ def test_home_shows_the_proposal_and_people_apply_it(home: Paths, conn: sqlite3.
     assert strategy.current_version(conn) == 2
     # 前の版で作った承認待ちは、承認・送信の画面で知らせる
     queue = client.get("/queue").text
-    assert "前の版の営業の設定で作った文面" in queue and "1 件を新しい型で書き直す" in queue
+    assert "書き直しをおすすめします（前の版の設定 1 件）" in queue
+    assert "1 件を新しい型で書き直す" in queue
     assert old["strategy_version"] == 1
     # 見送り・決まった案・知らない操作
     r = client.post(
@@ -235,10 +236,10 @@ def test_drafts_without_intro_are_rewritten_once_sender_is_set(
     page = _client(home).get("/queue").text
     assert "名乗りのない文面で作っています" not in page
     text = _text(page)
-    assert "承認待ちのうち 2 件は、送信者の名乗りがない文面です。" in text
+    assert "承認待ちのうち 2 件は、書き直しをおすすめします（名乗りなし 2 件）。" in text
     assert "人が直した 1 件は、そのままにします。" in text
     assert "1 件を書き直す" in text and "前の版" not in text
-    assert text.count("名乗りなし") == 2
+    assert text.count("書き直し候補") == 2  # 一覧の印は1件に1つ
     r = _client(home).post(
         "/drafts/redo_outdated", data={"csrf_token": TOKEN}, follow_redirects=False
     )
@@ -263,9 +264,9 @@ def test_queue_counts_old_version_and_missing_intro_without_double_counting(
     set_sender(conn)
     text = _text(_client(home).get("/queue").text)
     assert (
-        "承認待ちのうち 3 件は、今の設定と合っていません（前の版で作った文面 1 件、"
-        "名乗りがない文面 1 件、前の版で作り、名乗りもない文面 1 件）。"
-    ) in text
+        "承認待ちのうち 3 件は、書き直しをおすすめします（前の版の設定 2 件・名乗りなし 2 件）。"
+        in text
+    )
     assert "3 件を新しい型で書き直す" in text
     assert drafts.redo_outdated(conn, home.profile) == 3
     comments = {
@@ -320,8 +321,8 @@ def test_scoring_or_targeting_change_does_not_make_drafts_old(
     (o,) = drafts.find_outdated(conn, home.profile)
     assert o.id == d["id"] and o.reasons == ("old_version",)
     text = _text(_client(home).get("/queue").text)
-    assert "前の版の営業の設定で作った文面です（今は版 5）。" in text
-    assert text.count("前の版") == 2  # お知らせと、一覧の印
+    assert "書き直しをおすすめします（前の版の設定 1 件）。" in text
+    assert text.count("書き直し候補") == 1  # 一覧の印
     assert not strategy.writing_changed(home.profile, 1, 4)
     assert strategy.writing_changed(home.profile, 4, 5)
     # 控えのない版は、番号で比べる
@@ -368,10 +369,10 @@ def test_drafts_without_grounds_are_rewritten_with_research_first(
     assert all(o.reasons == ("no_grounds",) for o in found.values())
     text = _text(_client(home).get("/queue").text)
     assert (
-        "承認待ちのうち 3 件は、相手の会社だけの事実（調査メモ）に触れていない文面です。"
+        "承認待ちのうち 3 件は、書き直しをおすすめします（事実なし 3 件）。"
         "人が直した 1 件は、そのままにします。"
     ) in text
-    assert text.count("事実なし") == 3 and "2 件を書き直す" in text
+    assert text.count("書き直し候補") == 3 and "2 件を書き直す" in text
     assert "新しい型で" not in text
     assert drafts.redo_outdated(conn, home.profile) == 2
     for d in (no_memo, unused):
@@ -397,13 +398,11 @@ def test_three_reasons_are_counted_once_each() -> None:
         o(5, "no_grounds"),
     ]
     assert drafts.outdated_summary(found, 3) == (
-        "承認待ちのうち 5 件は、今の設定と合っていません（前の版で作った文面 1 件、"
-        "相手の事実に触れていない文面 2 件、名乗りがなく、相手の事実にも触れていない文面 1 件、"
-        "前の版で作り、名乗りもなく、相手の事実にも触れていない文面 1 件）。"
+        "承認待ちのうち 5 件は、書き直しをおすすめします"
+        "（前の版の設定 2 件・名乗りなし 2 件・事実なし 4 件）。"
     )
     assert drafts.outdated_summary([o(1, "old_version", "no_grounds")], 3) == (
-        "承認待ちのうち 1 件は、今の設定と合っていません"
-        "（前の版で作り、相手の事実にも触れていない文面 1 件）。"
+        "承認待ちのうち 1 件は、書き直しをおすすめします（前の版の設定 1 件・事実なし 1 件）。"
     )
     comment = drafts._redo_comment(found[1], 3)
     assert comment.startswith(drafts.OUTDATED_REDO_PREFIX)

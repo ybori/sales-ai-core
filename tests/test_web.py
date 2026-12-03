@@ -88,7 +88,8 @@ def test_screens_open_before_sending_is_set_up(
     for path in ("/home", "/queue", "/leads", "/report", "/history"):
         page = client.get(path, follow_redirects=False)
         assert page.status_code == 200, path
-        assert "次にやること（" in page.text and "続ける" in page.text, path
+        # 次にやることの案内はホームにだけ出す（ほかの画面ではボタンにかぶるため）
+        assert ("次にやること（" in page.text) is (path == "/home"), path
 
 
 def test_setup_screen_flow(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -945,11 +946,15 @@ def _hint(page: str) -> str:
 
 
 def test_ai_hint_shows_the_next_step_until_setup_is_done(client: TestClient) -> None:
-    """設定が終わるまでは、どの画面でも次にやることを出し続ける（閉じても次の画面でまた出る）。"""
-    for path in ("/home", "/leads", "/settings"):
-        hint = _hint(client.get(path).text)
-        assert "次にやること（" in hint and 'data-persist="1"' in hint and "hidden" not in hint
-        assert 'href="/start"' in hint, path
+    """設定が終わるまでは、ホームで次にやることを出し続ける（閉じても、またホームを開くと出る）。
+
+    ほかの画面では出さない（ボタンにかぶるため。進み具合は左の「はじめの準備」に出ている）。
+    """
+    hint = _hint(client.get("/home").text)
+    assert "次にやること（" in hint and 'data-persist="1"' in hint and "hidden" not in hint
+    assert 'href="/start"' in hint
+    for path in ("/leads", "/settings"):
+        assert _hint(client.get(path).text) == "", path
     # はじめの準備の画面そのものでは出さない
     assert _hint(client.get("/start").text) == ""
 
