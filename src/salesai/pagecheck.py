@@ -150,7 +150,9 @@ _DATE_RE = re.compile(
     r"(20\d\d)\s*[./\-年]\s*(1[0-2]|0?[1-9])\s*[./\-月]\s*(3[01]|[12]\d|0?[1-9])(?!\d)"
 )
 #: 更新の日ではない日付（会社の設立日・許可の日・規約の制定日など）の、前と後ろの言葉
-_NOT_UPDATE_BEFORE_RE = re.compile(r"(設立|創業|創立|生年月日|許可|制定|改定|改訂|施行)[^\d]{0,8}$")
+_NOT_UPDATE_BEFORE_RE = re.compile(
+    r"(設立|創業|創立|生年月日|許可|制定|改定|改訂|施行|©|copyright|\(c\))[^\d]{0,8}$", re.I
+)
 _NOT_UPDATE_AFTER_RE = re.compile(r"^\s*日?\s*[(（]?\s*(設立|創業|創立|制定|改定|改訂|施行)")
 
 
@@ -182,6 +184,8 @@ def latest_date(text: str, today: date) -> str | None:
 # 日付は「年と月」が同じものがページにあるか（更新の日として使うときは、設立日などを除く）。
 # 日付のない事実は、その事実の言葉の切れ端がページにどれだけあるかで見る（言い換えは許す）。
 
+_COPYRIGHT_RE = re.compile(r"(©|copyright|\(c\))[^\d]{0,8}$", re.I)
+_Y_RE = re.compile(r"((?:19|20)\d\d)\s*年")
 _YM_RE = re.compile(r"((?:19|20)\d\d)\s*[./\-年]\s*(1[0-2]|0?[1-9])(?!\d)")
 #: 「最新は〜」「〜以降ない」のように、それより新しい日付がないことを言う言葉
 _NEWEST_RE = re.compile(r"最新|最後|以降|止ま|途絶")
@@ -255,6 +259,26 @@ def _months(text: str, updates_only: bool) -> list[tuple[int, int]]:
     return out
 
 
+def _page_years(page: str, updates_only: bool) -> set[int]:
+    flat = western_years(page)
+    out = {y for y, _ in _months(page, updates_only)}
+    for hit in _Y_RE.finditer(flat):
+        before = flat[max(0, hit.start() - 16) : hit.start()]
+        if _COPYRIGHT_RE.search(before) or (updates_only and _NOT_UPDATE_BEFORE_RE.search(before)):
+            continue  # 著作権表示の年は、いつも今年なので数えない
+        out.add(int(hit.group(1)))
+    return out
+
+
+def _check_years(page: str, claim: str, years: list[int], updates_only: bool) -> str:
+    """年だけの日付（「最新は2025年」）を確かめる。その年がページにあり、最新なら、より新しい年がないこと。"""
+    on_page = _page_years(page, updates_only)
+    if not set(years) <= on_page:
+        return "missing"
+    newer = [y for y in on_page if max(years) < y <= date.today().year]
+    return "missing" if _NEWEST_RE.search(claim) and newer else "ok"
+
+
 def confirm_claim(
     url: str,
     claim: str,
@@ -273,6 +297,9 @@ def confirm_claim(
     except (OSError, urllib.error.URLError, ValueError, http.client.HTTPException):
         return "unreadable"
     claimed = _months(claim, False)
+    years = [int(y) for y in _Y_RE.findall(western_years(claim))]
+    if years and not claimed:
+        return _check_years(page, claim, years, updates_only)
     if claimed:
         on_page = set(_months(page, updates_only))
         if not set(claimed) <= on_page:

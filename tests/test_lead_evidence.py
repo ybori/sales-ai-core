@@ -195,6 +195,7 @@ def test_precheck_reads_cases_and_reports_the_newest_page() -> None:
 PAGES = {
     "https://a.example.jp/works/": "施工事例 2017年1月31日 キッチン改修"
     " ビフォーアフター写真で課題と要望を紹介",
+    "https://a.example.jp/copy/": "施工事例 2025年 S様邸 Copyright © 2026年 A",
     "https://a.example.jp/company/": "会社概要 設立 2009年6月1日 資本金300万円 豊島区で内装工事",
     "https://a.example.jp/news/": "お知らせ 2026.06.19 新社屋完成に伴う事務所移転のお知らせ"
     " 2024.05.02 夏季休業",
@@ -235,6 +236,15 @@ def reader(url: str) -> str:
             "ok",
         ),  # 会社名と一般の言葉は照合しない
         ("https://a.example.jp/news/", "令和8年6月に事務所を移転", False, "ok"),  # 和暦
+        ("https://a.example.jp/news/", "お知らせの最新は2026年", True, "ok"),  # 年だけ
+        ("https://a.example.jp/news/", "お知らせの最新は2024年", True, "missing"),  # もっと新しい年
+        ("https://a.example.jp/news/", "2023年に移転", False, "missing"),  # ページにない年
+        (
+            "https://a.example.jp/copy/",
+            "施工事例の最新は2025年",
+            True,
+            "ok",
+        ),  # 著作権表示の年は数えない
         ("https://a.example.jp/works/", "浴室とトイレの改修事例", False, "missing"),
         ("https://a.example.jp/gone/", "何か", False, "unreadable"),
     ],
