@@ -454,6 +454,45 @@ def current_version(conn: sqlite3.Connection) -> int:
     return int(settings.get(conn, "strategy_version") or 0)
 
 
+#: 文面の作り方に関わらないファイル（採点・探し方・参考アカウント）。
+#: これだけが変わった版では、前に作った承認待ちを「前の版」としない
+NOT_FOR_WRITING = frozenset({"scoring.md", "targeting.md", "references.md"})
+
+#: 版の写しの、文面に関わるファイルの要約（写しの置き場所・版・更新時刻ごと）
+_writing_cache: dict[tuple[str, int, int], str] = {}
+
+
+def _writing_digest(home: Path, version: int) -> str | None:
+    """版の写しのうち、文面に関わるファイルの要約。写しがなければ None。"""
+    import hashlib
+
+    snap = snapshot_dir(home, version)
+    try:
+        key = (str(snap), version, snap.stat().st_mtime_ns)
+    except OSError:
+        return None
+    if key not in _writing_cache:
+        h = hashlib.sha256()
+        for rel, data in _files(snap).items():
+            if rel not in NOT_FOR_WRITING:
+                h.update(rel.encode("utf-8") + b"\0" + hashlib.sha256(data).digest())
+        _writing_cache[key] = h.hexdigest()
+    return _writing_cache[key]
+
+
+def writing_changed(home: Path, old: int, new: int) -> bool:
+    """2つの版で、文面の作り方に関わるファイル（文面の方針・型など）が違うか。
+
+    採点・探し方だけを変えた版は、違うとしない。写しのない版は、番号で比べる。
+    """
+    if old == new:
+        return False
+    a, b = _writing_digest(home, old), _writing_digest(home, new)
+    if a is None or b is None:
+        return old < new
+    return a != b
+
+
 def list_versions(conn: sqlite3.Connection) -> list[dict[str, object]]:
     return [dict(r) for r in conn.execute("SELECT * FROM strategy_versions ORDER BY version")]
 

@@ -73,7 +73,7 @@ AI と人の操作はすべて `salesai` コマンドを通ります（開発ド
 | `salesai form map-put --data '<JSON>'` | 問い合わせフォームの項目対応表を検証して保存する |
 | `salesai demo seed` | 架空の事業者でデモ用のデータを作る。`--db data/demo.db` のように demo で始まる DB にだけ入れられる |
 | `salesai sheet export [--tab 営業リスト]` | スプレッドシートの7タブに貼る表を JSON と CSV（`data/exports/sheets/`）で書き出す |
-| `salesai draft put --data '<JSON>'` | 下書きを保存。`{"lead_id", "subject", "body"}`、再作成依頼への書き直しは `{"draft_id", …}`。調査メモに事実とページの URL がない相手（`no_grounds`）と、同じ会社にすでに文面がある相手（`same_company`）には保存できない。結果の `advice` は直したほうがよい点（「使える実績」「提供サービス」にない実績の数字など） |
+| `salesai draft put --data '<JSON>'` | 下書きを保存。`{"lead_id", "subject", "body"}`、再作成依頼への書き直しは `{"draft_id", …}`。調査メモに事実とページの URL がない相手（`no_grounds`）と、同じ会社にすでに文面がある相手（`same_company`）には保存できない。結果の `advice` は直したほうがよい点（「使える実績」「提供サービス」にない実績の数字、最近のほかの文面と同じ文が多いことなど。保存は止めない） |
 | `salesai draft list [--status redo_requested] [--full]` | 状態で下書きを取り出す |
 | `salesai send [--preview] [--dry-run] [--limit N] [--channel all/email/form]` | 承認済みを固定ルールに通して送信。`--preview` は事前判定だけ、`--dry-run` は試験モード。フォームは送信前後の画面を `data/screenshots/` に残す |
 | `salesai replies sync` | 返信を取り込み、分類して停止リストを更新 |

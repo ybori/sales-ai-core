@@ -821,8 +821,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                         msg=f"営業の設定を版 {version} に更新しました。"
                         "次に採点する会社から、新しい配点で採点します",
                     )
-                old = drafts.outdated_drafts(conn)
-                n = len(old["untouched"]) + len(old["edited"])
+                n = sum(o.old_version for o in drafts.find_outdated(conn, paths.profile))
                 more = (
                     f"承認待ちの {n} 件は前の版で作った文面です。"
                     "承認・送信の画面で書き直しを頼めます"
@@ -1636,7 +1635,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             )
         body_max = drafts.body_limit(conn, current, _limits()) if current else 0
         link_domains = sender.tracked_domains(conn, accs)
-        outdated = drafts.find_outdated(conn) if status == "draft" else []
+        outdated = drafts.find_outdated(conn, paths.profile) if status == "draft" else []
         tabs = {
             s: conn.execute("SELECT COUNT(*) FROM drafts WHERE status = ?", (s,)).fetchone()[0]
             for s in QUEUE_STATUSES
@@ -1667,9 +1666,13 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             else [],
             job=job,
             outdated=outdated,
+            outdated_text=drafts.outdated_summary(outdated, strategy.current_version(conn))
+            if outdated
+            else "",
+            old_ids={o.id for o in outdated if o.old_version},
             no_intro_ids={o.id for o in outdated if o.no_intro},
+            no_grounds_ids={o.id for o in outdated if o.no_grounds},
             intro_ready=bool(cfg.sender.company.strip() and cfg.sender.name.strip()),
-            strategy_now=strategy.current_version(conn),
             edits=edits if current and edits else None,
             only_auto=only_auto,
             auto_sent=auto_sent,
@@ -1685,8 +1688,9 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
 
     @app.post("/drafts/redo_outdated")
     def drafts_redo_outdated(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
-        """前の版で作った・名乗りのない承認待ち（人が直していないもの）を書き直してもらう。"""
-        n = drafts.redo_outdated(conn)
+        """前の版で作った・名乗りのない・相手の事実に触れていない承認待ち（人が直していないもの）を
+        書き直してもらう。"""
+        n = drafts.redo_outdated(conn, paths.profile)
         return flash_redirect(
             "/queue",
             msg=f"{n} 件の書き直しを頼みました。AI が書き直すと、承認待ちに戻ります"
