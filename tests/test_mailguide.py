@@ -107,6 +107,16 @@ def test_intro_is_compared_ignoring_spaces_and_width() -> None:
     assert not mailguide.has_intro("テスト株式会社です。山田です。", "テスト株式会社", "山田")
 
 
+def test_intro_without_a_company_uses_the_name_alone() -> None:
+    """会社名（屋号）は任意。なければ名前だけで名乗る。"""
+    assert (
+        mailguide.self_intro("", "山田 太郎")
+        == "名乗り: 「山田 太郎と申します。」と書く（会社名は設定されていないので書かない）。"
+    )
+    assert mailguide.has_intro("初めてご連絡いたします。山田太郎と申します。", "", "山田 太郎")
+    assert not mailguide.has_intro("初めてご連絡いたします。", "", "山田 太郎")
+
+
 MESSAGING = (
     "# 文面の方針\n## 提供サービス\n- ホームページ制作（公開まで2,000件の素材から選ぶ）\n"
     "## 使える実績\n<!-- 例: 99社 -->\n- 工務店のホームページを12件制作\n- 継続率９０％\n"

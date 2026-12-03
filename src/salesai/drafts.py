@@ -413,7 +413,7 @@ def find_outdated(conn: sqlite3.Connection, home: Path) -> list[Outdated]:
     相手の事実に触れていないもの。home は営業の設定の置き場所（版の写しを比べる）。
 
     前の版は、文面の方針・型が今の版と違うときだけ数える（採点・探し方だけの変更は数えない）。
-    名乗りは、送信者の会社名と名前が両方決まっているときだけ確かめる。
+    名乗りは、送信者の名前が決まっているときだけ確かめる（会社名は任意）。
     """
     from salesai import leads, mailguide, settings
 
@@ -431,7 +431,7 @@ def find_outdated(conn: sqlite3.Connection, home: Path) -> list[Outdated]:
         if version not in changed:
             changed[version] = strategy.writing_changed(home, version, current)
         body = str(r["body_final"])
-        no_intro = bool(company and name and not mailguide.has_intro(body, company, name))
+        no_intro = bool(name and not mailguide.has_intro(body, company, name))
         lead = {k: r[k] for k in _GROUND_FIELDS}
         no_grounds = not (leads.has_grounds(lead) and leads.uses_grounds(body, lead))
         if changed[version] or no_intro or no_grounds:
@@ -464,7 +464,7 @@ def _reason_label(reasons: tuple[str, ...]) -> str:
 #: 理由が1つだけのときのお知らせの言い方
 _SINGLE_REASON = {
     ("old_version",): "前の版の営業の設定で作った文面です（今は版 {version}）",
-    ("no_intro",): "送信者の名乗り（会社名と名前）がない文面です",
+    ("no_intro",): "送信者の名乗りがない文面です",
     ("no_grounds",): "相手の会社だけの事実（調査メモ）に触れていない文面です",
 }
 
@@ -484,7 +484,7 @@ def outdated_summary(found: list[Outdated], version: int) -> str:
 
 
 _INTRO_REDO = (
-    "送信者の会社名と名前での名乗りが入っていません。"
+    "送信者の名乗りが入っていません。"
     "`salesai draft guide` の「名乗り」のとおりに、本文のはじめに書いてください"
 )
 _GROUNDS_REDO = (

@@ -90,12 +90,14 @@ def contact_problem(contact: str) -> str:
 
 
 def sender_problems(sender: SenderInfo) -> list[str]:
-    """固定フッター（特定電子メール法の表示）に載せる送信者情報の不足を返す。"""
+    """固定フッター（特定電子メール法の表示）に載せる送信者情報の不足を返す。
+
+    法律が求めるのは「氏名または名称」・住所・連絡先。会社名（屋号）は任意（名前があればよい）。
+    """
     problems = [
         p
         for p in (
             "" if sender.name.strip() else "送信者名が空です",
-            "" if sender.company.strip() else "会社名（屋号）が空です",
             address_problem(sender.address),
             contact_problem(sender.contact),
         )
@@ -366,7 +368,8 @@ def signature_lines(sender: SenderInfo) -> list[str]:
     会社名 → 部署・役職と名前 → 住所 → 連絡先 → サイト → その他。
     """
     lines = [sender.company, _name_line(sender), sender.address]
-    return [*lines, *contact_lines(sender.contact), *_web_lines(sender), *_extra_lines(sender)]
+    out = [*lines, *contact_lines(sender.contact), *_web_lines(sender), *_extra_lines(sender)]
+    return [line for line in out if line.strip()]  # 会社名などの任意の欄が空なら、行ごと出さない
 
 
 def build_footer(sender: SenderInfo, optout_address: str) -> str:
@@ -390,9 +393,9 @@ def build_form_footer(sender: SenderInfo) -> str:
 
     フォームは文字数に上限があるので、線は付けず、会社名と部署・役職と名前を1行にする。
     """
-    lines = [f"{sender.company} {_name_line(sender, ' ')}", sender.address]
+    lines = [f"{sender.company} {_name_line(sender, ' ')}".strip(), sender.address]
     lines += [*contact_lines(sender.contact), *_web_lines(sender), *_extra_lines(sender)]
-    body = "\n".join(lines)
+    body = "\n".join(line for line in lines if line.strip())
     return f"\n\n{body}\n{FORM_OPTOUT}\n"
 
 
@@ -479,11 +482,9 @@ def clear_self_test(account_id: int, address: str, sender: SenderInfo, sent_toda
     """送信アドレス自身に1通だけ送るテスト（見た目と届き方の確認）を判定する。
 
     宛先は送信アドレス自身に固定する（営業先には送れない）。固定フッターは営業のメールと同じものを付ける。
+    自分宛てのテストなので、送信者情報（基本情報）が空でも送れる（入っている分だけフッターに載る）。
     """
     reasons: list[Reason] = []
-    problems = sender_problems(sender)
-    if problems:
-        reasons.append(Reason("R-06", "送信者情報が足りません: " + " / ".join(problems)))
     if sent_today >= SELF_TEST_MAX_PER_DAY:
         reasons.append(
             Reason("R-04", f"自分宛てのテスト送信は、1日 {SELF_TEST_MAX_PER_DAY} 通までです")

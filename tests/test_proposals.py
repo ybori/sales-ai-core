@@ -237,7 +237,7 @@ def test_drafts_without_intro_are_rewritten_once_sender_is_set(
     page = _client(home).get("/queue").text
     assert "名乗りのない文面で作っています" not in page
     text = _text(page)
-    assert "承認待ちのうち 2 件は、送信者の名乗り（会社名と名前）がない文面です。" in text
+    assert "承認待ちのうち 2 件は、送信者の名乗りがない文面です。" in text
     assert "人が直した 1 件は、そのままにします。" in text
     assert "1 件を書き直す" in text and "前の版" not in text
     assert text.count("名乗りなし") == 2

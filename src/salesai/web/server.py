@@ -92,8 +92,9 @@ SEND_RESULT_LABELS = {
     "already_processed": "処理済み",
     "pending": "要確認",
 }
-#: 送信者情報の欄（空では保存できない）
+#: 送信者情報の欄。会社名（屋号）は任意、ほかは空では保存できない（特定電子メール法の表示）
 SENDER_KEYS = ("sender_name", "sender_company", "sender_address", "sender_contact")
+REQUIRED_SENDER_KEYS = ("sender_name", "sender_address", "sender_contact")
 SENDER_KEY_LABELS = {
     "sender_name": "送信者名",
     "sender_company": "会社名",
@@ -435,10 +436,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 "href": "/setup",
             }
         hint: dict[str, str] | None = None
-        if path == "/settings" and not all(
-            settings_mod.get(conn, k)
-            for k in ("sender_company", "sender_name", "sender_address", "sender_contact")
-        ):
+        if path == "/settings" and not all(settings_mod.get(conn, k) for k in REQUIRED_SENDER_KEYS):
             hint = AI_HINTS["settings-sender"]
         elif path == "/leads" and not conn.execute("SELECT 1 FROM leads LIMIT 1").fetchone():
             hint = AI_HINTS["leads-empty"]
@@ -1396,7 +1394,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             for key in FORM_SETTING_KEYS:
                 if key in form:
                     value = str(form[key])
-                    if key in SENDER_KEYS and not value.strip():
+                    if key in REQUIRED_SENDER_KEYS and not value.strip():
                         return flash_redirect(
                             back, error=f"{SENDER_KEY_LABELS[key]}を入力してください"
                         )
@@ -1699,7 +1697,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             old_ids={o.id for o in outdated if o.old_version},
             no_intro_ids={o.id for o in outdated if o.no_intro},
             no_grounds_ids={o.id for o in outdated if o.no_grounds},
-            intro_ready=bool(cfg.sender.company.strip() and cfg.sender.name.strip()),
+            intro_ready=bool(cfg.sender.name.strip()),
             edits=edits if current and edits else None,
             only_auto=only_auto,
             auto_sent=auto_sent,

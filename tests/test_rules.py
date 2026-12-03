@@ -348,8 +348,19 @@ def test_sender_info_must_be_enough_for_the_legal_display(
         assert not d.allowed and rules_of(d) == {"R-06"}
     assert rules.sender_problems(rules.SenderInfo("", "", "1-2-3丁目", "03-1234-5678")) == [
         "送信者名が空です",
-        "会社名（屋号）が空です",
     ]
+
+
+def test_company_is_optional_and_leaves_no_blank_line() -> None:
+    """法律が求めるのは「氏名または名称」。会社名（屋号）がなくても、名前があれば送れる。"""
+    s = rules.SenderInfo("山田 太郎", "", "東京都千代田区丸の内1-2-3", "03-1234-5678")
+    assert rules.sender_problems(s) == [] and s.is_complete()
+    assert rules.evaluate(ctx(sender=s)).allowed
+    assert rules.signature_lines(s)[0] == "山田 太郎"
+    assert "" not in rules.signature_lines(s)
+    assert "\n山田 太郎\n東京都千代田区" in rules.build_footer(s, "me@sender.example")
+    form = rules.build_form_footer(s)
+    assert form.startswith("\n\n山田 太郎\n東京都千代田区")
 
 
 def test_footer_shows_basis_and_inquiry_contact() -> None:
@@ -365,8 +376,11 @@ def test_self_test_clearance() -> None:
     assert ok.clearance.footer == rules.build_footer(SENDER, "me@sender.example")
     over = rules.clear_self_test(1, "me@sender.example", SENDER, rules.SELF_TEST_MAX_PER_DAY)
     assert [r.rule for r in over.reasons] == ["R-04"] and over.clearance is None
+    # 自分宛てのテストなので、送信者情報が空でも送れる（入っている分だけフッターに載る）
     empty = rules.SenderInfo("", "", "", "")
-    assert [r.rule for r in rules.clear_self_test(1, "a@b.jp", empty, 0).reasons] == ["R-06"]
+    blank = rules.clear_self_test(1, "a@b.jp", empty, 0)
+    assert blank.allowed and blank.clearance is not None
+    assert rules.OPTOUT_LABEL in blank.clearance.footer
 
 
 def test_signature_follows_japanese_order_and_keeps_legal_lines() -> None:

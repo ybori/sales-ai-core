@@ -29,7 +29,7 @@
 </div>
 {% endif %}
 {% if status == 'draft' and tabs.draft and not intro_ready %}
-<p class="notice" role="status"><span>送信者の会社名と名前が未登録のため、名乗りのない文面で作っています。<a href="/settings#sender">登録する</a></span></p>
+<p class="notice" role="status"><span>送信者の名前が未登録のため、名乗りのない文面で作っています。<a href="/settings#sender">登録する</a></span></p>
 {% endif %}
 {% if outdated %}
 {% set edited = outdated|selectattr('edited')|list|length %}
@@ -54,7 +54,7 @@
 <div class="three">
   <nav class="panel list" aria-label="文面の一覧">
     {% for d in items %}
-    <a href="/queue?status={{ status }}{{ '&auto=1' if only_auto }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {% if current and current.id == d.id %}aria-current="true"{% endif %}>{{ d.company }}{% if d.id in old_ids %} <span class="tag muted" style="font-size:11px" title="前の版の営業の設定で作った文面">前の版</span>{% endif %}{% if d.id in no_intro_ids %} <span class="tag muted" style="font-size:11px" title="送信者の名乗り（会社名と名前）がない文面">名乗りなし</span>{% endif %}{% if d.id in no_grounds_ids %} <span class="tag muted" style="font-size:11px" title="相手の会社だけの事実（調査メモ）に触れていない文面">事実なし</span>{% endif %}{% if d.approved_by == 'auto' %} <span class="tag warn" style="font-size:11px">自動</span>{% endif %}<small>{{ d.subject }}</small></a>
+    <a href="/queue?status={{ status }}{{ '&auto=1' if only_auto }}&id={{ d.id }}" class="{{ 'on' if current and current.id == d.id }}" {% if current and current.id == d.id %}aria-current="true"{% endif %}>{{ d.company }}{% if d.id in old_ids %} <span class="tag muted" style="font-size:11px" title="前の版の営業の設定で作った文面">前の版</span>{% endif %}{% if d.id in no_intro_ids %} <span class="tag muted" style="font-size:11px" title="送信者の名乗りがない文面">名乗りなし</span>{% endif %}{% if d.id in no_grounds_ids %} <span class="tag muted" style="font-size:11px" title="相手の会社だけの事実（調査メモ）に触れていない文面">事実なし</span>{% endif %}{% if d.approved_by == 'auto' %} <span class="tag warn" style="font-size:11px">自動</span>{% endif %}<small>{{ d.subject }}</small></a>
     {% endfor %}
   </nav>
   {% if current %}
