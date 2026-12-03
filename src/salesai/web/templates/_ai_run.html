@@ -19,6 +19,10 @@
       {% if outcome.drafts and run.task != 'draft' %}<span>文面 <b>{{ outcome.drafts }}</b> 件</span>{% endif %}
       {% if prog.elapsed %}<span>{{ '経過' if run.status == 'running' else 'かかった時間' }} <b>{{ prog.elapsed }}</b></span>{% endif %}
     </p>
+    {% if run.rounds and run.rounds > 1 %}<p class="hint">ていねいに調べてもらうため、リスト集めを {{ run.rounds }} 回に分けて頼みました（1回 10 件まで）。</p>{% endif %}
+    {% if run.quality %}<div class="notice" role="status"><div><b>集めたリストを点検して、気になる点がありました。</b>
+      <ul>{% for q in run.quality.split('\n') %}<li>{{ q }}</li>{% endfor %}</ul>
+      リストで中身を確かめ、合わない相手は除外してください。</div></div>{% endif %}
     <div class="actions">
       {% if run.status == 'running' %}
       <button type="button" class="danger" hx-post="/ai/runs/{{ run.id }}/stop" hx-target="#ai-run" hx-swap="outerHTML">止める</button>

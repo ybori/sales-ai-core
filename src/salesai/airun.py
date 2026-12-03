@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from salesai import aitools, db, pagecheck, procjob
+from salesai import aitools, collectloop, db, pagecheck, procjob
 from salesai.clock import Clock, iso, system_clock
 from salesai.errors import StateError
 
@@ -309,6 +309,8 @@ class Runner:
         self._stopped = False
         self._reading = False
         self._thread: threading.Thread | None = None
+        #: 小分けに集めるとき、この作業で登録する件数（None なら今日の目標まで）
+        self.target: int | None = None
         #: テストで差し替える
         self.find: Callable[[str], list[str] | None] = lambda tool: aitools.find(
             tool, workspace=self.workspace
@@ -373,9 +375,16 @@ class Runner:
             self._stopped = False
             argv = build_command(tool, cmd, self.workspace, resume=resume, readonly=readonly)
             prompt = prompt or prompt_for(task, screen, question)
+            if task in collectloop.CHUNKED:
+                first = (
+                    collectloop.CHUNK
+                    if self.target is None
+                    else min(collectloop.CHUNK, self.target)
+                )
+                prompt = f"{prompt}\n\n{collectloop.clause(first)}"
             self._thread = threading.Thread(
                 target=self._work,
-                args=(run_id, tool, cmd, argv, prompt, read_urls_in),
+                args=(run_id, tool, cmd, argv, prompt, read_urls_in, task),
                 daemon=True,
             )
             self._thread.start()
@@ -405,6 +414,123 @@ class Runner:
         finally:
             self._reading = False
 
+    def _run_tool(
+        self,
+        conn: sqlite3.Connection,
+        run_id: int,
+        tool: str,
+        cmd: list[str],
+        argv: list[str],
+        prompt: str,
+    ) -> tuple[str, str, str]:
+        """AI ツールを1回動かし、（最後の報告, エラー, 会話の番号）を返す。"""
+        result = error = session = ""
+        env = aitools.tool_env(cmd)
+        env["SALESAI_HOME"] = str(self.workspace)
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=self.workspace,
+                env=env,
+                **procjob.popen_options(),
+            )
+        except OSError as e:
+            return "", f"AI ツールを動かせませんでした（{type(e).__name__}）", ""
+        self._proc = proc
+        if proc.stdin is not None:
+            try:
+                proc.stdin.write(prompt)
+                proc.stdin.close()
+            except OSError:
+                pass
+        self._event(conn, run_id, "AI ツールに頼みました")
+        raw_tail: list[str] = []
+        if proc.stdout is not None:
+            for line in proc.stdout:
+                parsed = parse_line(tool, line.strip())
+                if not parsed.events and parsed.result is None and parsed.error is None:
+                    raw_tail = [*raw_tail[-5:], line.strip()]
+                for text in parsed.events:
+                    self._event(conn, run_id, text)
+                if parsed.session:
+                    session = parsed.session
+                if parsed.result is not None:
+                    result = parsed.result
+                if parsed.error is not None:
+                    error = parsed.error
+        code = proc.wait()
+        self._proc = None
+        if code != 0 and not error and not self._stopped:
+            error = "\n".join(raw_tail) or f"終了コード {code}"
+        return result, error, session
+
+    def _more_rounds(
+        self,
+        conn: sqlite3.Connection,
+        run_id: int,
+        task: str,
+        run_tool: Callable[[str], tuple[str, str, str]],
+        first_start: str,
+    ) -> tuple[list[str], str, int, list[str]]:
+        """リスト集めを小分けにして、続きを頼む。（回ごとの報告, エラー, 回数, 品質の知らせ）。"""
+        from salesai import strategy
+        from salesai.paths import Paths
+
+        strategy_dir = Paths(self.workspace).strategy
+        priorities = strategy.priorities(strategy_dir)
+        reports: list[str] = []
+        notes: list[str] = []
+        error = ""
+        rounds = 1
+        added_total = 0
+        round_start = first_start
+        while True:
+            now = iso(self.clock())
+            problems, stop = collectloop.quality(conn, round_start, now, priorities)
+            notes += [p for p in problems if p not in notes]
+            added = collectloop.counted_added(conn, round_start, now)
+            added_total += added
+            if stop or self._stopped or added == 0 or rounds >= collectloop.MAX_ROUNDS:
+                break
+            if self.target is not None:
+                left = self.target - added_total
+            else:
+                left = collectloop.remaining(conn, strategy_dir, self.clock())
+            if left <= 0:
+                break
+            rounds += 1
+            round_start = iso(self.clock())
+            self._event(conn, run_id, f"続けてリストを集めます（{rounds} 回目）")
+            prompt = "\n\n".join(
+                [
+                    RULES,
+                    TASKS["collect"][1],
+                    collectloop.clause(min(collectloop.CHUNK, left)),
+                    REPORT,
+                ]
+            )
+            result, error, _ = run_tool(prompt)
+            if result:
+                reports.append(f"（{rounds} 回目）{result}")
+            if error or self._stopped:
+                return reports, error, rounds, notes
+        stopped_for_quality = bool(notes) and stop
+        if stopped_for_quality:
+            notes.append(STOPPED_FOR_QUALITY)
+        if task == "night" and rounds > 1 and not self._stopped and not stopped_for_quality:
+            # 夜の作業は、最初の回だけ文面まで作っている。続きで集めた相手の文面を作る
+            self._event(conn, run_id, "続けて集めた相手の文面を作ります")
+            result, error, _ = run_tool(prompt_for("draft"))
+            if result:
+                reports.append(f"（文面）{result}")
+        return reports, error, rounds, notes
+
     def _work(
         self,
         run_id: int,
@@ -413,68 +539,50 @@ class Runner:
         argv: list[str],
         prompt: str,
         read_urls_in: str = "",
+        task: str = "",
     ) -> None:
         conn = db.open_db(self.db_path)
         result = ""
         error = ""
         session = ""
+        rounds = 1
+        notes: list[str] = []
         try:
             pages = self._read_pages(conn, run_id, read_urls_in)
             if self._stopped:
                 return
             if pages:
                 prompt = f"{prompt}\n\n{pages}"
-            env = aitools.tool_env(cmd)
-            env["SALESAI_HOME"] = str(self.workspace)
-            try:
-                proc = subprocess.Popen(
-                    argv,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    cwd=self.workspace,
-                    env=env,
-                    **procjob.popen_options(),
+            first_start = iso(self.clock())
+            result, error, session = self._run_tool(conn, run_id, tool, cmd, argv, prompt)
+            if task in collectloop.CHUNKED and not error and not self._stopped:
+                reports, error, rounds, notes = self._more_rounds(
+                    conn,
+                    run_id,
+                    task,
+                    lambda p: self._run_tool(conn, run_id, tool, cmd, argv, p),
+                    first_start,
                 )
-            except OSError as e:
-                error = f"AI ツールを動かせませんでした（{type(e).__name__}）"
-                return
-            self._proc = proc
-            if proc.stdin is not None:
-                try:
-                    proc.stdin.write(prompt)
-                    proc.stdin.close()
-                except OSError:
-                    pass
-            self._event(conn, run_id, "AI ツールに頼みました")
-            raw_tail: list[str] = []
-            if proc.stdout is not None:
-                for line in proc.stdout:
-                    parsed = parse_line(tool, line.strip())
-                    if not parsed.events and parsed.result is None and parsed.error is None:
-                        raw_tail = [*raw_tail[-5:], line.strip()]
-                    for text in parsed.events:
-                        self._event(conn, run_id, text)
-                    if parsed.session:
-                        session = parsed.session
-                    if parsed.result is not None:
-                        result = parsed.result
-                    if parsed.error is not None:
-                        error = parsed.error
-            code = proc.wait()
-            if code != 0 and not error and not self._stopped:
-                error = "\n".join(raw_tail) or f"終了コード {code}"
+                result = "\n\n".join([result, *reports]) if reports else result
+                if notes:
+                    self._event(conn, run_id, "集めたリストの品質の点検で、気になる点がありました")
         finally:
             status = "stopped" if self._stopped else ("failed" if error else "done")
             shown = friendly_error(error) if error and not self._stopped else ""
             with conn:
                 conn.execute(
                     "UPDATE ai_runs SET status = ?, finished_at = ?, result = ?, error = ?,"
-                    " session_ref = ? WHERE id = ?",
-                    (status, iso(self.clock()), result[:8000], shown, session[:200], run_id),
+                    " session_ref = ?, rounds = ?, quality = ? WHERE id = ?",
+                    (
+                        status,
+                        iso(self.clock()),
+                        result[-8000:],
+                        shown,
+                        session[:200],
+                        rounds,
+                        "\n".join(notes)[:2000],
+                        run_id,
+                    ),
                 )
             conn.close()
             self._proc = None
@@ -510,6 +618,8 @@ def get_run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any] | None:
 
 
 #: 作業ごとの、結果を見る場所（DB の増え方で分からない作業）
+STOPPED_FOR_QUALITY = "手を抜いて集めた印なので、続きは頼まずに止めました"
+
 RESULT_PAGES = {
     "report": ("/report", "レポートを見る"),
     "weekly": ("/report", "レポートを見る"),
