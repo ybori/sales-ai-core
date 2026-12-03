@@ -280,14 +280,53 @@ def reject(conn: sqlite3.Connection, draft_id: int, actor: str = "user") -> dict
     return _transition(conn, draft_id, "reject", actor)
 
 
+#: 直してほしい点を書かずに作り直しを頼んだときに、AI に伝えること
+DEFAULT_REDO = (
+    "別の書き方で作り直してください"
+    "（切り口と言い回しを変える。相手の事実・実績の数字・決まりは今のまま）"
+)
+
+
 def request_redo(
-    conn: sqlite3.Connection, draft_id: int, comment: str, actor: str = "user"
+    conn: sqlite3.Connection, draft_id: int, comment: str = "", actor: str = "user"
 ) -> dict[str, Any]:
-    if not comment.strip():
-        raise ValidationError("comment_required", "再作成の依頼内容を書いてください")
-    d = _transition(conn, draft_id, "redo", actor, comment)
-    conn.execute("UPDATE drafts SET redo_comment = ? WHERE id = ?", (comment.strip(), draft_id))
-    return {**d, "redo_comment": comment.strip()}
+    """作り直しを頼む。直してほしい点が空なら、別の書き方で作り直すよう頼む。"""
+    text = comment.strip() or DEFAULT_REDO
+    d = _transition(conn, draft_id, "redo", actor, text)
+    conn.execute("UPDATE drafts SET redo_comment = ? WHERE id = ?", (text, draft_id))
+    return {**d, "redo_comment": text}
+
+
+@dataclass(frozen=True)
+class RedoResult:
+    """まとめて作り直しを頼んだ結果。"""
+
+    asked: list[int]
+    edited: list[int]  # 人が直していたので、作り直さなかった
+    other: list[int]  # 承認待ちではなかった（承認済み・送信済みなど）
+
+
+def redo_selected(
+    conn: sqlite3.Connection, ids: list[int], comment: str = "", actor: str = "user"
+) -> RedoResult:
+    """選んだ承認待ちの作り直しを頼む。人が直した文面は、直したところを消さないよう作り直さない。"""
+    asked: list[int] = []
+    edited: list[int] = []
+    other: list[int] = []
+    for draft_id in dict.fromkeys(ids):
+        try:
+            d = get_draft(conn, draft_id)
+        except NotFoundError:
+            other.append(draft_id)
+            continue
+        if d["status"] != "draft":
+            other.append(draft_id)
+        elif not _untouched(d):
+            edited.append(draft_id)
+        else:
+            request_redo(conn, draft_id, comment, actor=actor)
+            asked.append(draft_id)
+    return RedoResult(asked, edited, other)
 
 
 def edit(

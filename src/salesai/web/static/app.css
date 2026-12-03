@@ -618,3 +618,14 @@ td > form.cell-row button { flex: none; }
 .backup-list { list-style: none; padding: 0; margin: 0; }
 .backup-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
 .backup-list form { margin: 0; }
+
+/* 承認待ちの一覧で選んで作り直す */
+.pick-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; margin-bottom: 8px; }
+.pick-bar input[type=text] { flex: 1 1 140px; min-width: 0; }
+.pick-all { display: flex; align-items: center; gap: 6px; font-size: 13px; margin: 0; white-space: nowrap; }
+.pick-row { display: flex; align-items: flex-start; gap: 6px; }
+.pick-row > input { margin-top: 12px; flex: none; }
+.pick-row > a { flex: 1; min-width: 0; }
+.notice.redo-now { align-items: center; }
+.notice.redo-now > span { flex: 1; min-width: 0; }
+.notice.redo-now form { flex: none; margin: 0; }

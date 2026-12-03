@@ -93,6 +93,11 @@ SEND_RESULT_LABELS = {
     "already_processed": "処理済み",
     "pending": "要確認",
 }
+#: 作り直しを頼んだときのお知らせ
+REDO_ASKED = (
+    "{n} 件の作り直しを頼みました。AI が作り直すと、承認待ちに戻ります"
+    "（毎晩の準備か、下の「今すぐ AI に作り直してもらう」）"
+)
 #: 送信者情報の欄。会社名（屋号）は任意、ほかは空では保存できない（特定電子メール法の表示）
 SENDER_KEYS = ("sender_name", "sender_company", "sender_address", "sender_contact")
 REQUIRED_SENDER_KEYS = ("sender_name", "sender_address", "sender_contact")
@@ -1706,6 +1711,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
             no_grounds_ids={o.id for o in outdated if o.no_grounds},
             intro_ready=bool(cfg.sender.name.strip()),
             draft_missing=readiness.draft_blockers(conn, paths.strategy),
+            ai_running=runner.running,
             edits=edits if current and edits else None,
             only_auto=only_auto,
             auto_sent=auto_sent,
@@ -1718,6 +1724,28 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
         )
         response.status_code = status_code
         return response
+
+    @app.post("/drafts/redo_selected")
+    async def drafts_redo_selected(
+        request: Request, conn: sqlite3.Connection = Depends(get_conn)
+    ) -> Response:
+        """承認待ちの一覧で選んだ文面（すべて選ぶ、も）の作り直しを、まとめて頼む。"""
+        form = await request.form()
+        ids = [int(str(v)) for v in form.getlist("ids") if str(v).isdigit()]
+        if not ids:
+            return flash_redirect("/queue", error="作り直す文面を選んでください")
+        res = drafts.redo_selected(conn, ids, str(form.get("comment") or ""))
+        notes = []
+        if res.edited:
+            notes.append(f"人が直した {len(res.edited)} 件は、直したところを残すため作り直しません")
+        if res.other:
+            notes.append(f"承認待ちでない {len(res.other)} 件は、そのままです")
+        if not res.asked:
+            return flash_redirect("/queue", error="。".join(notes) or "作り直せる文面がありません")
+        return flash_redirect(
+            "/queue?status=redo_requested",
+            msg=REDO_ASKED.format(n=len(res.asked)) + "".join(f"。{n}" for n in notes),
+        )
 
     @app.post("/drafts/redo_outdated")
     def drafts_redo_outdated(conn: sqlite3.Connection = Depends(get_conn)) -> Response:
@@ -1769,9 +1797,7 @@ def create_app(paths: Paths, token: str | None = None, clock: Clock = system_clo
                 back = f"/queue?status={status}"
             elif action == "redo":
                 drafts.request_redo(conn, draft_id, str(form.get("comment") or ""))
-                msg = (
-                    "再作成を依頼しました。AI に「再作成依頼の下書きを書き直して」と伝えてください"
-                )
+                msg = REDO_ASKED.format(n=1)
                 back = f"/queue?status={status}"
             else:
                 return Response(status_code=404)
