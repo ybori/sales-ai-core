@@ -629,3 +629,8 @@ td > form.cell-row button { flex: none; }
 .notice.redo-now { align-items: center; }
 .notice.redo-now > span { flex: 1; min-width: 0; }
 .notice.redo-now form { flex: none; margin: 0; }
+@media (max-width: 600px) {
+  .notice.redo-now, .notice.outdated { flex-wrap: wrap; }
+  .notice.redo-now > span, .notice.outdated > span { flex-basis: calc(100% - 24px); }
+  .notice.redo-now form, .notice.outdated form { margin-left: 20px; }
+}
