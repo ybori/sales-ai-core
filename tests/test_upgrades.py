@@ -4,6 +4,7 @@
 - strategy/ は変えない。人がホームで「この内容で更新する」を押したときだけ、新しい版になる
 - 決めていない案・確定していない変更があるとき、前に決めたときは出さない
 - 見つけるのに失敗しても、管理画面の起動は止めない
+- 優先する条件の行がある前の見本の配点のままなら、今の見本を別の案として出す
 """
 
 from __future__ import annotations
@@ -396,3 +397,133 @@ def test_migration_marks_existing_proposals_as_ai(tmp_path: Path) -> None:
     row = c.execute("SELECT note, kind, upgrade_key FROM strategy_proposals").fetchone()
     assert tuple(row) == ("前の案", "ai", None)
     c.close()
+
+
+# ---- 2つ目の改善案（優先する条件の行がある前の見本から、今の見本へ） ----------------------
+
+#: v0.2.5〜v0.2.13 で公開した見本の scoring.md
+RELEASED_SCORING = """# 営業適合度の採点（scoring）
+
+AI はこのファイルに従って `fit_score`（0〜100）と `fit_reason` を付ける。
+スコアは営業先の優先順位づけのためのもので、成約の確率ではない。これは見本です。
+
+## 配点
+- 業種・事業内容の一致: 25
+- 優先する条件への当てはまり: 20
+- 事業規模: 10
+- SNS での活動: 10
+- 提供サービスとの相性: 10
+- シグナル（今まさに必要としていそうな合図）: 15
+- 参考アカウントとの事業上の類似性: 10
+
+## 判定の基準
+- 確認できない項目は 0 点とし、理由に「未確認」と書く。推測で点を付けない
+- 「優先する条件への当てはまり」は、targeting.md の「## 優先条件」に書いた条件ごとに、
+  サイトなどで確かめられたかで点を付ける（すべて確かめられたら満点）。条件と逆の相手（例：
+  「更新が止まっている会社」が条件なのに、毎月更新している）は 0 点にし、理由に書く
+- SNS での活動は、相手のサイトからリンクされた SNS で確かめる（Instagram にはログインしない）
+- 参考アカウントが決まっていなければ、類似性は 0 点として「参考アカウント未設定」と書く
+- 理由は「項目: 点数（根拠）」を項目ごとに1行で書く。根拠には確認した事実を書く
+- 70 点以上を優先、40〜69 点を通常、39 点以下を低優先とする
+- 評価（営業したい／条件次第／対象外）と食い違った候補は、改善のときに配点や基準を見直す
+"""
+
+
+def _offer_points(home: Paths, conn: sqlite3.Connection) -> dict[str, Any] | None:
+    return upgrades.offer_points(
+        conn, home.profile, home.strategy, home.profile_example / "strategy"
+    )
+
+
+def test_released_tables_are_the_known_ones() -> None:
+    assert strategy.parse_points(RELEASED_SCORING) in upgrades.PRIORITY_TABLES
+    assert all(
+        upgrades.PRIORITY_ROW in t and sum(t.values()) == 100 for t in upgrades.PRIORITY_TABLES
+    )
+
+
+def test_released_default_with_the_row_gets_the_current_example(
+    home: Paths, conn: sqlite3.Connection
+) -> None:
+    _write(home, conn, RELEASED_SCORING)
+    assert _offer(home, conn) is None  # 1つ目の案（行を足す）は出ない
+    p = _offer_points(home, conn)
+    assert p is not None and p["kind"] == "system" and p["upgrade_key"] == upgrades.POINTS_KEY
+    assert p["note"] == upgrades.POINTS_NOTE
+    new = p["files"]["scoring.md"]
+    for heading in ("配点", "判定の基準"):
+        assert _section(new, heading) == _section(_example(home), heading)
+    assert _offer_points(home, conn) is None  # 決めていない案がある間は増えない
+
+
+def test_released_default_keeps_what_the_user_added(home: Paths, conn: sqlite3.Connection) -> None:
+    text = RELEASED_SCORING.replace("- 70 点以上", "- 自社の基準\n- 70 点以上")
+    _write(home, conn, text + "\n## 自社のメモ\n残すメモ\n")
+    p = _offer_points(home, conn)
+    assert p is not None
+    new = p["files"]["scoring.md"]
+    rules = _section(new, "判定の基準")
+    assert rules.startswith(_section(_example(home), "判定の基準"))
+    assert rules.endswith(f"{upgrades.KEPT_NOTE}\n- 自社の基準")
+    assert new.endswith("\n## 自社のメモ\n残すメモ\n")
+
+
+@pytest.mark.parametrize(
+    "scoring",
+    [
+        RELEASED_SCORING.replace("業種・事業内容の一致: 25", "業種・事業内容の一致: 30").replace(
+            "シグナル（今まさに必要としていそうな合図）: 15",
+            "シグナル（今まさに必要としていそうな合図）: 10",
+        ),
+        OLD_SCORING,
+        CUSTOM_SCORING,
+    ],
+    ids=["customised", "old_default", "custom"],
+)
+def test_customised_or_older_tables_get_no_points_proposal(
+    home: Paths, conn: sqlite3.Connection, scoring: str
+) -> None:
+    _write(home, conn, scoring)
+    assert _offer_points(home, conn) is None
+
+
+def test_current_example_gets_nothing(home: Paths, conn: sqlite3.Connection) -> None:
+    assert _offer(home, conn) is None and _offer_points(home, conn) is None
+
+
+def test_offered_even_after_the_first_proposal_was_handled(
+    home: Paths, conn: sqlite3.Connection
+) -> None:
+    _write(home, conn, OLD_SCORING)
+    first = _offer(home, conn)
+    assert first is not None
+    proposals.dismiss(conn, first["id"])
+    _write(home, conn, RELEASED_SCORING)
+    p = _offer_points(home, conn)
+    assert p is not None
+    proposals.dismiss(conn, p["id"])
+    # 見送ったら、もう出さない
+    assert _offer_points(home, conn) is None
+
+
+def test_ui_start_offers_the_points_proposal_and_home_explains_it(
+    home: Paths, conn: sqlite3.Connection, served: Callable[[Paths], bool]
+) -> None:
+    _write(home, conn, RELEASED_SCORING)
+    assert served(home)
+    p = proposals.pending(conn)
+    assert p is not None and p["upgrade_key"] == upgrades.POINTS_KEY
+    client = TestClient(server.create_app(home, token=TOKEN), base_url="http://127.0.0.1")
+    page = client.get("/home").text
+    assert '<span class="tag">アプリの更新</span>' in page
+    assert "採点の配点と基準を、今の見本に合わせます" in page
+    assert '<span class="add">+ - 業種・事業内容の一致: 40</span>' in page
+    r = client.post(
+        f"/strategy/proposal/{p['id']}/apply", data={"csrf_token": TOKEN}, follow_redirects=True
+    )
+    assert "次に採点する会社から" in r.text
+    assert strategy.parse_points((home.strategy / "scoring.md").read_text(encoding="utf-8")) == (
+        strategy.parse_points(_example(home))
+    )
+    # 更新したら、起動しても出ない
+    assert served(home) and proposals.pending(conn) is None

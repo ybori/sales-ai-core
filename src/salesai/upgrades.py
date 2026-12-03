@@ -3,6 +3,9 @@
 採点の見本（profile.example/strategy/scoring.md）に「優先する条件への当てはまり」を足す前の
 scoring.md を使い続けていると、「## 優先条件」に当てはまる会社に点が入らない。管理画面の起動のときに
 それを見つけ、直した scoring.md を改善案として出す。確定は、人がホームで押したときだけ行う。
+
+優先する条件の行がある前の見本（v0.2.5〜v0.2.13）の配点のままなら、今の見本（配点と、相性・SNS の
+厳しくした基準）を別の改善案として出す。
 """
 
 from __future__ import annotations
@@ -29,8 +32,30 @@ SCORING_NOTE = (
     "配点が変わるので、次に集める会社の点数も変わります（40点未満の会社には文面を作りません）"
 )
 
+#: 2つ目の改善案（優先する条件の行がある前の見本から、今の見本へ）。前の案とは別に出す
+POINTS_KEY = "scoring-example-2026-12"
+POINTS_NOTE = (
+    "採点の配点と基準を、今の見本に合わせます。業種の一致を40点、優先する条件を25点に上げ、"
+    "事業規模・SNS・参考アカウントは5点に下げます。「提供サービスとの相性」は業種が合うだけでは"
+    "点を付けず、SNS は Instagram を「優先」か「必須」にしたときだけ数えます。"
+    "次に集める会社の点数が変わります（40点未満の会社には文面を作りません）"
+)
+
 PRIORITY_ROW = "優先する条件への当てはまり"
 PRIORITY_POINTS = 20
+
+#: 優先する条件の行があり、今の見本より前に公開した見本の配点（v0.2.5〜v0.2.13）
+PRIORITY_TABLES: tuple[dict[str, int], ...] = (
+    {
+        "業種・事業内容の一致": 25,
+        PRIORITY_ROW: 20,
+        "事業規模": 10,
+        "SNS での活動": 10,
+        "提供サービスとの相性": 10,
+        "シグナル（今まさに必要としていそうな合図）": 15,
+        "参考アカウントとの事業上の類似性": 10,
+    },
+)
 
 #: 前の見本の配点（書き換えていない利用者を見分ける）
 OLD_TABLES: tuple[dict[str, int], ...] = (
@@ -184,6 +209,19 @@ def upgraded_scoring(scoring_text: str, example_text: str) -> str:
     return "\n".join(out).rstrip("\n") + "\n"
 
 
+def _can_offer(
+    conn: sqlite3.Connection, home: Path, strategy_dir: Path, key: str, now: datetime | None
+) -> bool:
+    """改善案を出してよいか（決めていない案・確定していない変更がなく、前に決めていない）。"""
+    if not strategy_dir.is_dir():
+        return False
+    strategy.ensure_baseline(conn, home, now)
+    if proposals.pending(conn) or proposals.decided(conn, key):
+        return False
+    # 確定していない変更がある間は、出さない
+    return not strategy.strategy_changes(conn, home, strategy_dir)
+
+
 def offer_scoring(
     conn: sqlite3.Connection,
     home: Path,
@@ -192,13 +230,8 @@ def offer_scoring(
     now: datetime | None = None,
 ) -> dict[str, Any] | None:
     """採点に優先する条件の行がなければ、改善案を出す。出さなければ None。"""
-    if not strategy_dir.is_dir():
+    if not _can_offer(conn, home, strategy_dir, SCORING_KEY, now):
         return None
-    strategy.ensure_baseline(conn, home, now)
-    if proposals.pending(conn) or proposals.decided(conn, SCORING_KEY):
-        return None
-    if strategy.strategy_changes(conn, home, strategy_dir):
-        return None  # 確定していない変更がある間は、出さない
     targeting = (strategy_dir / "targeting.md").read_text(encoding="utf-8")
     scoring = (strategy_dir / "scoring.md").read_text(encoding="utf-8")
     if not has_priority_items(targeting) or has_priority_row(scoring):
@@ -212,16 +245,45 @@ def offer_scoring(
     )
 
 
+def offer_points(
+    conn: sqlite3.Connection,
+    home: Path,
+    strategy_dir: Path,
+    example_dir: Path,
+    now: datetime | None = None,
+) -> dict[str, Any] | None:
+    """配点が、優先する条件の行がある前の見本のままなら、今の見本の配点と基準を改善案に出す。
+
+    書き足した判定の基準とほかの見出しは残す。配点を書き換えてあれば出さない。
+    """
+    if not _can_offer(conn, home, strategy_dir, POINTS_KEY, now):
+        return None
+    scoring = (strategy_dir / "scoring.md").read_text(encoding="utf-8")
+    points = strategy.parse_points(scoring)
+    if points not in PRIORITY_TABLES:
+        return None
+    example = (example_dir / "scoring.md").read_text(encoding="utf-8")
+    if points == strategy.parse_points(example):
+        return None
+    lines = _with_example(scoring.splitlines(), example.splitlines())
+    new = "\n".join(lines).rstrip("\n") + "\n"
+    return proposals.propose_files(
+        conn, home, {"scoring.md": new}, POINTS_NOTE, upgrade_key=POINTS_KEY, now=now
+    )
+
+
 def offer_on_startup(conn: sqlite3.Connection, paths: Paths) -> None:
     """管理画面の起動のときに1回だけ呼ぶ。失敗しても、起動は止めない。"""
     if paths.is_demo:
         return  # デモの DB は、本番と同じ profile/ を使う。デモから改善案は出さない
-    try:
-        offer_scoring(
-            conn, paths.profile, paths.strategy, paths.profile_example / "strategy", system_clock()
-        )
-    except Exception as e:
-        # 記録するのは理由の種類だけ（営業の設定の中身は書かない）
-        reason = e.code if isinstance(e, SalesAIError) else type(e).__name__
-        with contextlib.suppress(sqlite3.Error):
-            audit(conn, "system", "strategy.upgrade_failed", SCORING_KEY, reason)
+    example = paths.profile_example / "strategy"
+    # 前から順に確かめ、1つ出したら、あとは次の起動で
+    for key, offer in ((SCORING_KEY, offer_scoring), (POINTS_KEY, offer_points)):
+        try:
+            if offer(conn, paths.profile, paths.strategy, example, system_clock()) is not None:
+                return
+        except Exception as e:
+            # 記録するのは理由の種類だけ（営業の設定の中身は書かない）
+            reason = e.code if isinstance(e, SalesAIError) else type(e).__name__
+            with contextlib.suppress(sqlite3.Error):
+                audit(conn, "system", "strategy.upgrade_failed", key, reason)
